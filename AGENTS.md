@@ -40,6 +40,17 @@ The PRD table says `Vercel` for frontend hosting and uses `dialtone.ai` subdomai
 - `reservations.table_id` stays null until the host seats the party — table assignment is a seating-time decision, not a booking-time decision.
 - Double-booking prevention in `vapi_create_reservation` requires `SELECT ... FOR UPDATE` inside a transaction over the conflicting slot window.
 
+## Testing conventions
+
+- Test runner is **Vitest** (`pnpm test`). Coverage is collected via `@vitest/coverage-v8`.
+- Run the two CI scripts locally before opening a PR:
+  - `pnpm ci:fast` — lint + typecheck + unit tests (must be green)
+  - `pnpm ci:full` — fast lane + `pnpm test:coverage` with 85% gate (must be green)
+- Tests live in `packages/*/test/` and `apps/*/test/`. Mirror the `src/` path: `src/utils.ts` → `test/utils.test.ts`.
+- Only implemented code is included in coverage. Re-export barrels (`index.ts`) and un-implemented stubs are excluded in `vitest.config.ts` — update that file's `include`/`exclude` list as stubs become real code.
+- ESLint config is `eslint.config.mjs` at the repo root. Zero warnings policy (`--max-warnings=0`). Do not add `// eslint-disable` without a comment explaining why.
+- Full testing strategy and per-milestone coverage goals are in `developer/testing-action-plan.md`.
+
 ## Repo conventions
 
 - Project-level AI instructions live in `AGENTS.md`. `CLAUDE.md` is a symlink to this file so Claude Code, Warp, and other agents read the same source. Do not create a standalone `CLAUDE.md`.
