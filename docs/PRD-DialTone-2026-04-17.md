@@ -34,7 +34,7 @@ DialTone is a multi-tenant SaaS platform that gives restaurants an AI-powered ph
 ### Process Flow References
 
 - Functional process flow (ordering, reservations, KB, webhooks): [functional-process-flow.md](functional-process-flow.md)
-- Technical runtime architecture (apps, services, data plane): [technical-system-architecture.md](technical-system-architecture.md)
+- Technical runtime architecture (apps, services, data plane): [../developer/architecture-diagram.md](../developer/architecture-diagram.md)
 
 ---
 

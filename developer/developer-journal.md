@@ -4,6 +4,18 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## April 18, 2026 — PR review fixes for diagrams
+
+**What was done:**
+- Replaced placeholder Mermaid node labels in `docs/functional-process-flow.md` with readable step descriptions so the flow renders as a usable business-process diagram.
+- Updated broken architecture references in `README.md`, `docs/PRD-DialTone-2026-04-17.md`, and `docs/project-status.md` to point to `developer/architecture-diagram.md`, which is the actual canonical file in this branch.
+
+**Decisions and rationale:**
+- Kept the architecture diagram in `developer/` rather than creating a second copy in `docs/`, because the user explicitly requested the recreated architecture diagram live at `developer/architecture-diagram.md`.
+- Fixed references instead of duplicating files to avoid drift between two copies of the same Mermaid diagram.
+
+---
+
 ## April 18, 2026 — Mermaid documentation expansion completed
 
 **What was done:**

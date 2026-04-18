@@ -87,4 +87,4 @@ The PRD table says `Vercel` for frontend hosting and uses `dialtone.ai` subdomai
 - Testing milestones and coverage gates: `developer/testing-action-plan.md`
 - Active roadmap: `roadmap.md`
 - Functional process flow diagram: `docs/functional-process-flow.md`
-- Technical system architecture diagram: `docs/technical-system-architecture.md`
+- Technical system architecture diagram: `developer/architecture-diagram.md`

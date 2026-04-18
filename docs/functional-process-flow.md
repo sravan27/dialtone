@@ -1,37 +1,41 @@
+# DialTone - Functional Process Flow
+
+```mermaid
 flowchart TD
-    caller("s1") --> twilio_voice["s2"]
-    twilio_voice --> vapi["s3"]
-    vapi --> intent{"s28"}
+    caller([Customer calls restaurant number]) --> twilio_voice[Twilio routes voice call]
+    twilio_voice --> vapi[Vapi assistant handles conversation]
+    vapi --> intent{Customer intent}
 
-    admin_updates["s4"] --> db["s5"]
-    db --> menu_tool["s6"]
-    db --> availability_tool["s7"]
-    db --> kb_tool["s8"]
+    admin_updates[Owner or manager updates menu, hours, delivery rules, and knowledge base] --> db[(Supabase Postgres with RLS)]
+    db --> menu_tool[Tool: get_menu]
+    db --> availability_tool[Tool: check_availability]
+    db --> kb_tool[Tool: lookup_knowledge]
 
-    intent -->|"s31"| menu_tool
-    menu_tool --> add_item["s9"]
-    add_item --> finalize["s10"]
-    finalize --> pending_order["s11"]
-    pending_order --> payment_link["s12"]
-    payment_link --> sms_link["s13"]
-    sms_link --> customer_pay["s14"]
+    intent -->|Place order| menu_tool
+    menu_tool --> add_item[Tool: add_item_to_order or remove_last_item]
+    add_item --> finalize[Tool: finalize_order]
+    finalize --> pending_order[Create order with pending_payment status]
+    pending_order --> payment_link[Create Stripe payment link]
+    payment_link --> sms_link[Send payment link by Twilio SMS]
+    sms_link --> customer_pay[Customer opens Stripe Checkout and pays]
 
-    stripe_webhook["s15"] --> payment_events["s16"]
-    payment_events --> paid_status["s17"]
-    paid_status --> realtime["s18"]
-    realtime --> kitchen_board["s19"]
-    kitchen_board --> prep_flow["s20"]
-    prep_flow --> optional_sms["s21"]
+    stripe_webhook[Stripe payment webhook arrives] --> payment_events[Log payment event and enforce idempotency]
+    payment_events --> paid_status[Update order status to paid]
+    paid_status --> realtime[Supabase Realtime emits order event]
+    realtime --> kitchen_board[Kitchen board receives the new paid order]
+    kitchen_board --> prep_flow[Staff moves order through preparing, ready, and completed]
+    prep_flow --> optional_sms[Optional order status SMS updates]
 
-    intent -->|"s32"| availability_tool
-    availability_tool --> slot{"s29"}
-    slot -->|"s33"| create_res["s22"]
-    create_res --> res_sms["s23"]
-    res_sms --> host_view["s24"]
-    slot -->|"s34"| alt_slots["s25"]
+    intent -->|Book reservation| availability_tool
+    availability_tool --> slot{Requested slot available}
+    slot -->|Yes| create_res[Tool: create_reservation]
+    create_res --> res_sms[Send reservation confirmation SMS]
+    res_sms --> host_view[Reservation appears in admin and host view]
+    slot -->|No| alt_slots[Offer alternate times]
     alt_slots --> vapi
 
-    intent -->|"s35"| kb_tool
-    kb_tool --> kb_match{"s30"}
-    kb_match -->|"s36"| answer["s26"]
-    kb_match -->|"s37"| fallback["s27"]
+    intent -->|Ask general question| kb_tool
+    kb_tool --> kb_match{Relevant knowledge found}
+    kb_match -->|Yes| answer[Answer from retrieved restaurant knowledge]
+    kb_match -->|No| fallback[Decline gracefully and offer order or reservation help]
+```

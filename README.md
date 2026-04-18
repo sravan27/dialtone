@@ -7,7 +7,7 @@ Multi-tenant SaaS platform that gives restaurants an AI-powered phone ordering a
 ## Functional Flow
 
 - Functional process flow: [docs/functional-process-flow.md](docs/functional-process-flow.md)
-- Technical system architecture: [docs/technical-system-architecture.md](docs/technical-system-architecture.md)
+- Technical system architecture: [developer/architecture-diagram.md](developer/architecture-diagram.md)
 
 ## Where things live
 
