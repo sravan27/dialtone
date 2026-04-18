@@ -1,3 +1,4 @@
+```mermaid
 flowchart LR
     subgraph channels
         caller
@@ -55,3 +56,5 @@ flowchart LR
     edge --> sentry
     admin --> sentry
     kitchen --> sentry
+
+```
