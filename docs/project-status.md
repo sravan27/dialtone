@@ -2,8 +2,8 @@
 
 **Project Start:** April 17, 2026
 **Last Update:** April 18, 2026
-**Current Status:** M1 complete — pnpm monorepo scaffold, Vite apps, shared package, Tailwind, and Sentry baseline are in place
-**Milestones Complete:** 1 of 12
+**Current Status:** M2 complete — ESLint, Vitest with 85% coverage gate, and GitHub Actions fast/full CI lanes are in place
+**Milestones Complete:** 2 of 12
 **Test Suite:** Workspace typecheck and production builds passing (`pnpm check`, `pnpm build`)
 **Dependencies:** pnpm workspace installed and locked (`pnpm-lock.yaml` present)
 
@@ -19,16 +19,14 @@
 - Completed: Coming-soon landing page (`index.html`).
 - Completed: M1 scaffolding — pnpm workspace initialized with `apps/admin`, `apps/kitchen`, and `packages/shared`; both apps build successfully with React 19 + Vite + Tailwind baseline and Sentry initialization.
 - Completed: Shared package baseline — shared Supabase browser client factory, utility helpers, and placeholder database types scaffolded for replacement with generated Supabase types in M3.
+- Completed: M2 CI/CD foundation — ESLint (flat config, TypeScript + React plugins), Vitest with coverage-v8 and 85% gate, and `.github/workflows/ci.yml` with fast lane (lint + typecheck + unit) and full lane (coverage-gated) configured.
 
 ---
 
 ## Current Focus
 
-M2 is next:
+M3 is next:
 
-- Stand up CI/CD pipeline with testing lanes and coverage enforcement (target: 85%) per `developer/testing-action-plan.md`
-
-Then M3 follows:
 
 - Dev Supabase project creation and initial migration application
 - Sui's Sushi seed data
@@ -44,6 +42,7 @@ Also kick off parallel long-lead items immediately:
 
 ## Recently Completed
 
+- M2 CI/CD foundation delivered: `eslint.config.mjs`, `vitest.config.ts`, `packages/shared/test/shared.test.ts` (3 passing unit tests), and `.github/workflows/ci.yml` added. Both `pnpm ci:fast` and `pnpm ci:full` pass locally (Apr 18, 2026).
 - M1 scaffolding delivered and verified with `pnpm check` and `pnpm build` (Apr 18, 2026).
 - Root workspace config, both frontend apps, and the shared package were added to the repo (Apr 18, 2026).
 
@@ -56,7 +55,7 @@ Reference: `roadmap.md`
 | Milestone | Description | Status | Notes |
 |-----------|-------------|--------|-------|
 | M1 | Scaffolding | ✅ Complete | pnpm workspace, Vite apps, Tailwind baseline, shared package, Sentry bootstrapped |
-| M2 | CI/CD foundation | ⬜ Not started | GitHub Actions lanes, test gates, 85% coverage enforcement |
+| M2 | CI/CD foundation | ✅ Complete | ESLint + Vitest (85% gate), GitHub Actions fast/full lanes |
 | M3 | Supabase + seed data | ⬜ Not started | Schema migration, Sui's Sushi seed |
 | M4 | Admin v0.9 | ⬜ Not started | Auth, menu CRUD, hours, manual order entry |
 | M5 | Kitchen tablet v1.0 | ⬜ Not started | Kanban, Realtime, audio alert |

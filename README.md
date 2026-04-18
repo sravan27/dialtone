@@ -21,3 +21,15 @@ Multi-tenant SaaS platform that gives restaurants an AI-powered phone ordering a
 React 19 + Vite · Supabase (Postgres + Auth + Realtime + RLS) · Supabase Edge Functions · Vapi + Twilio + ElevenLabs · Stripe Connect (Standard).
 
 See [developer/dialtone-tech-stack.md](developer/dialtone-tech-stack.md) for the rationale behind each choice and what was considered and rejected.
+
+## Testing
+
+| Command | What it does |
+|---|---|
+| `pnpm test` | Run unit tests with Vitest (no coverage) |
+| `pnpm test:coverage` | Run tests with v8 coverage report + 85% gate |
+| `pnpm ci:fast` | Lint + typecheck + unit tests (fast lane) |
+| `pnpm ci:full` | Fast lane + coverage gate (mirrors GitHub Actions) |
+| `pnpm lint` | ESLint across the workspace (zero-warning policy) |
+
+Tests live in `packages/*/test/` and `apps/*/test/`. Coverage is enforced at 85% on all implemented modules. See [developer/testing-action-plan.md](developer/testing-action-plan.md) for the milestone-by-milestone testing strategy.
