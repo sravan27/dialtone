@@ -4,6 +4,11 @@ Multi-tenant SaaS platform that gives restaurants an AI-powered phone ordering a
 
 **Status:** Pre-implementation. This repo currently holds the product requirements, database schema, and voice-agent design. No application code has been written yet.
 
+## Functional Flow
+
+- Functional process flow: [docs/functional-process-flow.md](docs/functional-process-flow.md)
+- Technical system architecture: [docs/technical-system-architecture.md](docs/technical-system-architecture.md)
+
 ## Where things live
 
 | Path | What it is |

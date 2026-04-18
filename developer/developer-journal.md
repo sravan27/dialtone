@@ -4,6 +4,35 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## April 18, 2026 — Mermaid documentation expansion completed
+
+**What was done:**
+- Expanded the functional Mermaid flow in `docs/functional-process-flow.md` to include admin data updates, kitchen order lifecycle, Stripe webhook handling, and knowledge-base answer/fallback branching.
+- Added a second Mermaid diagram in `docs/technical-system-architecture.md` describing system components and integration boundaries (Twilio, Vapi, Stripe, OpenAI, Supabase, frontend apps, and Sentry).
+- Added references to both diagrams in:
+  - `README.md` (Functional Flow section)
+  - `docs/PRD-DialTone-2026-04-17.md` (Process Flow References subsection)
+  - `docs/project-status.md` (Source Of Truth list)
+
+**Decisions and rationale:**
+- Kept functional flow and system architecture as separate documents to avoid mixing business-process detail with runtime topology.
+- Linked diagrams from PRD and status docs instead of duplicating Mermaid blocks to keep one canonical source for each diagram.
+
+---
+
+## April 18, 2026 — Functional flow doc extraction and queued follow-ups
+
+**What was done:**
+- Moved the Mermaid functional process flow out of the README and into `docs/functional-process-flow.md`.
+- Updated README to link to the dedicated functional flow document instead of embedding the diagram inline.
+
+**Queued next (requested):**
+- Add a second Mermaid diagram for technical system architecture.
+- Add/replicate functional flow references into the PRD and project status docs.
+- Expand the functional flow with deeper admin, kitchen, and webhook details.
+
+---
+
 ## April 18, 2026 — M2: CI/CD foundation
 
 **What was done:**
