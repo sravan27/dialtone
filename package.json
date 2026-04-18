@@ -1,0 +1,15 @@
+{
+  "name": "dialtone",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.18.3",
+  "devDependencies": {
+    "tailwindcss": "^4.2.2"
+  },
+  "scripts": {
+    "dev:admin": "pnpm --filter @dialtone/admin dev",
+    "dev:kitchen": "pnpm --filter @dialtone/kitchen dev",
+    "build": "pnpm -r build",
+    "check": "pnpm -r typecheck"
+  }
+}
