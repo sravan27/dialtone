@@ -54,7 +54,7 @@ function RootRedirect() {
  */
 function ManagerRoute({ children }: { children: React.ReactNode }) {
   const { staffRole } = useAuth();
-  if (staffRole && !canManageMenu(staffRole)) return <Navigate to="/orders" replace />;
+  if (!staffRole || !canManageMenu(staffRole)) return <Navigate to="/orders" replace />;
   return <>{children}</>;
 }
 
