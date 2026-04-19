@@ -4,6 +4,26 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## April 19, 2026 — PR #18 review fixes for M7 Stripe + SMS wiring
+
+**What was done:**
+
+- Fixed two P1 Stripe-safety bugs flagged by the PR #18 review. In both `supabase/functions/vapi_finalize_order/index.ts` and `supabase/functions/admin_create_manual_order/index.ts`, the per-item `unit_amount_cents` was computed as `line_total_cents / quantity` — mathematically integer under our cart invariant (`line_total = unit × quantity`), but IEEE-754 division can drift by a fractional cent (e.g. `333.0000000001`). Stripe's Checkout Session API rejects non-integer `unit_amount` values with a 400, and the order would be left stuck at `pending_payment` with no payment link sent. Wrapped both sites in `Math.round()`.
+- Fixed a P2 silent-failure bug in `supabase/functions/_shared/sms.ts`. After the successful Twilio send, we patch the `sms_messages` row with the returned SID + `from_number` + `sent_at`, but the `.update()` error wasn't being captured. If that patch failed, the SMS had already gone out but the audit row stayed incomplete (empty `from_number`, null `sent_at`), hurting admin diagnostics. Captured the error and logged via `console.error('[sms_messages_patch_failed]', …)`; left non-fatal because the SMS already succeeded — reversing the send isn't possible and isn't desired.
+- Added a new AGENTS.md convention so future Stripe writes don't repeat the fractional-cent mistake: "Stripe money fields must be integer cents. Any `line_total_cents / quantity`-style derivation MUST pass through `Math.round()` before going into a Stripe request." README top-line status bumped from "M1–M6 complete, next M7" to "M1–M7 complete, next M8" (M7 was delivered but the README banner wasn't refreshed in the M7 landing).
+
+**Decisions and rationale:**
+
+- **`Math.round()` is the right defense, not a cart-struct refactor.** One alternative was to track `unit_amount_cents` directly on `CartItem` alongside `line_total_cents`, avoiding the division entirely. That's a larger shape change touching the voice cart, validator, readback, and `finalize_voice_order` RPC. The invariant already holds mathematically; `Math.round()` handles the float-drift corner case with one line and zero blast radius. If we later surface per-unit amounts in the UI for another reason, the refactor becomes attractive — not worth doing preemptively.
+- **SMS patch failure stays non-fatal.** The Twilio POST already returned success, so the message is in Twilio's queue and the customer will receive it. If we throw here, the caller (admin or voice flow) sees a misleading error even though the user-visible outcome succeeded. The right trade-off is: log loudly, surface to operators via the function log stream, and let the `sms_messages` row exist in its degraded state. A follow-up reconciliation job could later re-fetch the Twilio SID by looking up the most recent message to the recipient — deferred until we actually see the failure in production.
+
+**Follow-ups / known issues:**
+
+- If the `sms_messages` patch failure mode shows up in practice, add a reconciliation helper that queries Twilio for recent messages to the recipient and backfills the SID on the orphaned row. For now, the `console.error` is the only observability.
+- The Stripe unit-amount rounding is a guard, not a correctness-critical path today (our modifier-adjusted line totals are always `quantity * integer` in our seed data). If we ever introduce percent-based discounts or tax-per-line, the rounding needs to move earlier in the pipeline so the displayed total matches the Stripe total exactly.
+
+---
+
 ## April 19, 2026 — M7 Stripe + SMS wiring delivered
 
 **What was done:**
