@@ -4,22 +4,67 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
-## April 19, 2026 — Coming-soon landing page live at dialtone.menu on Cloudflare
+## April 19, 2026 — M5 rollback selection fix for completed orders
 
 **What was done:**
-- Deployed `index.html` (the coming-soon landing page) to Cloudflare Workers. Now reachable at [dialtone.menu](https://dialtone.menu).
-- Noted the deploy in `AGENTS.md`, `docs/project-status.md`, `developer/dialtone-tech-stack.md`, and `README.md` so the status is discoverable from every entry point.
+- Fixed a kitchen-board regression in `apps/kitchen/src/app.tsx` where optimistic completion cleared the detail panel selection before the write finished, but a failed update only rolled the order back into the `Ready` column and did not restore the selection.
+- Added a `selectedOrderId` ref so the completion path can tell whether it actually cleared the currently viewed order, then restore that selection on rollback without overriding any newer user selection made while the request was in flight.
 
 **Decisions and rationale:**
-- **Domain:** `dialtone.ai` was unavailable at registration, so the product is registered as **`dialtone.menu`**. This resolves the `.ai`-vs-`.menu` half of the historic PRD-vs-tech-stack discrepancy in favor of `.menu` — not as a preference, but because `.ai` wasn't on the table.
-- **Hosting:** shipping the landing page on Cloudflare Workers is a de-facto commitment to the Cloudflare direction of the discrepancy for the marketing origin. The tech-stack doc already specified Cloudflare Workers; the zone sits on Cloudflare DNS, which makes `kitchen.dialtone.menu` and `admin.dialtone.menu` a straight "add Custom Domain" step on each Worker when the apps deploy at M8.
-- Swept the PRD (`docs/PRD-DialTone-2026-04-17.md`) in the same session: kitchen/admin platform lines now say `kitchen.dialtone.menu` / `admin.dialtone.menu` (Cloudflare Workers with Static Assets); tech-stack table row changed from `Vercel (frontend) + Supabase Cloud` to `Cloudflare Workers with Static Assets (frontend) + Supabase Cloud`; Phase-1 and Phase-4 deploy steps retargeted to Cloudflare Workers; ops cost table row changed from `Vercel (Pro) $20/mo` to `Cloudflare Workers $0 (Free tier covers v1 scale; $5/mo on Workers Paid if limits grow)`. Discrepancy callouts in `AGENTS.md` and `docs/project-status.md` replaced with a "Deployment target (resolved)" section pointing at the same facts.
-- Vercel rationale retained in `developer/dialtone-tech-stack.md` under "What was considered and rejected" — that's historical design context, not a live discrepancy.
+- Kept the fix local to the completion flow instead of adding new shared helper state. The bug was specifically caused by optimistic selection clearing around the async update boundary, so the smallest correct fix is to track whether that selection was cleared and restore only in that case.
 
 **Follow-ups / known issues:**
-- Provision `kitchen.dialtone.menu` and `admin.dialtone.menu` as Cloudflare Workers Custom Domains when the M8 app deploys land. DNS and TLS are automatic since the zone is already on Cloudflare.
+- None for this specific regression. `pnpm ci:fast` should stay green after the fix.
 
----
+## April 19, 2026 — M5 kitchen tablet completed and validated
+
+**What was done:**
+- Completed the M5 kitchen tablet pass by manually validating the live kitchen board on a real tablet over the LAN preview path.
+- Verified the full operator workflow end to end: authenticated sign-in, realtime arrival of new paid orders, explicit sound arming and test playback, unread/new order indication, and tap-to-advance transitions through `paid` -> `preparing` -> `ready` -> `completed`.
+- Adjusted the header controls in `apps/kitchen/src/app.tsx` so the unread/new indicator is passive and a dedicated `Test sound` action exists for manual QA, removing the misleading clickable `NEW` behavior.
+- Returned `apps/kitchen/.env.local` to the normal localhost Supabase URL after tablet QA completed.
+
+**Decisions and rationale:**
+- Kept the `New` label as a passive indicator instead of a button because it represents unread paid tickets, not an action. The dedicated sound-test control makes QA explicit and avoids an ambiguous no-op click target.
+- Used the temporary LAN Supabase URL only for manual device validation, then restored localhost immediately after the QA pass so day-to-day development remains predictable.
+
+**Follow-ups / known issues:**
+- M5 is complete. Next milestone is M6 (voice pipeline).
+
+## April 19, 2026 — Staff RLS recursion fix discovered during M5 validation
+
+**What was done:**
+- While validating the kitchen app against the live local Supabase stack, found that the authenticated `staff` lookup used by both admin and kitchen failed with `infinite recursion detected in policy for relation "staff"`.
+- Added `supabase/migrations/0003_staff_rls_fix.sql` to harden the helper path: `user_restaurant_ids()` now runs with `row_security = off`, and a new `user_owned_restaurant_ids()` helper backs owner-only `staff_modify` checks without querying `staff` recursively inside the policy.
+- Updated `developer/dialtone-schema.sql` to keep the authoritative schema doc aligned with the applied fix.
+- Added a regression test in `packages/shared/test/db/rls.test.ts` proving authenticated staff can read the active `staff` rows for their own restaurant without triggering policy recursion.
+
+**Decisions and rationale:**
+- Chose an additive migration instead of rewriting the existing migration history, because the local Supabase project had already applied `0001_initial.sql` and needed a forward fix.
+- Kept `staff_select` restaurant-scoped rather than self-only. The product model explicitly allows staff visibility within the restaurant, and the kitchen/admin boot path only requires same-restaurant access.
+- Moved owner authorization into a dedicated security-definer helper so future staff-management work does not inherit the same recursion trap.
+
+**Follow-ups / known issues:**
+- After applying the migration, the local Supabase DB needs a reset or migration push before the kitchen validation should be rerun.
+
+## April 19, 2026 — M5 kitchen tablet implementation started
+
+**What was done:**
+- Replaced the `apps/kitchen/src/app.tsx` scaffold with a working kitchen tablet flow: in-app staff sign-in, active-staff restaurant lookup, realtime board columns (`New`, `Preparing`, `Ready`), unread paid-order badge, order detail panel, and touch-sized advance actions.
+- Added `apps/kitchen/src/lib/supabase.ts` so the kitchen app now uses the shared browser client factory the same way the admin app does, but without introducing a second env/config pattern.
+- Added `apps/kitchen/src/lib/board.ts` for the kitchen board state rules: visible statuses, column mapping, next-status transitions, alert eligibility, and upsert/removal behavior.
+- Added `apps/kitchen/test/board.test.ts` and updated `vitest.config.ts` so kitchen utility tests run in the workspace unit suite.
+- Updated `docs/project-status.md` to move M5 from "next" to "in progress" now that real implementation work has landed.
+
+**Decisions and rationale:**
+- Kept kitchen auth lightweight and local to the app instead of pulling in routing/form libraries or trying to share the admin auth context directly. The important constraint is authenticated staff access under RLS; a simple sign-in gate satisfies that without widening the dependency surface.
+- Scoped the realtime board to the authenticated staff member's restaurant via normal Supabase auth and the existing RLS model rather than introducing any `service_role` shortcut or environment-based tenant override.
+- Used optimistic UI for state transitions (`paid` -> `preparing` -> `ready` -> `completed`) and rolled back on write failure. This keeps the board responsive on cheap tablets while still preserving correctness when writes fail.
+- Split pure kitchen board rules into a small tested helper module so duplicate-event handling, column logic, and transition behavior are validated without needing full browser/component tests first.
+
+**Follow-ups / known issues:**
+- The visual/touch-first validation step in M5 is still manual. The code is now in place, but an actual budget-tablet QA pass remains to be done before M5 can be called complete.
+- Audio alerts rely on browser audio permissions and may require the staff user to tap "Enable sound" once before the browser allows playback. The unread badge remains the fallback signal.
 
 ## April 19, 2026 — PR #15 review fixes for admin auth and save flows
 
