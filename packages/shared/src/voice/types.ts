@@ -1,0 +1,106 @@
+/**
+ * Types used across the voice pipeline — kept pure (no Deno/Node APIs) so
+ * the same modules can be imported from Edge Functions (Deno) and unit
+ * tests (Vitest/Node).
+ */
+
+export type Fulfillment = 'pickup' | 'delivery';
+
+export type ToneName = 'warm_casual' | 'polished' | 'fast_efficient';
+
+export interface MenuModifierOption {
+  id: string;
+  name: string;
+  price_delta_cents: number;
+  is_default: boolean;
+  is_available: boolean;
+  sort_order: number;
+}
+
+export interface MenuModifierGroup {
+  id: string;
+  name: string;
+  description: string | null;
+  is_required: boolean;
+  min_selections: number;
+  max_selections: number;
+  sort_order: number;
+  options: MenuModifierOption[];
+}
+
+export interface MenuItem {
+  id: string;
+  name: string;
+  description: string | null;
+  base_price_cents: number;
+  sort_order: number;
+  is_available: boolean;
+  modifier_groups: MenuModifierGroup[];
+}
+
+export interface MenuCategory {
+  id: string;
+  name: string;
+  description: string | null;
+  sort_order: number;
+  items: MenuItem[];
+}
+
+export interface Menu {
+  restaurant_id: string;
+  categories: MenuCategory[];
+}
+
+export interface CartModifier {
+  modifier_group_id: string;
+  modifier_option_id: string;
+  group_name: string;
+  option_name: string;
+  price_delta_cents: number;
+}
+
+export interface CartItem {
+  menu_item_id: string;
+  name: string;
+  base_price_cents: number;
+  quantity: number;
+  modifiers: CartModifier[];
+  notes: string | null;
+  line_total_cents: number;
+  item_summary: string;
+}
+
+export interface Cart {
+  items: CartItem[];
+}
+
+export interface DeliveryAddress {
+  line1: string;
+  line2?: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  instructions?: string;
+}
+
+export interface PromptContext {
+  restaurant_name: string;
+  location_summary: string;
+  hours_today: string;
+  is_currently_open: boolean;
+  delivery_enabled: boolean;
+  delivery_radius: string;
+  delivery_minimum: string;
+  menu_summary: string;
+  tone: ToneName;
+  reservations_enabled: boolean;
+  max_party_size: number;
+  min_lead_time_minutes: number;
+  max_lead_time_days: number;
+  caller_phone: string;
+  known_customer_name: string;
+  returning_customer: boolean;
+  current_date: string;
+  knowledge_base_enabled: boolean;
+  knowledge_categories: string;
+}

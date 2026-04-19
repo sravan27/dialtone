@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest';
+
+import { filterMenuByCategory, menuSummary, normalizeMenu } from '../../src/voice/menu';
+import type { RawMenuData } from '../../src/voice/menu';
+
+const RESTAURANT_ID = '11111111-1111-1111-1111-111111111111';
+
+function buildRaw(): RawMenuData {
+  return {
+    restaurant_id: RESTAURANT_ID,
+    categories: [
+      { id: 'c1', name: 'Drinks', description: null, sort_order: 1, is_active: true },
+      { id: 'c2', name: 'Apps', description: null, sort_order: 0, is_active: true },
+      { id: 'c3', name: 'Hidden', description: null, sort_order: 2, is_active: false },
+      { id: 'c4', name: 'EmptyCat', description: null, sort_order: 3, is_active: true },
+    ],
+    items: [
+      {
+        id: 'i1',
+        category_id: 'c2',
+        name: 'Edamame',
+        description: null,
+        base_price_cents: 599,
+        sort_order: 0,
+        is_available: true,
+        is_active: true,
+      },
+      {
+        id: 'i2',
+        category_id: 'c1',
+        name: 'Green Tea',
+        description: null,
+        base_price_cents: 299,
+        sort_order: 0,
+        is_available: true,
+        is_active: true,
+      },
+      {
+        id: 'i3',
+        category_id: 'c2',
+        name: 'SoldOut',
+        description: null,
+        base_price_cents: 999,
+        sort_order: 1,
+        is_available: false, // 86'd
+        is_active: true,
+      },
+      {
+        id: 'i4',
+        category_id: 'c3',
+        name: 'InHiddenCat',
+        description: null,
+        base_price_cents: 100,
+        sort_order: 0,
+        is_available: true,
+        is_active: true,
+      },
+    ],
+    modifier_groups: [
+      {
+        id: 'g1',
+        menu_item_id: 'i1',
+        name: 'Salt level',
+        description: null,
+        is_required: false,
+        min_selections: 0,
+        max_selections: 1,
+        sort_order: 0,
+        is_active: true,
+      },
+    ],
+    modifier_options: [
+      {
+        id: 'o1',
+        modifier_group_id: 'g1',
+        name: 'Light salt',
+        price_delta_cents: 0,
+        is_default: true,
+        is_available: true,
+        is_active: true,
+        sort_order: 0,
+      },
+      {
+        id: 'o2',
+        modifier_group_id: 'g1',
+        name: 'Extra salt',
+        price_delta_cents: 0,
+        is_default: false,
+        is_available: false, // unavailable option should drop
+        is_active: true,
+        sort_order: 1,
+      },
+    ],
+  };
+}
+
+describe('normalizeMenu', () => {
+  it('sorts categories by sort_order and drops inactive ones', () => {
+    const menu = normalizeMenu(buildRaw());
+    expect(menu.categories.map((c) => c.name)).toEqual(['Apps', 'Drinks']);
+  });
+
+  it('drops unavailable + inactive items and empty categories', () => {
+    const menu = normalizeMenu(buildRaw());
+    const apps = menu.categories.find((c) => c.name === 'Apps')!;
+    expect(apps.items.map((i) => i.name)).toEqual(['Edamame']);
+    expect(menu.categories.find((c) => c.name === 'EmptyCat')).toBeUndefined();
+  });
+
+  it('drops unavailable modifier options', () => {
+    const menu = normalizeMenu(buildRaw());
+    const edamame = menu.categories
+      .find((c) => c.name === 'Apps')!
+      .items.find((i) => i.name === 'Edamame')!;
+    expect(edamame.modifier_groups).toHaveLength(1);
+    expect(edamame.modifier_groups[0]?.options.map((o) => o.name)).toEqual(['Light salt']);
+  });
+});
+
+describe('menuSummary', () => {
+  it('lists visible categories comma-separated', () => {
+    const menu = normalizeMenu(buildRaw());
+    expect(menuSummary(menu)).toBe('Apps, Drinks');
+  });
+});
+
+describe('filterMenuByCategory', () => {
+  const menu = normalizeMenu(buildRaw());
+  it('returns full menu when category undefined', () => {
+    expect(filterMenuByCategory(menu, undefined).categories).toHaveLength(2);
+  });
+  it('matches category name case-insensitively', () => {
+    const filtered = filterMenuByCategory(menu, 'drinks');
+    expect(filtered.categories).toHaveLength(1);
+    expect(filtered.categories[0]?.name).toBe('Drinks');
+  });
+  it('returns empty category list on unknown category', () => {
+    expect(filterMenuByCategory(menu, 'desserts').categories).toEqual([]);
+  });
+});

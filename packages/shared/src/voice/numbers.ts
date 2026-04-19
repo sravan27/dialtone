@@ -1,0 +1,70 @@
+/**
+ * Spoken-number helpers for the voice agent.
+ *
+ * The agent reads totals aloud (e.g. "twenty-two dollars and eighty cents"),
+ * never as digits. All conversions handle 0–999 for dollars and 0–99 for
+ * cents — more than enough for any realistic restaurant order.
+ */
+
+const UNDER_TWENTY = [
+  'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+  'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
+  'seventeen', 'eighteen', 'nineteen',
+];
+
+const TENS = [
+  '', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety',
+];
+
+export function numberToWords(n: number): string {
+  if (!Number.isInteger(n) || n < 0) {
+    throw new Error(`numberToWords: expected non-negative integer, got ${n}`);
+  }
+  if (n < 20) return UNDER_TWENTY[n]!;
+  if (n < 100) {
+    const tensWord = TENS[Math.floor(n / 10)]!;
+    const ones = n % 10;
+    return ones === 0 ? tensWord : `${tensWord}-${UNDER_TWENTY[ones]}`;
+  }
+  if (n < 1000) {
+    const hundreds = Math.floor(n / 100);
+    const remainder = n % 100;
+    const head = `${UNDER_TWENTY[hundreds]} hundred`;
+    return remainder === 0 ? head : `${head} ${numberToWords(remainder)}`;
+  }
+  throw new Error(`numberToWords: only supports 0–999, got ${n}`);
+}
+
+/**
+ * "twenty-two dollars and eighty cents" / "eighty cents" / "one dollar".
+ * Integer cents in, spoken string out. Never quotes digits.
+ */
+export function centsToSpokenDollars(cents: number): string {
+  if (!Number.isInteger(cents) || cents < 0) {
+    throw new Error(`centsToSpokenDollars: expected non-negative integer cents, got ${cents}`);
+  }
+  const dollars = Math.floor(cents / 100);
+  const remainder = cents % 100;
+
+  if (dollars === 0 && remainder === 0) return 'zero dollars';
+  if (dollars === 0) {
+    return `${numberToWords(remainder)} ${remainder === 1 ? 'cent' : 'cents'}`;
+  }
+  const dollarLabel = dollars === 1 ? 'dollar' : 'dollars';
+  if (remainder === 0) return `${numberToWords(dollars)} ${dollarLabel}`;
+
+  const centLabel = remainder === 1 ? 'cent' : 'cents';
+  return `${numberToWords(dollars)} ${dollarLabel} and ${numberToWords(remainder)} ${centLabel}`;
+}
+
+/**
+ * Oxford-comma join for a spoken list: ["a"]→"a", ["a","b"]→"a and b",
+ * ["a","b","c"]→"a, b, and c". Used for modifier readbacks.
+ */
+export function joinSpoken(parts: readonly string[]): string {
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0]!;
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  const head = parts.slice(0, -1).join(', ');
+  return `${head}, and ${parts[parts.length - 1]}`;
+}

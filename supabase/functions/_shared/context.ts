@@ -1,0 +1,200 @@
+/**
+ * Assembles the PromptContext from database rows for `vapi_call_start`.
+ * Kept in its own file so the HTTP handler stays short and this logic
+ * is easy to reason about when the prompt template evolves.
+ */
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+import type { Database } from '../../../packages/shared/src/supabase/types.ts';
+import type { PromptContext, ToneName } from '../../../packages/shared/src/voice/types.ts';
+import { formatHoursToday, isOpenNow } from '../../../packages/shared/src/voice/hours.ts';
+import { menuSummary, normalizeMenu } from '../../../packages/shared/src/voice/menu.ts';
+
+export interface RestaurantLookup {
+  restaurant_id: string;
+  restaurant_name: string;
+  restaurant_timezone: string;
+  voice_agent_tone: ToneName;
+  voice_agent_greeting: string | null;
+  location_id: string;
+  location_summary: string;
+  delivery_enabled: boolean;
+  delivery_radius_miles: number | null;
+  delivery_minimum_cents: number;
+  tax_rate_bps: number;
+}
+
+export async function lookupRestaurantByDestination(
+  client: SupabaseClient<Database>,
+  destinationPhone: string,
+): Promise<RestaurantLookup | null> {
+  const { data: restaurant, error: rErr } = await client
+    .from('restaurants')
+    .select('id, name, timezone, voice_agent_tone, voice_agent_greeting')
+    .eq('phone_number', destinationPhone)
+    .eq('is_active', true)
+    .maybeSingle();
+  if (rErr) throw rErr;
+  if (!restaurant) return null;
+
+  const { data: location, error: lErr } = await client
+    .from('locations')
+    .select(
+      'id, address_line1, city, state, delivery_enabled, delivery_radius_miles, delivery_minimum_cents, tax_rate_bps',
+    )
+    .eq('restaurant_id', restaurant.id)
+    .eq('is_primary', true)
+    .eq('is_active', true)
+    .maybeSingle();
+  if (lErr) throw lErr;
+  if (!location) return null;
+
+  return {
+    restaurant_id: restaurant.id,
+    restaurant_name: restaurant.name,
+    restaurant_timezone: restaurant.timezone,
+    voice_agent_tone: restaurant.voice_agent_tone as ToneName,
+    voice_agent_greeting: restaurant.voice_agent_greeting,
+    location_id: location.id,
+    location_summary: [location.address_line1, location.city, location.state]
+      .filter(Boolean)
+      .join(', '),
+    delivery_enabled: location.delivery_enabled,
+    delivery_radius_miles: location.delivery_radius_miles,
+    delivery_minimum_cents: location.delivery_minimum_cents,
+    tax_rate_bps: location.tax_rate_bps,
+  };
+}
+
+export interface CustomerLookup {
+  customer_id: string | null;
+  known_customer_name: string;
+  returning_customer: boolean;
+}
+
+export async function lookupCustomer(
+  client: SupabaseClient<Database>,
+  restaurantId: string,
+  callerPhone: string,
+): Promise<CustomerLookup> {
+  const { data, error } = await client
+    .from('customers')
+    .select('id, name')
+    .eq('restaurant_id', restaurantId)
+    .eq('phone', callerPhone)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return { customer_id: null, known_customer_name: '', returning_customer: false };
+  return {
+    customer_id: data.id,
+    known_customer_name: data.name ?? '',
+    returning_customer: true,
+  };
+}
+
+export interface PromptBuildInputs {
+  restaurant: RestaurantLookup;
+  customer: CustomerLookup;
+  caller_phone: string;
+  now: Date; // already localized to restaurant timezone
+  current_date_str: string; // e.g. "2026-04-19 (Sunday)"
+}
+
+export async function buildPromptContext(
+  client: SupabaseClient<Database>,
+  inputs: PromptBuildInputs,
+): Promise<PromptContext> {
+  const { restaurant, customer, caller_phone, now, current_date_str } = inputs;
+
+  const dow = now.getDay();
+  const { data: hoursRow } = await client
+    .from('operating_hours')
+    .select('day_of_week, open_time, close_time, is_closed')
+    .eq('location_id', restaurant.location_id)
+    .eq('day_of_week', dow)
+    .maybeSingle();
+
+  const hours_today = formatHoursToday(hoursRow ?? null);
+  const is_currently_open = isOpenNow(hoursRow ?? null, now);
+
+  const [categoriesRes, itemsRes] = await Promise.all([
+    client
+      .from('menu_categories')
+      .select('id, name, description, sort_order, is_active')
+      .eq('restaurant_id', restaurant.restaurant_id),
+    client
+      .from('menu_items')
+      .select(
+        'id, category_id, name, description, base_price_cents, sort_order, is_available, is_active',
+      )
+      .eq('restaurant_id', restaurant.restaurant_id),
+  ]);
+  if (categoriesRes.error) throw categoriesRes.error;
+  if (itemsRes.error) throw itemsRes.error;
+
+  const menu = normalizeMenu({
+    restaurant_id: restaurant.restaurant_id,
+    categories: categoriesRes.data,
+    items: itemsRes.data,
+    modifier_groups: [],
+    modifier_options: [],
+  });
+
+  const { data: rules } = await client
+    .from('reservation_rules')
+    .select(
+      'reservations_enabled, max_party_size, min_lead_time_minutes, max_lead_time_days',
+    )
+    .eq('location_id', restaurant.location_id)
+    .maybeSingle();
+
+  const kbRes = await client
+    .from('knowledge_sources')
+    .select('id', { count: 'exact', head: true })
+    .eq('restaurant_id', restaurant.restaurant_id)
+    .eq('is_active', true)
+    .eq('index_status', 'ready');
+
+  const deliveryRadius = restaurant.delivery_radius_miles
+    ? `${restaurant.delivery_radius_miles} miles`
+    : '';
+  const deliveryMinimum = restaurant.delivery_minimum_cents
+    ? `$${(restaurant.delivery_minimum_cents / 100).toFixed(2).replace(/\.00$/, '')}`
+    : '';
+
+  return {
+    restaurant_name: restaurant.restaurant_name,
+    location_summary: restaurant.location_summary,
+    hours_today,
+    is_currently_open,
+    delivery_enabled: restaurant.delivery_enabled,
+    delivery_radius: deliveryRadius,
+    delivery_minimum: deliveryMinimum,
+    menu_summary: menuSummary(menu),
+    tone: restaurant.voice_agent_tone,
+    reservations_enabled: rules?.reservations_enabled ?? false,
+    max_party_size: rules?.max_party_size ?? 0,
+    min_lead_time_minutes: rules?.min_lead_time_minutes ?? 0,
+    max_lead_time_days: rules?.max_lead_time_days ?? 0,
+    caller_phone,
+    known_customer_name: customer.known_customer_name,
+    returning_customer: customer.returning_customer,
+    current_date: current_date_str,
+    knowledge_base_enabled: (kbRes.count ?? 0) > 0,
+    knowledge_categories: '',
+  };
+}
+
+/**
+ * "2026-04-19 (Sunday)" — used as the current_date substitution. The
+ * caller passes the already-localized Date; we do not re-shift timezones
+ * here.
+ */
+export function formatCurrentDate(nowLocal: Date): string {
+  const y = nowLocal.getFullYear();
+  const m = String(nowLocal.getMonth() + 1).padStart(2, '0');
+  const d = String(nowLocal.getDate()).padStart(2, '0');
+  const weekday = nowLocal.toLocaleDateString('en-US', { weekday: 'long' });
+  return `${y}-${m}-${d} (${weekday})`;
+}

@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+
+import { centsToSpokenDollars, joinSpoken, numberToWords } from '../../src/voice/numbers';
+
+describe('numberToWords', () => {
+  it.each([
+    [0, 'zero'],
+    [1, 'one'],
+    [12, 'twelve'],
+    [19, 'nineteen'],
+    [20, 'twenty'],
+    [21, 'twenty-one'],
+    [47, 'forty-seven'],
+    [99, 'ninety-nine'],
+    [100, 'one hundred'],
+    [101, 'one hundred one'],
+    [250, 'two hundred fifty'],
+    [999, 'nine hundred ninety-nine'],
+  ])('%i → %s', (n, expected) => {
+    expect(numberToWords(n)).toBe(expected);
+  });
+
+  it('rejects negative input', () => {
+    expect(() => numberToWords(-1)).toThrow();
+  });
+
+  it('rejects numbers beyond 999', () => {
+    expect(() => numberToWords(1000)).toThrow();
+  });
+});
+
+describe('centsToSpokenDollars', () => {
+  it.each([
+    [0, 'zero dollars'],
+    [1, 'one cent'],
+    [99, 'ninety-nine cents'],
+    [100, 'one dollar'],
+    [150, 'one dollar and fifty cents'],
+    [2280, 'twenty-two dollars and eighty cents'],
+    [2000, 'twenty dollars'],
+    [10001, 'one hundred dollars and one cent'],
+  ])('%i¢ → %s', (cents, expected) => {
+    expect(centsToSpokenDollars(cents)).toBe(expected);
+  });
+
+  it('rejects negative cents', () => {
+    expect(() => centsToSpokenDollars(-50)).toThrow();
+  });
+});
+
+describe('joinSpoken', () => {
+  it('handles empty list', () => {
+    expect(joinSpoken([])).toBe('');
+  });
+  it('handles single element', () => {
+    expect(joinSpoken(['pepperoni'])).toBe('pepperoni');
+  });
+  it('handles two elements with "and"', () => {
+    expect(joinSpoken(['pepperoni', 'olives'])).toBe('pepperoni and olives');
+  });
+  it('uses Oxford comma for 3+', () => {
+    expect(joinSpoken(['a', 'b', 'c'])).toBe('a, b, and c');
+    expect(joinSpoken(['a', 'b', 'c', 'd'])).toBe('a, b, c, and d');
+  });
+});

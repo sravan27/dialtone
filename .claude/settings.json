@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pnpm supabase *)",
+      "Bash(sg docker *)",
+      "Bash(pnpm test *)",
+      "Bash(curl -s -X POST http://127.0.0.1:54321/functions/v1/vapi_call_start -H 'Content-Type: application/json' -d '{\"call_id\":\"probe-1\",\"caller_phone\":\"+15551111111\",\"destination_phone\":\"+15551110100\"}')",
+      "Bash(pnpm test:integration)",
+      "Bash(pnpm ci:fast)",
+      "Bash(pnpm ci:full)"
+    ]
+  }
+}

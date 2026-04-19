@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  DEFAULT_GREETINGS,
+  TONE_GUIDANCE,
+  renderGreeting,
+  renderPrompt,
+} from '../../src/voice/prompt';
+import { selectTools } from '../../src/voice/tools';
+import type { PromptContext, ToneName } from '../../src/voice/types';
+
+function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
+  return {
+    restaurant_name: "Sui's Sushi",
+    location_summary: '512 N Clark St, Chicago',
+    hours_today: 'open today 11am to 9:30pm',
+    is_currently_open: true,
+    delivery_enabled: true,
+    delivery_radius: '5 miles',
+    delivery_minimum: '$20',
+    menu_summary: 'Appetizers, Sushi Rolls, Drinks',
+    tone: 'warm_casual',
+    reservations_enabled: true,
+    max_party_size: 8,
+    min_lead_time_minutes: 60,
+    max_lead_time_days: 30,
+    caller_phone: '+19015551234',
+    known_customer_name: '',
+    returning_customer: false,
+    current_date: '2026-04-19 (Sunday)',
+    knowledge_base_enabled: false,
+    knowledge_categories: '',
+    ...overrides,
+  };
+}
+
+describe('renderPrompt — branching sections', () => {
+  it('renders OPEN when is_currently_open = true and CLOSED when false', () => {
+    expect(renderPrompt(baseContext({ is_currently_open: true }))).toContain('Currently OPEN');
+    expect(renderPrompt(baseContext({ is_currently_open: false }))).toContain('Currently CLOSED');
+  });
+
+  it('renders delivery availability when delivery_enabled', () => {
+    const open = renderPrompt(baseContext({ delivery_enabled: true }));
+    expect(open).toContain('available within 5 miles with a $20 minimum');
+    const closed = renderPrompt(baseContext({ delivery_enabled: false }));
+    expect(closed).toContain('not available — pickup only');
+  });
+
+  it('includes reservations block and tools hint when reservations_enabled', () => {
+    const on = renderPrompt(baseContext({ reservations_enabled: true }));
+    expect(on).toContain('available for parties up to 8');
+    expect(on).toContain('Booking a reservation');
+    expect(on).toContain('check_availability');
+  });
+
+  it('omits reservations block when reservations_enabled is false', () => {
+    const off = renderPrompt(baseContext({ reservations_enabled: false }));
+    expect(off).toContain("not available — do NOT offer reservations");
+    expect(off).not.toContain('Booking a reservation');
+  });
+
+  it('renders "Known customer" block only when returning_customer', () => {
+    const returning = renderPrompt(
+      baseContext({ returning_customer: true, known_customer_name: 'Mike' }),
+    );
+    expect(returning).toContain('# Known customer');
+    expect(returning).toContain('belongs to Mike');
+
+    const firstTime = renderPrompt(baseContext({ returning_customer: false }));
+    expect(firstTime).not.toContain('# Known customer');
+  });
+
+  it('renders KB-enabled vs disabled language under core rule 2', () => {
+    const on = renderPrompt(baseContext({ knowledge_base_enabled: true }));
+    expect(on).toContain('call lookup_knowledge first');
+    const off = renderPrompt(baseContext({ knowledge_base_enabled: false }));
+    expect(off).toContain('does not have a knowledge base configured');
+  });
+
+  it('injects the correct tone guidance for each preset', () => {
+    (Object.keys(TONE_GUIDANCE) as ToneName[]).forEach((tone) => {
+      const rendered = renderPrompt(baseContext({ tone }));
+      // Each preset starts with a distinctive phrase
+      const needle = TONE_GUIDANCE[tone].slice(0, 40);
+      expect(rendered).toContain(needle);
+    });
+  });
+
+  it('interpolates current_date so the agent uses the right day', () => {
+    const rendered = renderPrompt(baseContext({ current_date: '2026-12-25 (Friday)' }));
+    expect(rendered).toContain('Today is 2026-12-25 (Friday).');
+  });
+
+  it('leaves no unresolved mustache tags', () => {
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).not.toMatch(/\{\{[^}]+\}\}/);
+  });
+});
+
+describe('renderGreeting', () => {
+  it('uses the with_reservations variant when reservations are enabled', () => {
+    const g = renderGreeting('warm_casual', true, "Sui's Sushi", null);
+    expect(g).toBe(
+      DEFAULT_GREETINGS.warm_casual.with_reservations.replace('{{restaurant_name}}', "Sui's Sushi"),
+    );
+  });
+
+  it('uses the order_only variant when reservations are disabled', () => {
+    const g = renderGreeting('fast_efficient', false, "Sui's Sushi", null);
+    expect(g).toBe("Sui's Sushi, pickup or delivery?");
+  });
+
+  it('prefers a custom override when provided', () => {
+    const g = renderGreeting('polished', true, "Sui's Sushi", 'Welcome to {{restaurant_name}}!');
+    expect(g).toBe("Welcome to Sui's Sushi!");
+  });
+});
+
+describe('selectTools', () => {
+  it('returns ordering + end_call tools regardless of flags (M6 scope)', () => {
+    const names = selectTools({ reservations_enabled: false, knowledge_base_enabled: false }).map(
+      (t) => t.name,
+    );
+    expect(names).toEqual([
+      'get_menu',
+      'add_item_to_order',
+      'remove_last_item',
+      'finalize_order',
+      'end_call',
+    ]);
+  });
+
+  it('does not yet expose reservation/kb tool endpoints (deferred to M9/M10)', () => {
+    const names = selectTools({ reservations_enabled: true, knowledge_base_enabled: true }).map(
+      (t) => t.name,
+    );
+    expect(names).not.toContain('check_availability');
+    expect(names).not.toContain('create_reservation');
+    expect(names).not.toContain('lookup_knowledge');
+  });
+});

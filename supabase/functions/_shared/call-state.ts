@@ -1,0 +1,81 @@
+/**
+ * In-call order state lives on `voice_calls.raw_payload` (JSONB) keyed by
+ * the Vapi call id. This keeps cart state ephemeral — it disappears when
+ * the row is upgraded to an `orders` row at finalize_order time — without
+ * adding a second table.
+ *
+ * Contract:
+ *   raw_payload = {
+ *     cart: { items: CartItem[] },
+ *     restaurant_id: string,
+ *     location_id: string,
+ *     caller_phone: string,
+ *     tool_log: Array<{ tool: string, at: string, summary?: string }>
+ *   }
+ */
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+import type { Database, Json } from '../../../packages/shared/src/supabase/types.ts';
+import type { Cart } from '../../../packages/shared/src/voice/types.ts';
+import { emptyCart } from '../../../packages/shared/src/voice/cart.ts';
+
+export interface CallState {
+  restaurant_id: string;
+  location_id: string;
+  caller_phone: string;
+  cart: Cart;
+  tool_log: Array<{ tool: string; at: string; summary?: string }>;
+}
+
+export function toJson(state: CallState): Json {
+  return state as unknown as Json;
+}
+
+export function fromJson(raw: Json | null): CallState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const cart = (obj['cart'] as Cart | undefined) ?? emptyCart();
+  if (
+    typeof obj['restaurant_id'] !== 'string' ||
+    typeof obj['location_id'] !== 'string' ||
+    typeof obj['caller_phone'] !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    restaurant_id: obj['restaurant_id'],
+    location_id: obj['location_id'],
+    caller_phone: obj['caller_phone'],
+    cart: { items: Array.isArray(cart.items) ? cart.items : [] },
+    tool_log: Array.isArray(obj['tool_log'])
+      ? (obj['tool_log'] as CallState['tool_log'])
+      : [],
+  };
+}
+
+export async function loadCallState(
+  client: SupabaseClient<Database>,
+  vapiCallId: string,
+): Promise<CallState | null> {
+  const { data, error } = await client
+    .from('voice_calls')
+    .select('raw_payload')
+    .eq('vapi_call_id', vapiCallId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return fromJson(data.raw_payload);
+}
+
+export async function saveCallState(
+  client: SupabaseClient<Database>,
+  vapiCallId: string,
+  state: CallState,
+): Promise<void> {
+  const { error } = await client
+    .from('voice_calls')
+    .update({ raw_payload: toJson(state) })
+    .eq('vapi_call_id', vapiCallId);
+  if (error) throw error;
+}
