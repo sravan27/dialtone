@@ -5,14 +5,12 @@ import {
   getConnectionStateForNetworkChange,
   getConnectionStateForRealtimeStatus,
   getKitchenColumn,
-  getNextKitchenStatus,
   getInitialConnectionState,
   isVisibleKitchenStatus,
   shouldAlertForKitchenOrder,
   upsertKitchenOrder,
   type KitchenColumnKey,
   type KitchenConnectionState,
-  type KitchenVisibleStatus,
   VISIBLE_KITCHEN_STATUSES,
 } from './lib/board';
 import { supabase } from './lib/supabase';
@@ -197,10 +195,15 @@ function KitchenBoard({
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const ordersRef = useRef<Order[]>([]);
+  const selectedOrderIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     ordersRef.current = orders;
   }, [orders]);
+
+  useEffect(() => {
+    selectedOrderIdRef.current = selectedOrderId;
+  }, [selectedOrderId]);
 
   const fetchItemsForOrders = useCallback(async (orderIds: string[]) => {
     if (orderIds.length === 0) {
@@ -475,13 +478,14 @@ function KitchenBoard({
 
     const now = new Date().toISOString();
     const { nextStatus, optimisticOrder, updates } = createOptimisticAdvance(order, now);
+    const clearedSelection = nextStatus === 'completed' && selectedOrderIdRef.current === order.id;
 
     setMutatingIds((current) => [...current, order.id]);
     setBoardError(null);
     setOrders((current) => upsertKitchenOrder(current, optimisticOrder));
 
-    if (nextStatus === 'completed') {
-      setSelectedOrderId((current) => (current === order.id ? null : current));
+    if (clearedSelection) {
+      setSelectedOrderId(null);
     }
 
     const { error } = await supabase.from('orders').update(updates).eq('id', order.id);
@@ -492,6 +496,11 @@ function KitchenBoard({
       console.error('Failed to advance kitchen order', error);
       setBoardError('Could not update the order state. The board has been rolled back.');
       setOrders((current) => upsertKitchenOrder(current, order));
+
+      if (clearedSelection) {
+        setSelectedOrderId((current) => current ?? order.id);
+      }
+
       return;
     }
 
