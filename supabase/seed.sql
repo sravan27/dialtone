@@ -128,13 +128,14 @@ INSERT INTO auth.identities (
 -- =====================================================================
 -- RESTAURANTS
 -- =====================================================================
-INSERT INTO restaurants (id, name, slug, timezone, voice_agent_tone, is_active)
+INSERT INTO restaurants (id, name, slug, timezone, phone_number, voice_agent_tone, is_active)
 VALUES
   (
     '11111111-1111-1111-1111-111111111111',
     'Sui''s Sushi',
     'suis-sushi',
     'America/Chicago',
+    '+15551110100',
     'warm_casual',
     true
   ),
@@ -143,6 +144,7 @@ VALUES
     'Rival Ramen',
     'rival-ramen',
     'America/Chicago',
+    '+15551110200',
     'warm_casual',
     true
   );
@@ -157,6 +159,7 @@ INSERT INTO locations (
   latitude, longitude,
   delivery_enabled, delivery_radius_miles,
   delivery_fee_cents, delivery_minimum_cents,
+  tax_rate_bps,
   is_primary, is_active
 ) VALUES
   (
@@ -167,6 +170,7 @@ INSERT INTO locations (
     41.890680, -87.630600,
     true, 5.00,
     399, 2000,
+    1025,
     true, true
   ),
   (
@@ -177,6 +181,7 @@ INSERT INTO locations (
     41.910000, -87.678000,
     false, null,
     0, 0,
+    1025,
     true, true
   );
 

@@ -1,0 +1,160 @@
+/**
+ * Cart math + readback composition.
+ *
+ * `finalize_order` is the single source of truth for order totals
+ * (core rule #3). All arithmetic lives here so unit tests can lock it
+ * down without touching the database. Money stays in integer cents
+ * throughout.
+ */
+
+import type { Cart, CartItem, CartModifier, Fulfillment, MenuItem } from './types.ts';
+import { centsToSpokenDollars, joinSpoken } from './numbers.ts';
+import type { ValidatedSelection } from './modifiers.ts';
+
+export function emptyCart(): Cart {
+  return { items: [] };
+}
+
+export function computeLineTotalCents(
+  basePriceCents: number,
+  modifiers: readonly { price_delta_cents: number }[],
+  quantity: number,
+): number {
+  const modifierDelta = modifiers.reduce((sum, m) => sum + m.price_delta_cents, 0);
+  return (basePriceCents + modifierDelta) * quantity;
+}
+
+export function buildItemSummary(
+  itemName: string,
+  quantity: number,
+  modifiers: readonly { option_name: string; group_name: string }[],
+): string {
+  const modifierNames = modifiers
+    .filter((m) => m.option_name.toLowerCase() !== 'none')
+    .map((m) => m.option_name.toLowerCase());
+  const qtyPrefix = quantity > 1 ? `${quantity}x ` : '';
+  if (modifierNames.length === 0) return `${qtyPrefix}${itemName}`;
+  return `${qtyPrefix}${itemName} with ${joinSpoken(modifierNames)}`;
+}
+
+export function buildCartItem(
+  item: MenuItem,
+  selections: readonly ValidatedSelection[],
+  quantity: number,
+  notes: string | null,
+): CartItem {
+  const modifiers: CartModifier[] = selections.map((s) => ({
+    modifier_group_id: s.modifier_group_id,
+    modifier_option_id: s.modifier_option_id,
+    group_name: s.group_name,
+    option_name: s.option_name,
+    price_delta_cents: s.price_delta_cents,
+  }));
+  const line_total_cents = computeLineTotalCents(item.base_price_cents, modifiers, quantity);
+  return {
+    menu_item_id: item.id,
+    name: item.name,
+    base_price_cents: item.base_price_cents,
+    quantity,
+    modifiers,
+    notes,
+    line_total_cents,
+    item_summary: buildItemSummary(item.name, quantity, modifiers),
+  };
+}
+
+export function appendItem(cart: Cart, item: CartItem): Cart {
+  return { items: [...cart.items, item] };
+}
+
+export function popLastItem(cart: Cart): { cart: Cart; removed: CartItem | null } {
+  if (cart.items.length === 0) return { cart, removed: null };
+  const removed = cart.items[cart.items.length - 1]!;
+  return { cart: { items: cart.items.slice(0, -1) }, removed };
+}
+
+export function subtotalCents(cart: Cart): number {
+  return cart.items.reduce((sum, i) => sum + i.line_total_cents, 0);
+}
+
+/** Integer tax: bankers-free rounding via Math.round keeps arithmetic stable. */
+export function taxCents(subtotal: number, taxRateBps: number): number {
+  return Math.round((subtotal * taxRateBps) / 10000);
+}
+
+export interface TotalsBreakdown {
+  subtotal_cents: number;
+  tax_cents: number;
+  delivery_fee_cents: number;
+  total_cents: number;
+}
+
+export function computeTotals(
+  cart: Cart,
+  fulfillment: Fulfillment,
+  taxRateBps: number,
+  deliveryFeeCents: number,
+): TotalsBreakdown {
+  const subtotal = subtotalCents(cart);
+  const tax = taxCents(subtotal, taxRateBps);
+  const delivery = fulfillment === 'delivery' ? deliveryFeeCents : 0;
+  return {
+    subtotal_cents: subtotal,
+    tax_cents: tax,
+    delivery_fee_cents: delivery,
+    total_cents: subtotal + tax + delivery,
+  };
+}
+
+/**
+ * Readback text spoken by the agent verbatim after `finalize_order`. The
+ * spoken total is the authoritative one; the agent never derives it.
+ */
+export function readbackText(
+  cart: Cart,
+  fulfillment: Fulfillment,
+  totals: TotalsBreakdown,
+): string {
+  const itemsSpoken = joinSpoken(
+    cart.items.map((i) =>
+      i.modifiers.filter((m) => m.option_name.toLowerCase() !== 'none').length === 0
+        ? spokenQuantity(i.quantity, i.name)
+        : `${spokenQuantity(i.quantity, i.name)} with ${joinSpoken(
+            i.modifiers
+              .filter((m) => m.option_name.toLowerCase() !== 'none')
+              .map((m) => m.option_name.toLowerCase()),
+          )}`,
+    ),
+  );
+  const spokenTotal = centsToSpokenDollars(totals.total_cents);
+  return `Alright, ${itemsSpoken} for ${fulfillment}, total comes to ${spokenTotal}. Sound good?`;
+}
+
+function spokenQuantity(quantity: number, name: string): string {
+  if (quantity <= 1) {
+    const article = /^[aeiou]/i.test(name) ? 'an' : 'a';
+    return `${article} ${name}`;
+  }
+  return `${quantityWord(quantity)} ${pluralize(name)}`;
+}
+
+const SMALL_COUNTS: Record<number, string> = {
+  2: 'two',
+  3: 'three',
+  4: 'four',
+  5: 'five',
+  6: 'six',
+  7: 'seven',
+  8: 'eight',
+  9: 'nine',
+  10: 'ten',
+};
+
+function quantityWord(n: number): string {
+  return SMALL_COUNTS[n] ?? `${n}`;
+}
+
+function pluralize(name: string): string {
+  if (/s$/i.test(name)) return name;
+  return `${name}s`;
+}

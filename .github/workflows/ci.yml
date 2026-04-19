@@ -62,8 +62,41 @@ jobs:
       - name: Start local Supabase
         run: pnpm supabase start
 
-      - name: Run integration tests (RLS + migration smoke + seed validation)
+      - name: Start Edge Functions (background)
+        run: |
+          nohup pnpm supabase functions serve --no-verify-jwt \
+            > /tmp/supabase-functions.log 2>&1 &
+          echo $! > /tmp/supabase-functions.pid
+          # Wait for the functions gateway to accept requests (up to 60s).
+          for i in $(seq 1 60); do
+            status=$(curl -s -o /dev/null -w "%{http_code}" \
+              -X POST http://127.0.0.1:54321/functions/v1/vapi_call_start \
+              -H 'content-type: application/json' -d '{}')
+            # 400 (bad request) confirms the function booted and is
+            # rejecting our empty body. Anything else means keep waiting.
+            if [ "$status" = "400" ]; then
+              echo "functions serve is ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "functions serve did not become ready in 60s"
+          tail -n 200 /tmp/supabase-functions.log
+          exit 1
+
+      - name: Run integration tests (RLS + migration smoke + seed + voice pipeline)
         run: pnpm test:integration
+
+      - name: Stop Edge Functions
+        if: always()
+        run: |
+          if [ -f /tmp/supabase-functions.pid ]; then
+            kill "$(cat /tmp/supabase-functions.pid)" || true
+          fi
+
+      - name: Dump Edge Function logs on failure
+        if: failure()
+        run: tail -n 500 /tmp/supabase-functions.log || true
 
       - name: Stop local Supabase
         if: always()

@@ -53,10 +53,10 @@ Frontend hosting is **Cloudflare Workers with Static Assets**, domain is **`dial
 ## Testing conventions
 
 - **Unit tests** (`pnpm test`) run against Node with no external services. Live in `packages/*/test/*.test.ts` and `apps/*/test/**/*.test.ts`. Coverage via `@vitest/coverage-v8`; 85% gate on implemented modules in `vitest.config.ts`.
-- **Integration tests** (`pnpm test:integration`) run against a live local Supabase instance. Live in `packages/shared/test/db/*.test.ts`. Separate config (`vitest.integration.config.ts`) with 30 s timeouts and serial execution (`pool: 'forks', maxForks: 1`) to avoid connection-pool contention. Prerequisite: `pnpm supabase start`. Excluded from unit coverage via `exclude: ['**/test/db/**']` in `vitest.config.ts`.
+- **Integration tests** (`pnpm test:integration`) run against a live local Supabase instance. Live in `packages/shared/test/db/*.test.ts`. Separate config (`vitest.integration.config.ts`) with 30 s timeouts and serial execution (`pool: 'forks', maxForks: 1`) to avoid connection-pool contention. Prerequisites: `pnpm supabase start` AND `pnpm supabase functions serve --no-verify-jwt` running in a second shell (the voice-pipeline tests in `test/db/voice.test.ts` POST to the Edge Function endpoints). Excluded from unit coverage via `exclude: ['**/test/db/**']` in `vitest.config.ts`.
 - Run the two CI scripts locally before opening a PR:
   - `pnpm ci:fast` — lint + typecheck + unit tests (must be green)
-  - `pnpm ci:full` — fast lane + coverage gate (must be green). CI full-lane additionally starts Supabase, runs `pnpm test:integration`, and stops Supabase via `if: always()` cleanup.
+  - `pnpm ci:full` — fast lane + coverage gate (must be green). CI full-lane additionally starts Supabase, boots `supabase functions serve --no-verify-jwt` in the background, runs `pnpm test:integration`, and stops both via `if: always()` cleanup.
 - Mirror the `src/` path for tests: `src/utils.ts` → `test/utils.test.ts`.
 - Only implemented code is included in coverage. Re-export barrels (`index.ts`), generated types (`supabase/types.ts`), and un-implemented stubs are excluded in `vitest.config.ts` — update that file as stubs become real code.
 - Seed data in `supabase/seed.sql` includes **two restaurants** (Sui's Sushi + Rival Ramen) specifically to enable RLS cross-tenant isolation tests. Preserve this when extending the seed — removing the second tenant breaks `packages/shared/test/db/rls.test.ts`.

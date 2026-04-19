@@ -1,0 +1,407 @@
+/**
+ * M6 ordering scenario suite — exercises the six Vapi Edge Functions
+ * against the live local Supabase stack. Prerequisites:
+ *   pnpm supabase start
+ *   pnpm supabase functions serve (separate shell)
+ *
+ * The Vitest config runs these serially (maxForks: 1) so parallel tests
+ * don't clobber shared call_ids or cart state.
+ */
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+
+import {
+  CALIFORNIA_ROLL_ID,
+  SUIS_SUSHI_ID,
+  SUIS_SUSHI_LOCATION_ID,
+  serviceClient,
+} from './helpers';
+
+const FUNCTIONS_BASE = process.env['SUPABASE_FUNCTIONS_URL'] ?? 'http://127.0.0.1:54321/functions/v1';
+const SUIS_DESTINATION = '+15551110100';
+
+function uniqueCallId(tag: string): string {
+  return `test-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+async function callFn<T = unknown>(name: string, body: unknown): Promise<{ status: number; json: T }> {
+  const res = await fetch(`${FUNCTIONS_BASE}/${name}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json()) as T;
+  return { status: res.status, json };
+}
+
+async function startCall(
+  callId: string,
+  callerPhone = '+15555550000',
+  destinationPhone = SUIS_DESTINATION,
+): Promise<void> {
+  const { status, json } = await callFn<{ status: string }>('vapi_call_start', {
+    call_id: callId,
+    caller_phone: callerPhone,
+    destination_phone: destinationPhone,
+  });
+  if (status !== 200 || json.status !== 'ok') {
+    throw new Error(`call_start failed: ${status} ${JSON.stringify(json)}`);
+  }
+}
+
+async function cleanupCall(callId: string): Promise<void> {
+  // Cascade via orders FK → voice_calls.order_id; remove order first
+  // (voice_calls.order_id is ON DELETE SET NULL), then the call itself.
+  const { data: call } = await serviceClient
+    .from('voice_calls')
+    .select('order_id')
+    .eq('vapi_call_id', callId)
+    .maybeSingle();
+  if (call?.order_id) {
+    await serviceClient.from('orders').delete().eq('id', call.order_id);
+  }
+  await serviceClient.from('voice_calls').delete().eq('vapi_call_id', callId);
+}
+
+let functionsAvailable = false;
+
+beforeAll(async () => {
+  // Probe so the suite reports a clear error if `supabase functions serve` isn't up.
+  try {
+    const res = await fetch(`${FUNCTIONS_BASE}/vapi_call_start`, { method: 'POST', body: '{}' });
+    functionsAvailable = res.status !== 0;
+  } catch {
+    functionsAvailable = false;
+  }
+  if (!functionsAvailable) {
+    throw new Error(
+      `Edge Functions not reachable at ${FUNCTIONS_BASE}. Run \`pnpm supabase functions serve\` in a separate shell.`,
+    );
+  }
+});
+
+describe('vapi_call_start', () => {
+  const callId = uniqueCallId('start');
+  afterEach(async () => cleanupCall(callId));
+
+  it('renders prompt + tools + first message for Sui\'s Sushi', async () => {
+    const { status, json } = await callFn<{
+      status: string;
+      first_message: string;
+      prompt: string;
+      tools: Array<{ name: string }>;
+      context: { restaurant_id: string; is_currently_open: boolean; reservations_enabled: boolean };
+    }>('vapi_call_start', {
+      call_id: callId,
+      caller_phone: '+15555550001',
+      destination_phone: SUIS_DESTINATION,
+    });
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.first_message).toContain("Sui's Sushi");
+    expect(json.prompt).toContain("phone assistant for Sui's Sushi");
+    expect(json.tools.map((t) => t.name)).toEqual([
+      'get_menu',
+      'add_item_to_order',
+      'remove_last_item',
+      'finalize_order',
+      'end_call',
+    ]);
+    expect(json.context.restaurant_id).toBe(SUIS_SUSHI_ID);
+  });
+
+  it('returns 404 for an unknown destination number', async () => {
+    const { status, json } = await callFn<{ status: string }>('vapi_call_start', {
+      call_id: uniqueCallId('start-404'),
+      caller_phone: '+15555550099',
+      destination_phone: '+15550000000',
+    });
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+  });
+
+  it('inserts a voice_calls row keyed by vapi_call_id', async () => {
+    await startCall(callId);
+    const { data } = await serviceClient
+      .from('voice_calls')
+      .select('id, restaurant_id, customer_phone, raw_payload')
+      .eq('vapi_call_id', callId)
+      .single();
+    expect(data?.restaurant_id).toBe(SUIS_SUSHI_ID);
+    expect((data?.raw_payload as { location_id: string }).location_id).toBe(SUIS_SUSHI_LOCATION_ID);
+  });
+});
+
+describe('vapi_get_menu', () => {
+  const callId = uniqueCallId('menu');
+  beforeAll(async () => startCall(callId));
+  afterAll(async () => cleanupCall(callId));
+
+  it('returns the full menu when no category is given', async () => {
+    const { json } = await callFn<{
+      status: string;
+      menu: { categories: Array<{ name: string; items: Array<{ name: string }> }> };
+    }>('vapi_get_menu', { call_id: callId, arguments: {} });
+    expect(json.status).toBe('ok');
+    const names = json.menu.categories.map((c) => c.name);
+    expect(names).toContain('Sushi Rolls');
+    expect(names).toContain('Drinks');
+  });
+
+  it('filters to a single category case-insensitively', async () => {
+    const { json } = await callFn<{
+      menu: { categories: Array<{ name: string; items: Array<{ name: string }> }> };
+    }>('vapi_get_menu', { call_id: callId, arguments: { category: 'sushi rolls' } });
+    expect(json.menu.categories).toHaveLength(1);
+    expect(json.menu.categories[0]?.items.find((i) => i.name === 'California Roll')).toBeTruthy();
+  });
+
+  it('includes modifier groups on California Roll', async () => {
+    const { json } = await callFn<{
+      menu: {
+        categories: Array<{
+          items: Array<{ id: string; modifier_groups: Array<{ name: string; options: Array<{ name: string }> }> }>;
+        }>;
+      };
+    }>('vapi_get_menu', { call_id: callId, arguments: { category: 'Sushi Rolls' } });
+    const roll = json.menu.categories[0]?.items.find((i) => i.id === CALIFORNIA_ROLL_ID);
+    expect(roll?.modifier_groups.map((g) => g.name)).toEqual(['Rice preference', 'Sauce drizzle']);
+  });
+});
+
+describe('vapi_add_item + vapi_remove_last_item', () => {
+  const callId = uniqueCallId('add-remove');
+  afterEach(async () => cleanupCall(callId));
+
+  it('rejects missing required modifier group', async () => {
+    await startCall(callId);
+    const { json } = await callFn<{ status: string; error?: string; group_name?: string }>(
+      'vapi_add_item',
+      {
+        call_id: callId,
+        arguments: { menu_item_id: CALIFORNIA_ROLL_ID },
+      },
+    );
+    expect(json.status).toBe('validation_error');
+    expect(json.error).toBe('missing_required_modifier_group');
+    expect(json.group_name).toBe('Rice preference');
+  });
+
+  it('appends the item when modifiers are valid and tracks running subtotal', async () => {
+    await startCall(callId);
+    // Look up the brown-rice option ID
+    const { data: options } = await serviceClient
+      .from('modifier_options')
+      .select('id, name')
+      .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+    const whiteRiceId = options!.find((o) => o.name === 'White rice')!.id;
+
+    const { json } = await callFn<{ status: string; running_subtotal_cents: number; item_summary: string }>(
+      'vapi_add_item',
+      {
+        call_id: callId,
+        arguments: {
+          menu_item_id: CALIFORNIA_ROLL_ID,
+          quantity: 2,
+          modifiers: [{ modifier_option_id: whiteRiceId }],
+        },
+      },
+    );
+    expect(json.status).toBe('ok');
+    expect(json.running_subtotal_cents).toBe(999 * 2);
+    expect(json.item_summary).toContain('California Roll');
+  });
+
+  it('remove_last_item pops the most recent line', async () => {
+    await startCall(callId);
+    const { data: options } = await serviceClient
+      .from('modifier_options')
+      .select('id, name')
+      .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+    const whiteRiceId = options!.find((o) => o.name === 'White rice')!.id;
+
+    await callFn('vapi_add_item', {
+      call_id: callId,
+      arguments: {
+        menu_item_id: CALIFORNIA_ROLL_ID,
+        quantity: 1,
+        modifiers: [{ modifier_option_id: whiteRiceId }],
+      },
+    });
+    const { json } = await callFn<{ status: string; empty: boolean; running_subtotal_cents: number }>(
+      'vapi_remove_last_item',
+      { call_id: callId },
+    );
+    expect(json.status).toBe('ok');
+    expect(json.empty).toBe(false);
+    expect(json.running_subtotal_cents).toBe(0);
+  });
+
+  it('remove_last_item is safe on empty cart', async () => {
+    await startCall(callId);
+    const { json } = await callFn<{ status: string; empty: boolean }>(
+      'vapi_remove_last_item',
+      { call_id: callId },
+    );
+    expect(json.status).toBe('ok');
+    expect(json.empty).toBe(true);
+  });
+});
+
+describe('vapi_finalize_order', () => {
+  const callId = uniqueCallId('finalize');
+  afterEach(async () => cleanupCall(callId));
+
+  async function addCaliforniaRoll(quantity: number): Promise<void> {
+    const { data: options } = await serviceClient
+      .from('modifier_options')
+      .select('id, name')
+      .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+    const whiteRiceId = options!.find((o) => o.name === 'White rice')!.id;
+    const { status, json } = await callFn<{ status: string }>('vapi_add_item', {
+      call_id: callId,
+      arguments: {
+        menu_item_id: CALIFORNIA_ROLL_ID,
+        quantity,
+        modifiers: [{ modifier_option_id: whiteRiceId }],
+      },
+    });
+    if (status !== 200 || json.status !== 'ok') throw new Error(`add_item failed: ${JSON.stringify(json)}`);
+  }
+
+  it('writes order tree atomically and returns readback text + placeholder payment link', async () => {
+    await startCall(callId);
+    await addCaliforniaRoll(1);
+
+    const { json } = await callFn<{
+      status: string;
+      order_id: string;
+      readback_text: string;
+      payment_link_url: string;
+      totals: { subtotal_cents: number; tax_cents: number; total_cents: number };
+    }>('vapi_finalize_order', {
+      call_id: callId,
+      arguments: { fulfillment: 'pickup', customer_name: 'Test Caller' },
+    });
+
+    expect(json.status).toBe('ok');
+    expect(json.order_id).toMatch(/[0-9a-f-]{36}/);
+    expect(json.readback_text).toContain('total comes to');
+    expect(json.readback_text).toContain('dollars');
+    expect(json.readback_text).not.toMatch(/\$\d/);
+    expect(json.payment_link_url).toBe(`https://buy.stripe.test/pending/${json.order_id}`);
+    expect(json.totals.subtotal_cents).toBe(999);
+    // Chicago tax @ 10.25% on 999 = 102.3975 → 102
+    expect(json.totals.tax_cents).toBe(102);
+    expect(json.totals.total_cents).toBe(999 + 102);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, subtotal_cents, tax_cents, total_cents, stripe_payment_link_id, source')
+      .eq('id', json.order_id)
+      .single();
+    expect(order?.status).toBe('pending_payment');
+    expect(order?.stripe_payment_link_id).toBeNull();
+    expect(order?.source).toBe('voice');
+    expect(order?.subtotal_cents).toBe(999);
+
+    const { data: items } = await serviceClient
+      .from('order_items')
+      .select('id, name, quantity, line_total_cents')
+      .eq('order_id', json.order_id);
+    expect(items).toHaveLength(1);
+    expect(items![0].name).toBe('California Roll');
+    expect(items![0].line_total_cents).toBe(999);
+
+    const { data: mods } = await serviceClient
+      .from('order_item_modifiers')
+      .select('group_name, option_name, price_delta_cents')
+      .eq('order_item_id', items![0].id);
+    expect(mods?.map((m) => m.option_name)).toContain('White rice');
+
+    const { data: call } = await serviceClient
+      .from('voice_calls')
+      .select('order_id')
+      .eq('vapi_call_id', callId)
+      .single();
+    expect(call?.order_id).toBe(json.order_id);
+  });
+
+  it('rejects finalize on an empty cart', async () => {
+    await startCall(callId);
+    const { json } = await callFn<{ status: string; error?: string }>(
+      'vapi_finalize_order',
+      { call_id: callId, arguments: { fulfillment: 'pickup', customer_name: 'Empty' } },
+    );
+    expect(json.status).toBe('validation_error');
+    expect(json.error).toBe('empty_cart');
+  });
+
+  it('requires a delivery address when fulfillment is delivery', async () => {
+    await startCall(callId);
+    await addCaliforniaRoll(1);
+    const { json } = await callFn<{ status: string; error?: string }>(
+      'vapi_finalize_order',
+      {
+        call_id: callId,
+        arguments: { fulfillment: 'delivery', customer_name: 'Deliveree' },
+      },
+    );
+    expect(json.status).toBe('validation_error');
+    expect(json.error).toBe('delivery_address_required');
+  });
+
+  it('applies delivery fee for fulfillment=delivery with an address', async () => {
+    await startCall(callId);
+    await addCaliforniaRoll(1);
+    const { json } = await callFn<{
+      status: string;
+      totals: { subtotal_cents: number; delivery_fee_cents: number; total_cents: number };
+    }>('vapi_finalize_order', {
+      call_id: callId,
+      arguments: {
+        fulfillment: 'delivery',
+        customer_name: 'Delivered',
+        delivery_address: { line1: '500 W Fake St', city: 'Chicago', state: 'IL', postal_code: '60654' },
+      },
+    });
+    expect(json.status).toBe('ok');
+    expect(json.totals.delivery_fee_cents).toBe(399);
+    expect(json.totals.total_cents).toBe(999 + 102 + 399);
+  });
+});
+
+describe('vapi_call_end', () => {
+  const callId = uniqueCallId('end');
+  afterEach(async () => cleanupCall(callId));
+
+  it('patches voice_calls with duration, transcript, and reason', async () => {
+    await startCall(callId);
+    const { json } = await callFn<{ status: string }>('vapi_call_end', {
+      call_id: callId,
+      ended_reason: 'order_placed',
+      duration_seconds: 142,
+      transcript: 'hello... one California Roll please... thanks',
+      cost_cents: 12,
+    });
+    expect(json.status).toBe('ok');
+    const { data } = await serviceClient
+      .from('voice_calls')
+      .select('ended_reason, duration_seconds, transcript, cost_cents, ended_at')
+      .eq('vapi_call_id', callId)
+      .single();
+    expect(data?.ended_reason).toBe('order_placed');
+    expect(data?.duration_seconds).toBe(142);
+    expect(data?.cost_cents).toBe(12);
+    expect(data?.ended_at).toBeTruthy();
+  });
+
+  it('returns 404 for an unknown call_id', async () => {
+    const { status, json } = await callFn<{ status: string }>('vapi_call_end', {
+      call_id: 'never-existed',
+      ended_reason: 'other',
+    });
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+  });
+});

@@ -7,6 +7,31 @@ export type Json =
   | Json[]
 
 export type Database = {
+  graphql_public: {
+    Tables: {
+      [_ in never]: never
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      graphql: {
+        Args: {
+          extensions?: Json
+          operationName?: string
+          query?: string
+          variables?: Json
+        }
+        Returns: Json
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
   public: {
     Tables: {
       customers: {
@@ -237,6 +262,7 @@ export type Database = {
           postal_code: string | null
           restaurant_id: string
           state: string | null
+          tax_rate_bps: number
           updated_at: string
         }
         Insert: {
@@ -258,6 +284,7 @@ export type Database = {
           postal_code?: string | null
           restaurant_id: string
           state?: string | null
+          tax_rate_bps?: number
           updated_at?: string
         }
         Update: {
@@ -279,6 +306,7 @@ export type Database = {
           postal_code?: string | null
           restaurant_id?: string
           state?: string | null
+          tax_rate_bps?: number
           updated_at?: string
         }
         Relationships: [
@@ -1264,6 +1292,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      user_owned_restaurant_ids: { Args: never; Returns: string[] }
       user_restaurant_ids: { Args: never; Returns: string[] }
     }
     Enums: {
@@ -1428,6 +1457,9 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
+  graphql_public: {
+    Enums: {},
+  },
   public: {
     Enums: {
       fulfillment_type: ["pickup", "delivery"],

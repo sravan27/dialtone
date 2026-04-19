@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  appendItem,
+  buildCartItem,
+  buildItemSummary,
+  computeLineTotalCents,
+  computeTotals,
+  emptyCart,
+  popLastItem,
+  readbackText,
+  subtotalCents,
+  taxCents,
+} from '../../src/voice/cart';
+import type { MenuItem } from '../../src/voice/types';
+import type { ValidatedSelection } from '../../src/voice/modifiers';
+
+const ROLL: MenuItem = {
+  id: 'roll',
+  name: 'California Roll',
+  description: null,
+  base_price_cents: 999,
+  sort_order: 0,
+  is_available: true,
+  modifier_groups: [],
+};
+
+const TEA: MenuItem = {
+  id: 'tea',
+  name: 'Green Tea',
+  description: null,
+  base_price_cents: 299,
+  sort_order: 0,
+  is_available: true,
+  modifier_groups: [],
+};
+
+const RICE_BROWN: ValidatedSelection = {
+  modifier_group_id: 'rice',
+  modifier_option_id: 'brown',
+  group_name: 'Rice preference',
+  option_name: 'Brown rice',
+  price_delta_cents: 50,
+};
+
+describe('computeLineTotalCents', () => {
+  it('adds modifier deltas and multiplies by quantity', () => {
+    expect(computeLineTotalCents(999, [RICE_BROWN], 2)).toBe((999 + 50) * 2);
+  });
+  it('handles zero modifiers', () => {
+    expect(computeLineTotalCents(599, [], 1)).toBe(599);
+  });
+});
+
+describe('buildItemSummary', () => {
+  it('bare item with quantity 1', () => {
+    expect(buildItemSummary('California Roll', 1, [])).toBe('California Roll');
+  });
+  it('with quantity > 1 uses "{n}x" prefix', () => {
+    expect(buildItemSummary('California Roll', 3, [])).toBe('3x California Roll');
+  });
+  it('drops "None" sauce selections from the summary', () => {
+    expect(
+      buildItemSummary('California Roll', 1, [
+        { option_name: 'Brown rice', group_name: 'Rice' },
+        { option_name: 'None', group_name: 'Sauce' },
+      ]),
+    ).toBe('California Roll with brown rice');
+  });
+});
+
+describe('cart state', () => {
+  it('appendItem + popLastItem round-trip', () => {
+    const a = buildCartItem(ROLL, [], 1, null);
+    const b = buildCartItem(TEA, [], 1, null);
+    const cart = appendItem(appendItem(emptyCart(), a), b);
+    expect(cart.items).toHaveLength(2);
+    const { cart: after, removed } = popLastItem(cart);
+    expect(after.items).toHaveLength(1);
+    expect(removed?.menu_item_id).toBe('tea');
+  });
+
+  it('popLastItem returns null removed for empty cart', () => {
+    const { cart, removed } = popLastItem(emptyCart());
+    expect(cart.items).toHaveLength(0);
+    expect(removed).toBeNull();
+  });
+});
+
+describe('totals', () => {
+  it('subtotal sums line totals', () => {
+    const cart = { items: [buildCartItem(ROLL, [], 2, null), buildCartItem(TEA, [], 1, null)] };
+    expect(subtotalCents(cart)).toBe(999 * 2 + 299);
+  });
+
+  it('tax uses basis points with rounding', () => {
+    expect(taxCents(1000, 875)).toBe(88); // 8.75% of $10 = 87.5¢ → 88
+    expect(taxCents(2297, 1025)).toBe(235); // 10.25% of 22.97 = 235.4425 → 235
+    expect(taxCents(0, 1025)).toBe(0);
+  });
+
+  it('computeTotals adds delivery fee only for delivery fulfillment', () => {
+    const cart = { items: [buildCartItem(ROLL, [], 1, null)] };
+    const pickup = computeTotals(cart, 'pickup', 1025, 399);
+    expect(pickup.delivery_fee_cents).toBe(0);
+    expect(pickup.total_cents).toBe(999 + taxCents(999, 1025));
+
+    const delivery = computeTotals(cart, 'delivery', 1025, 399);
+    expect(delivery.delivery_fee_cents).toBe(399);
+    expect(delivery.total_cents).toBe(999 + taxCents(999, 1025) + 399);
+  });
+});
+
+describe('readbackText', () => {
+  it('produces a single-item pickup readback with spoken total', () => {
+    const cart = { items: [buildCartItem(ROLL, [RICE_BROWN], 1, null)] };
+    const totals = computeTotals(cart, 'pickup', 0, 0);
+    const text = readbackText(cart, 'pickup', totals);
+    expect(text).toBe(
+      'Alright, a California Roll with brown rice for pickup, total comes to ten dollars and forty-nine cents. Sound good?',
+    );
+  });
+
+  it('handles quantity > 1 with pluralization', () => {
+    const cart = { items: [buildCartItem(TEA, [], 2, null)] };
+    const totals = computeTotals(cart, 'pickup', 0, 0);
+    expect(readbackText(cart, 'pickup', totals)).toContain('two Green Teas');
+  });
+
+  it('joins two items with "and"', () => {
+    const cart = {
+      items: [buildCartItem(ROLL, [], 1, null), buildCartItem(TEA, [], 1, null)],
+    };
+    const totals = computeTotals(cart, 'pickup', 0, 0);
+    expect(readbackText(cart, 'pickup', totals)).toContain('a California Roll and a Green Tea');
+  });
+
+  it('drops "None" sauce from readback', () => {
+    const NONE: ValidatedSelection = {
+      modifier_group_id: 'sauce',
+      modifier_option_id: 'none',
+      group_name: 'Sauce drizzle',
+      option_name: 'None',
+      price_delta_cents: 0,
+    };
+    const cart = { items: [buildCartItem(ROLL, [NONE], 1, null)] };
+    const totals = computeTotals(cart, 'pickup', 0, 0);
+    expect(readbackText(cart, 'pickup', totals)).not.toContain('none');
+  });
+});
