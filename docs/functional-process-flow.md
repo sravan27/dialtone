@@ -1,41 +1,54 @@
-# DialTone - Functional Process Flow
+# DialTone — Functional Process Flow
+
+End-to-end customer interaction: the three in-call intents (order, reservation, general question), the admin data plane that feeds every retrieval tool, and the payment + kitchen completion path after a successful order.
 
 ```mermaid
 flowchart TD
-    caller([Customer calls restaurant number]) --> twilio_voice[Twilio routes voice call]
-    twilio_voice --> vapi[Vapi assistant handles conversation]
+    %% ===== Intake =====
+    caller([Customer calls]) --> twilio[Twilio routes call]
+    twilio --> vapi[Vapi voice assistant]
     vapi --> intent{Customer intent}
 
-    admin_updates[Owner or manager updates menu, hours, delivery rules, and knowledge base] --> db[(Supabase Postgres with RLS)]
-    db --> menu_tool[Tool: get_menu]
-    db --> availability_tool[Tool: check_availability]
-    db --> kb_tool[Tool: lookup_knowledge]
+    %% ===== Admin data plane (feeds every retrieval tool) =====
+    admin["Owner or manager edits menu / hours / delivery rules / knowledge base"] --> db[(Supabase Postgres with RLS)]
 
-    intent -->|Place order| menu_tool
-    menu_tool --> add_item[Tool: add_item_to_order or remove_last_item]
-    add_item --> finalize[Tool: finalize_order]
-    finalize --> pending_order[Create order with pending_payment status]
-    pending_order --> payment_link[Create Stripe payment link]
-    payment_link --> sms_link[Send payment link by Twilio SMS]
-    sms_link --> customer_pay[Customer opens Stripe Checkout and pays]
+    %% ===== Ordering path =====
+    intent -->|Place order| get_menu[get_menu]
+    db --> get_menu
+    get_menu --> add_item[add_item_to_order or remove_last_item]
+    add_item --> finalize[finalize_order]
+    finalize --> pending["Create order (status = pending_payment)"]
+    pending --> pay_link[Create Stripe payment link]
+    pay_link --> pay_sms[Send payment link via Twilio SMS]
+    pay_sms --> customer_pay[Customer pays via Stripe Checkout]
+    customer_pay --> webhook["Stripe webhook: payment_intent.succeeded"]
+    webhook --> log_pay["Log payment event (idempotent)"]
+    log_pay --> paid[Order status becomes paid]
+    paid --> rt[Supabase Realtime emits change]
+    rt --> kitchen[Kitchen board receives new paid order]
+    kitchen --> prep["Staff advances status: preparing then ready then completed"]
+    prep --> status_sms[Optional order-status SMS to customer]
 
-    stripe_webhook[Stripe payment webhook arrives] --> payment_events[Log payment event and enforce idempotency]
-    payment_events --> paid_status[Update order status to paid]
-    paid_status --> realtime[Supabase Realtime emits order event]
-    realtime --> kitchen_board[Kitchen board receives the new paid order]
-    kitchen_board --> prep_flow[Staff moves order through preparing, ready, and completed]
-    prep_flow --> optional_sms[Optional order status SMS updates]
-
-    intent -->|Book reservation| availability_tool
-    availability_tool --> slot{Requested slot available}
-    slot -->|Yes| create_res[Tool: create_reservation]
+    %% ===== Reservation path =====
+    intent -->|Book reservation| avail[check_availability]
+    db --> avail
+    avail --> slot{Slot available?}
+    slot -->|Yes| create_res[create_reservation]
     create_res --> res_sms[Send reservation confirmation SMS]
-    res_sms --> host_view[Reservation appears in admin and host view]
-    slot -->|No| alt_slots[Offer alternate times]
-    alt_slots --> vapi
+    res_sms --> host[Reservation appears in admin host view]
+    slot -->|No| alt[Offer alternate times]
+    alt --> vapi
 
-    intent -->|Ask general question| kb_tool
-    kb_tool --> kb_match{Relevant knowledge found}
-    kb_match -->|Yes| answer[Answer from retrieved restaurant knowledge]
-    kb_match -->|No| fallback[Decline gracefully and offer order or reservation help]
+    %% ===== Knowledge-base path =====
+    intent -->|General question| kb[lookup_knowledge]
+    db --> kb
+    kb --> match{Relevant knowledge?}
+    match -->|Yes| kb_ans[Answer from retrieved restaurant knowledge]
+    match -->|No| kb_no[Honest decline; offer order or reservation]
 ```
+
+## Related
+
+- [developer/architecture-diagram.md](../developer/architecture-diagram.md) — runtime topology
+- [developer/dialtone-vapi-prompt.md](../developer/dialtone-vapi-prompt.md) — voice agent tool contracts
+- [docs/PRD-DialTone-2026-04-17.md](PRD-DialTone-2026-04-17.md) — v1 product scope

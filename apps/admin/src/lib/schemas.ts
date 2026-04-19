@@ -1,0 +1,130 @@
+import { z } from 'zod';
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+/** Sign-in form schema. */
+export const SignInSchema = z.object({
+  email: z.string().email('Enter a valid email address'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+});
+
+export type SignInValues = z.infer<typeof SignInSchema>;
+
+// ---------------------------------------------------------------------------
+// Menu
+// ---------------------------------------------------------------------------
+
+/**
+ * Create / edit menu category.
+ * Defaults (sort_order: 0) are supplied via useForm defaultValues, not here.
+ */
+export const CategorySchema = z.object({
+  name: z.string().min(1, 'Name is required').max(100),
+  description: z.string().max(500).optional(),
+  sort_order: z.number().int().min(0),
+});
+
+export type CategoryValues = z.infer<typeof CategorySchema>;
+
+/** Create / edit menu item. */
+export const MenuItemSchema = z.object({
+  name: z.string().min(1, 'Name is required').max(200),
+  description: z.string().max(1000).optional(),
+  base_price_cents: z.number().int().min(0, 'Price cannot be negative'),
+  sort_order: z.number().int().min(0),
+  is_available: z.boolean(),
+});
+
+export type MenuItemValues = z.infer<typeof MenuItemSchema>;
+
+/** Create / edit modifier group. */
+export const ModifierGroupSchema = z
+  .object({
+    name: z.string().min(1, 'Name is required').max(100),
+    description: z.string().max(500).optional(),
+    is_required: z.boolean(),
+    min_selections: z.number().int().min(0),
+    max_selections: z.number().int().min(1),
+    sort_order: z.number().int().min(0),
+  })
+  .refine((d) => d.min_selections <= d.max_selections, {
+    message: 'Min selections cannot exceed max selections',
+    path: ['min_selections'],
+  })
+  .refine((d) => !d.is_required || d.min_selections >= 1, {
+    message: 'Required groups must have min selections \u2265 1',
+    path: ['min_selections'],
+  });
+
+export type ModifierGroupValues = z.infer<typeof ModifierGroupSchema>;
+
+/** Create / edit modifier option. */
+export const ModifierOptionSchema = z.object({
+  name: z.string().min(1, 'Name is required').max(100),
+  price_delta_cents: z.number().int(),
+  is_default: z.boolean(),
+  sort_order: z.number().int().min(0),
+});
+
+export type ModifierOptionValues = z.infer<typeof ModifierOptionSchema>;
+
+// ---------------------------------------------------------------------------
+// Hours
+// ---------------------------------------------------------------------------
+
+/**
+ * A single day's operating hours row.
+ *
+ * v1 simplification: `open_time` must be strictly before `close_time` when
+ * the day is open. Overnight hours (e.g. 22:00–02:00) are not supported —
+ * the voice agent's is-open derivation treats each day's hours as same-day
+ * wall-clock. Revisit if a late-night restaurant onboards. String
+ * comparison on zero-padded `HH:MM` sorts chronologically.
+ */
+export const OperatingHoursRowSchema = z
+  .object({
+    day_of_week: z.number().int().min(0).max(6),
+    is_closed: z.boolean(),
+    open_time: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM format'),
+    close_time: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM format'),
+  })
+  .refine((d) => d.is_closed || d.open_time < d.close_time, {
+    message: 'Open time must be before close time',
+    path: ['close_time'],
+  });
+
+export type OperatingHoursRowValues = z.infer<typeof OperatingHoursRowSchema>;
+
+// ---------------------------------------------------------------------------
+// Manual Order
+// ---------------------------------------------------------------------------
+
+export const ManualOrderItemSchema = z.object({
+  menu_item_id: z.string().uuid(),
+  name: z.string().min(1),
+  base_price_cents: z.number().int().min(0),
+  quantity: z.number().int().min(1),
+  line_total_cents: z.number().int().min(0),
+});
+
+/**
+ * Manual order entry form.
+ *
+ * Pickup-only for M4 — delivery flows through the voice agent (M6), which
+ * owns the radius check, fee application, and minimum-order enforcement
+ * against `locations.delivery_*`. Manual delivery will come back once that
+ * business logic is in place.
+ */
+export const ManualOrderSchema = z.object({
+  customer_phone: z
+    .string()
+    .regex(/^\+1\d{10}$/, 'Enter a valid US phone number (+1XXXXXXXXXX)'),
+  customer_name: z.string().max(200).optional(),
+  fulfillment: z.literal('pickup'),
+  notes: z.string().max(1000).optional(),
+  items: z.array(ManualOrderItemSchema).min(1, 'Add at least one item'),
+});
+
+export type ManualOrderValues = z.infer<typeof ManualOrderSchema>;

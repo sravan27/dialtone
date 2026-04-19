@@ -2,8 +2,8 @@
 
 **Project Start:** April 17, 2026
 **Last Update:** April 18, 2026
-**Current Status:** M2 complete — ESLint, Vitest with 85% coverage gate, and GitHub Actions fast/full CI lanes are in place
-**Milestones Complete:** 2 of 12
+**Current Status:** M4 complete — Admin v0.9 live with Supabase Auth, menu CRUD, hours management, order history + manual entry, role enforcement, and 50-test unit suite
+**Milestones Complete:** 4 of 12
 **Test Suite:** Workspace typecheck and production builds passing (`pnpm check`, `pnpm build`)
 **Dependencies:** pnpm workspace installed and locked (`pnpm-lock.yaml` present)
 
@@ -20,20 +20,16 @@
 - Completed: M1 scaffolding — pnpm workspace initialized with `apps/admin`, `apps/kitchen`, and `packages/shared`; both apps build successfully with React 19 + Vite + Tailwind baseline and Sentry initialization.
 - Completed: Shared package baseline — shared Supabase browser client factory, utility helpers, and placeholder database types scaffolded for replacement with generated Supabase types in M3.
 - Completed: M2 CI/CD foundation — ESLint (flat config, TypeScript + React plugins), Vitest with coverage-v8 and 85% gate, and `.github/workflows/ci.yml` with fast lane (lint + typecheck + unit) and full lane (coverage-gated) configured.
+- Completed: M3 Supabase + seed data — local Supabase CLI installed, `supabase/migrations/0001_initial.sql` (full schema + pgvector), `supabase/migrations/0002_realtime.sql`, `supabase/seed.sql` (Sui's Sushi + Rival Ramen), `packages/shared/src/supabase/types.ts` generated, integration smoke/RLS tests added.
+- Completed: M4 Admin v0.9 — Supabase Auth sign-in/session/sign-out, role-aware routing (owner/manager/staff), menu CRUD with modifier groups and options, operating hours grid, order history with status filter + detail panel + cancel, manual order entry (`source='manual'`, `status='paid'`). Zod v4 schemas, format helpers, role matrix, and 50-test unit suite. `pnpm ci:fast` green.
 
 ---
 
 ## Current Focus
 
-M3 is next:
+M5 is next: Kitchen tablet v1.0 — Kanban board (`New` → `Preparing` → `Ready`), Supabase Realtime subscription scoped to `restaurant_id`, audible alert + visual badge for new paid orders, tap-to-advance with optimistic UI, reconnect handling.
 
-
-- Dev Supabase project creation and initial migration application
-- Sui's Sushi seed data
-- Realtime publication on `orders`, `order_items`, `order_item_modifiers`
-- Replace placeholder shared database types with actual `supabase gen types` output
-
-Also kick off parallel long-lead items immediately:
+Also still pending from parallel long-lead track:
 - A2P 10DLC registration (Twilio) — 1–3 week approval window
 - Stripe Connect platform account
 - Twilio phone number provisioned on dev account
@@ -42,6 +38,8 @@ Also kick off parallel long-lead items immediately:
 
 ## Recently Completed
 
+- M4 Admin v0.9 delivered: `apps/admin/src/` fully implemented — auth context, role guards, menu/hours/orders pages, manual order entry, UI primitives, Zod schemas, format helpers, role matrix. 50 unit tests; `pnpm ci:fast` green (Apr 18, 2026).
+- M3 Supabase + seed data delivered: `supabase/` initialized with schema migration, Realtime migration, Sui's Sushi seed, generated `types.ts`, and integration test suite (`smoke.test.ts`, `rls.test.ts`). Supabase CLI pinned as workspace dev dependency (Apr 18, 2026).
 - M2 CI/CD foundation delivered: `eslint.config.mjs`, `vitest.config.ts`, `packages/shared/test/shared.test.ts` (3 passing unit tests), and `.github/workflows/ci.yml` added. Both `pnpm ci:fast` and `pnpm ci:full` pass locally (Apr 18, 2026).
 - M1 scaffolding delivered and verified with `pnpm check` and `pnpm build` (Apr 18, 2026).
 - Root workspace config, both frontend apps, and the shared package were added to the repo (Apr 18, 2026).
@@ -52,20 +50,25 @@ Also kick off parallel long-lead items immediately:
 
 Reference: `roadmap.md`
 
-| Milestone | Description | Status | Notes |
-|-----------|-------------|--------|-------|
-| M1 | Scaffolding | ✅ Complete | pnpm workspace, Vite apps, Tailwind baseline, shared package, Sentry bootstrapped |
-| M2 | CI/CD foundation | ✅ Complete | ESLint + Vitest (85% gate), GitHub Actions fast/full lanes |
-| M3 | Supabase + seed data | ⬜ Not started | Schema migration, Sui's Sushi seed |
-| M4 | Admin v0.9 | ⬜ Not started | Auth, menu CRUD, hours, manual order entry |
-| M5 | Kitchen tablet v1.0 | ⬜ Not started | Kanban, Realtime, audio alert |
-| M6 | Voice pipeline | ⬜ Not started | Edge Functions + Vapi, ordering-only |
-| M7 | Stripe + SMS wiring | ⬜ Not started | Stripe Connect onboarding, webhooks, SMS |
-| M8 | End-to-end demo | ⬜ Not started | → MVP done |
-| M9 | Reservations | ⬜ Not started | Voice + admin + SMS confirmations |
-| M10 | Knowledge Base (RAG) | ⬜ Not started | pgvector, embeddings, admin preview |
-| M11 | Staff + polish | ⬜ Not started | Invite flow, order drill-down, error paths |
-| M12 | Production readiness | ⬜ Not started | Staging/prod, security audit, first real restaurant |
+Step tracking convention in `Detailed Steps`:
+- `[x]` complete
+- `[ ]` not started / in progress
+- `[ ] (Deferred -> M#)` blocked now and intentionally deferred to a later milestone
+
+| Milestone | Description | Status | Notes | Steps |
+|-----------|-------------|--------|-------|----------------|
+| M1 | Scaffolding | [x]&nbsp;Complete | Workspace + app scaffold | - [x] Init pnpm workspace for `apps/admin`, `apps/kitchen`, and `packages/shared`.<br>- [x] Scaffold React 19 + Vite apps with Tailwind baseline.<br>- [x] Add shared exports (`utils`, `sentry`, `supabase`).<br>- [x] Configure TypeScript and per-package `typecheck` / `build` scripts.<br>- [x] Validate with `pnpm check` and `pnpm build`. |
+| M2 | CI/CD foundation | [x]&nbsp;Complete | Lint, test, coverage lanes | - [x] Add ESLint flat config + `pnpm lint`.<br>- [x] Add Vitest + coverage config with 85% gate.<br>- [x] Add baseline unit tests for shared logic.<br>- [x] Add GitHub Actions fast lane (`lint + typecheck + unit`).<br>- [x] Add full lane (coverage gate + artifact upload).<br>- [x] Verify with `pnpm ci:fast` and `pnpm ci:full`. |
+| M3 | Supabase + seed data | [x]&nbsp;Complete | Schema + seed + types | - [x] Create dev Supabase project and store credentials securely.<br>- [x] Apply `developer/dialtone-schema.sql`.<br>- [x] Enable extensions (`pgvector`) and verify objects.<br>- [x] Seed Sui's Sushi menu, modifiers, hours, users, delivery settings.<br>- [x] Enable Realtime for `orders`, `order_items`, `order_item_modifiers`.<br>- [x] Generate DB types (`supabase gen types`) and replace placeholders.<br>- [x] Smoke-test CRUD + RLS with seeded users. |
+| M4 | Admin v0.9 | [x]&nbsp;Complete | Auth + menu + order entry | - [x] Implement Supabase Auth (sign-in/session/sign-out).<br>- [x] Build menu CRUD (categories, items, modifier groups/options).<br>- [x] Add restaurant hours management.<br>- [x] Add manual order entry flow.<br>- [x] Add order history with filters and status.<br>- [x] Enforce owner/manager/staff role access.<br>- [x] Add tests for critical forms and validations. |
+| M5 | Kitchen tablet v1.0 | [ ]&nbsp;Not&nbsp;started | Board + realtime + alerts | - [ ] Implement board columns (`New`, `Preparing`, `Ready`).<br>- [ ] Subscribe via Supabase Realtime with `restaurant_id` scope.<br>- [ ] Add audible alert + visual badge for new paid orders.<br>- [ ] Implement tap-to-advance status with optimistic UI.<br>- [ ] Add reconnect handling for unstable Wi-Fi.<br>- [ ] Validate touch-first UX on budget Android tablets. |
+| M6 | Voice pipeline | [ ]&nbsp;Not&nbsp;started | Edge functions + Vapi | - [ ] Create Edge Functions for call start/end lifecycle.<br>- [ ] Implement ordering tools (`get_menu`, `add_item`, `remove_last_item`, `finalize_order`).<br>- [ ] Connect Vapi tool schemas to Edge endpoints.<br>- [ ] Render per-restaurant prompt context at call start.<br>- [ ] Enforce tool-first constraints (no arithmetic/guessing by LLM).<br>- [ ] Run ordering scenario suite and resolve regressions. |
+| M7 | Stripe + SMS wiring | [ ]&nbsp;Not&nbsp;started | Connect + webhooks + SMS | - [ ] Implement Stripe Connect onboarding in admin.<br>- [ ] Generate payment links at finalization and persist Stripe IDs.<br>- [ ] Implement webhook handler with signature check + idempotency.<br>- [ ] Move order status `pending_payment` -> `paid` on success.<br>- [ ] Implement Twilio SMS for payment links and optional updates.<br>- [ ] Log payment and SMS events. |
+| M8 | End-to-end demo | [ ]&nbsp;Not&nbsp;started | MVP demo validation | - [ ] Execute full path: inbound call -> order -> SMS payment link.<br>- [ ] Complete Stripe test payment and verify webhook status update.<br>- [ ] Confirm paid order appears in real time on kitchen board.<br>- [ ] Validate failure modes (abandoned/unpaid/webhook retry).<br>- [ ] Record demo walkthrough and capture gaps.<br>- [ ] Freeze MVP scope and log post-MVP backlog. |
+| M9 | Reservations | [ ]&nbsp;Not&nbsp;started | Reservation voice/admin/SMS | - [ ] Add reservation intent routing in voice flow.<br>- [ ] Implement `check_availability`, `create_reservation`, `cancel_reservation`.<br>- [ ] Enforce anti-double-booking transactional lock strategy.<br>- [ ] Build reservation management views in admin.<br>- [ ] Send confirmation and reminder SMS.<br>- [ ] Validate reservation conflicts and edge cases. |
+| M10 | Knowledge Base (RAG) | [ ]&nbsp;Not&nbsp;started | Index + retrieval + preview | - [ ] Add knowledge source CRUD in admin.<br>- [ ] Implement chunk + embedding reindex pipeline (`text-embedding-3-small`).<br>- [ ] Store vectors in `knowledge_chunks` with metadata.<br>- [ ] Implement `lookup_knowledge` retrieval with thresholding.<br>- [ ] Enforce answer-only-on-retrieval policy.<br>- [ ] Add admin Q&A preview and query activity log.<br>- [ ] Test retrieval quality and fallback behavior.<br>- [ ] (Deferred -> M11) Tune retrieval thresholds after staff workflow QA. |
+| M11 | Staff + polish | [ ]&nbsp;Not&nbsp;started | Staff flow + UX hardening | - [ ] Build staff invite + role assignment flows.<br>- [ ] Add order drill-down (items, transcript reference, payment status).<br>- [ ] Improve error handling for payment/voice/retry failures.<br>- [ ] Improve loading, empty, and error states.<br>- [ ] Add instrumentation and breadcrumbs for operations.<br>- [ ] Run cross-browser/device QA pass. |
+| M12 | Production readiness | [ ]&nbsp;Not&nbsp;started | Staging/prod + launch ops | - [ ] Provision separate staging and production Supabase projects.<br>- [ ] Configure environment-specific secrets (Vapi/Twilio/Stripe/OpenAI).<br>- [ ] Run security verification (RLS coverage + service role boundaries).<br>- [ ] Execute load and concurrency tests for orders/reservations.<br>- [ ] Configure Sentry alerts and runbook links.<br>- [ ] Onboard first live restaurant and run go-live checklist.<br>- [ ] Define rollback and incident response cadence. |
 
 ---
 

@@ -1,32 +1,118 @@
-const statusItems = [
-  'Monorepo scaffold is in place.',
-  'Shared Supabase client and types package is ready for M2 wiring.',
-  'Tailwind and Sentry are configured from the first commit.',
-];
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider, useAuth } from './lib/auth-context';
+import { canManageMenu } from './lib/role';
+import { AppLayout } from './components/layout/app-layout';
+import { Spinner } from './components/ui/spinner';
+import { SignInPage } from './pages/sign-in';
+import { MenuPage } from './pages/menu/menu-page';
+import { HoursPage } from './pages/hours/hours-page';
+import { OrdersPage } from './pages/orders/orders-page';
+import { NewOrderPage } from './pages/orders/new-order-page';
 
-export function App() {
+/**
+ * Redirects unauthenticated users to /sign-in.
+ * Shows a full-screen spinner while the session is resolving.
+ */
+function ProtectedRoute({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-stone-950">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+  return user ? <>{children}</> : <Navigate to="/sign-in" replace />;
+}
+
+/**
+ * Redirects authenticated users away from /sign-in.
+ */
+function PublicRoute({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-stone-950">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+  return !user ? <>{children}</> : <Navigate to="/orders" replace />;
+}
+
+/**
+ * Root index redirect — owners/managers land on /menu, staff on /orders.
+ */
+function RootRedirect() {
+  const { staffRole } = useAuth();
+  if (!staffRole) return <Navigate to="/sign-in" replace />;
+  return <Navigate to={canManageMenu(staffRole) ? '/menu' : '/orders'} replace />;
+}
+
+/**
+ * Route guard for menu/hours pages — redirects staff to /orders.
+ */
+function ManagerRoute({ children }: { children: React.ReactNode }) {
+  const { staffRole } = useAuth();
+  if (!staffRole || !canManageMenu(staffRole)) return <Navigate to="/orders" replace />;
+  return <>{children}</>;
+}
+
+function AppRoutes() {
   return (
-    <main className="min-h-screen bg-stone-950 text-stone-50">
-      <section className="mx-auto flex min-h-screen max-w-5xl flex-col justify-center gap-10 px-6 py-16 md:px-10">
-        <div className="space-y-4">
-          <p className="text-sm uppercase tracking-[0.3em] text-emerald-300">DialTone Admin</p>
-          <h1 className="max-w-3xl text-4xl font-semibold tracking-tight text-balance md:text-6xl">
-            Admin dashboard scaffolded for menu, hours, and operator workflows.
-          </h1>
-          <p className="max-w-2xl text-lg leading-8 text-stone-300">
-            M1 sets the structure, not the product surface. The next milestone plugs this app into Supabase auth,
-            restaurant settings, and the first menu management screens.
-          </p>
-        </div>
+    <Routes>
+      {/* Public */}
+      <Route
+        path="/sign-in"
+        element={
+          <PublicRoute>
+            <SignInPage />
+          </PublicRoute>
+        }
+      />
 
-        <div className="grid gap-4 md:grid-cols-3">
-          {statusItems.map((item) => (
-            <article key={item} className="rounded-2xl border border-white/10 bg-white/5 p-5 backdrop-blur-sm">
-              <p className="text-sm leading-6 text-stone-200">{item}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-    </main>
+      {/* Protected */}
+      <Route
+        element={
+          <ProtectedRoute>
+            <AppLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<RootRedirect />} />
+        <Route
+          path="/menu"
+          element={
+            <ManagerRoute>
+              <MenuPage />
+            </ManagerRoute>
+          }
+        />
+        <Route
+          path="/hours"
+          element={
+            <ManagerRoute>
+              <HoursPage />
+            </ManagerRoute>
+          }
+        />
+        <Route path="/orders" element={<OrdersPage />} />
+        <Route path="/orders/new" element={<NewOrderPage />} />
+        <Route path="*" element={<Navigate to="/orders" replace />} />
+      </Route>
+    </Routes>
   );
 }
+
+/**
+ * Application root — wraps everything in AuthProvider.
+ * BrowserRouter is provided by main.tsx.
+ */
+export function App() {
+  return (
+    <AuthProvider>
+      <AppRoutes />
+    </AuthProvider>
+  );
+}
+

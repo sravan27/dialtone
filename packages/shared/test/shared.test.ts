@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { getSentryConfig } from '../src/sentry';
+import { createBrowserSupabaseClient } from '../src/supabase/client';
 import { cn } from '../src/utils';
 
 describe('cn', () => {
@@ -11,6 +12,31 @@ describe('cn', () => {
     expect(merged).toContain('py-2');
     expect(merged).toContain('font-semibold');
     expect(merged).not.toContain('px-2');
+  });
+});
+
+describe('createBrowserSupabaseClient', () => {
+  it('throws when url is empty', () => {
+    expect(() =>
+      createBrowserSupabaseClient({ url: '', anonKey: 'some-key' }),
+    ).toThrowError('Supabase environment variables are missing.');
+  });
+
+  it('throws when anonKey is empty', () => {
+    expect(() =>
+      createBrowserSupabaseClient({ url: 'https://test.supabase.co', anonKey: '' }),
+    ).toThrowError('Supabase environment variables are missing.');
+  });
+
+  it('returns a client with expected methods when both values are provided', () => {
+    // createClient does not make network requests on construction
+    const client = createBrowserSupabaseClient({
+      url: 'https://test.supabase.co',
+      anonKey: 'test-anon-key',
+    });
+    expect(client).toBeDefined();
+    expect(typeof client.from).toBe('function');
+    expect(typeof client.auth.signInWithPassword).toBe('function');
   });
 });
 

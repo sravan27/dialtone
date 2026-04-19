@@ -1,0 +1,64 @@
+import { cn } from '@dialtone/shared';
+import type { ButtonHTMLAttributes } from 'react';
+import { Spinner } from './spinner';
+
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
+type Size = 'sm' | 'md' | 'lg';
+
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: Variant;
+  size?: Size;
+  loading?: boolean;
+}
+
+const variantClasses: Record<Variant, string> = {
+  primary:
+    'bg-emerald-500 text-white hover:bg-emerald-400 focus-visible:ring-emerald-500 disabled:bg-emerald-800 disabled:text-emerald-400',
+  secondary:
+    'bg-white/10 text-stone-100 hover:bg-white/20 focus-visible:ring-white/30',
+  ghost:
+    'bg-transparent text-stone-300 hover:bg-white/5 hover:text-stone-100 focus-visible:ring-white/20',
+  danger:
+    'bg-red-600 text-white hover:bg-red-500 focus-visible:ring-red-500 disabled:bg-red-900 disabled:text-red-400',
+};
+
+const sizeClasses: Record<Size, string> = {
+  sm: 'px-3 py-1.5 text-sm',
+  md: 'px-4 py-2 text-sm',
+  lg: 'px-5 py-2.5 text-base',
+};
+
+/**
+ * Styled button with variant, size, and loading state support.
+ *
+ * @param variant - Visual style. Defaults to 'primary'.
+ * @param size - Button size. Defaults to 'md'.
+ * @param loading - Shows a spinner and disables the button when true.
+ */
+export function Button({
+  variant = 'primary',
+  size = 'md',
+  loading = false,
+  className,
+  children,
+  disabled,
+  ...rest
+}: ButtonProps) {
+  return (
+    <button
+      {...rest}
+      disabled={disabled || loading}
+      className={cn(
+        'inline-flex items-center justify-center gap-2 rounded-lg font-medium',
+        'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-stone-950',
+        'disabled:cursor-not-allowed',
+        variantClasses[variant],
+        sizeClasses[size],
+        className,
+      )}
+    >
+      {loading && <Spinner size="sm" className="text-current" />}
+      {children}
+    </button>
+  );
+}
