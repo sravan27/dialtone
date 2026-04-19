@@ -38,6 +38,7 @@ export function HoursPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<number | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [saveError, setSaveError] = useState<{ index: number; message: string } | null>(null);
 
   const load = useCallback(async () => {
     if (!restaurant || !location) return;
@@ -89,6 +90,7 @@ export function HoursPage() {
   const save = async (index: number) => {
     if (!restaurant || !location) return;
     setSaving(index);
+    setSaveError(null);
     const day = days[index];
 
     const payload = {
@@ -101,13 +103,23 @@ export function HoursPage() {
     };
 
     if (day.id) {
-      await supabase.from('operating_hours').update(payload).eq('id', day.id);
+      const { error } = await supabase.from('operating_hours').update(payload).eq('id', day.id);
+      if (error) {
+        setSaveError({ index, message: error.message });
+        setSaving(null);
+        return;
+      }
     } else {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('operating_hours')
         .insert(payload)
         .select('id')
         .single();
+      if (error) {
+        setSaveError({ index, message: error.message });
+        setSaving(null);
+        return;
+      }
       if (data) {
         setDays((prev) =>
           prev.map((d, i) => (i === index ? { ...d, id: data.id } : d)),
@@ -196,6 +208,9 @@ export function HoursPage() {
               {/* Validation error */}
               {error && !day.is_closed && (
                 <p className="ml-32 mt-1.5 text-xs text-red-400">{error}</p>
+              )}
+              {saveError?.index === i && (
+                <p className="ml-32 mt-1.5 text-xs text-red-400">{saveError.message}</p>
               )}
             </div>
           );

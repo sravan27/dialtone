@@ -54,7 +54,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .eq('is_active', true)
       .single();
 
-    if (!staffRow) return;
+    if (!staffRow) {
+      setRestaurant(null);
+      setLocation(null);
+      setStaffRole(null);
+      return;
+    }
 
     setStaffRole(staffRow.role as StaffRole);
 
@@ -77,17 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Resolve the existing session on mount.
-    supabase.auth.getSession().then(async ({ data: { session: s } }) => {
-      setSession(s);
-      setUser(s?.user ?? null);
-      if (s?.user) {
-        await loadRestaurantContext(s.user.id);
-      }
-      setLoading(false);
-    });
-
-    // Keep state in sync with auth events (sign-in, sign-out, token refresh).
+    // Keep state in sync with auth events, including INITIAL_SESSION on mount.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (_event, s) => {
         setSession(s);

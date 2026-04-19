@@ -40,6 +40,7 @@ interface CategoryModalProps {
  * Modal form for creating or editing a menu category.
  */
 function CategoryModal({ restaurantId, editing, onClose, onSaved }: CategoryModalProps) {
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const {
     register,
     handleSubmit,
@@ -52,10 +53,21 @@ function CategoryModal({ restaurantId, editing, onClose, onSaved }: CategoryModa
   });
 
   const onSubmit = async (values: CategoryValues) => {
+    setSubmitError(null);
     if (editing) {
-      await supabase.from('menu_categories').update(values).eq('id', editing.id);
+      const { error } = await supabase.from('menu_categories').update(values).eq('id', editing.id);
+      if (error) {
+        setSubmitError(error.message);
+        return;
+      }
     } else {
-      await supabase.from('menu_categories').insert({ ...values, restaurant_id: restaurantId });
+      const { error } = await supabase
+        .from('menu_categories')
+        .insert({ ...values, restaurant_id: restaurantId });
+      if (error) {
+        setSubmitError(error.message);
+        return;
+      }
     }
     onSaved();
     onClose();
@@ -77,6 +89,7 @@ function CategoryModal({ restaurantId, editing, onClose, onSaved }: CategoryModa
           <Label htmlFor="cat-order">Sort order</Label>
           <Input id="cat-order" type="number" min={0} {...register('sort_order', { valueAsNumber: true })} />
         </div>
+        {submitError && <FieldError message={submitError} />}
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>
           <Button type="submit" loading={isSubmitting}>Save</Button>
@@ -102,6 +115,7 @@ interface ItemModalProps {
  * Modal form for creating or editing a menu item.
  */
 function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: ItemModalProps) {
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const {
     register,
     handleSubmit,
@@ -120,12 +134,21 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
   });
 
   const onSubmit = async (values: MenuItemValues) => {
+    setSubmitError(null);
     if (editing) {
-      await supabase.from('menu_items').update(values).eq('id', editing.id);
+      const { error } = await supabase.from('menu_items').update(values).eq('id', editing.id);
+      if (error) {
+        setSubmitError(error.message);
+        return;
+      }
     } else {
-      await supabase
+      const { error } = await supabase
         .from('menu_items')
         .insert({ ...values, restaurant_id: restaurantId, category_id: categoryId });
+      if (error) {
+        setSubmitError(error.message);
+        return;
+      }
     }
     onSaved();
     onClose();
@@ -156,6 +179,7 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           <input type="checkbox" {...register('is_available')} className="accent-emerald-500" />
           Available (not 86'd)
         </label>
+        {submitError && <FieldError message={submitError} />}
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>
           <Button type="submit" loading={isSubmitting}>Save</Button>
@@ -181,6 +205,7 @@ interface ModGroupModalProps {
  * Modal form for creating or editing a modifier group.
  */
 function ModGroupModal({ restaurantId, menuItemId, editing, onClose, onSaved }: ModGroupModalProps) {
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const {
     register,
     handleSubmit,
@@ -200,12 +225,21 @@ function ModGroupModal({ restaurantId, menuItemId, editing, onClose, onSaved }: 
   });
 
   const onSubmit = async (values: ModifierGroupValues) => {
+    setSubmitError(null);
     if (editing) {
-      await supabase.from('modifier_groups').update(values).eq('id', editing.id);
+      const { error } = await supabase.from('modifier_groups').update(values).eq('id', editing.id);
+      if (error) {
+        setSubmitError(error.message);
+        return;
+      }
     } else {
-      await supabase
+      const { error } = await supabase
         .from('modifier_groups')
         .insert({ ...values, restaurant_id: restaurantId, menu_item_id: menuItemId });
+      if (error) {
+        setSubmitError(error.message);
+        return;
+      }
     }
     onSaved();
     onClose();
@@ -235,6 +269,7 @@ function ModGroupModal({ restaurantId, menuItemId, editing, onClose, onSaved }: 
             <FieldError message={errors.max_selections?.message} />
           </div>
         </div>
+        {submitError && <FieldError message={submitError} />}
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>
           <Button type="submit" loading={isSubmitting}>Save</Button>
@@ -256,6 +291,7 @@ interface ModOptionModalProps {
  * Modal form for creating or editing a modifier option.
  */
 function ModOptionModal({ restaurantId, groupId, editing, onClose, onSaved }: ModOptionModalProps) {
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const {
     register,
     handleSubmit,
@@ -273,12 +309,21 @@ function ModOptionModal({ restaurantId, groupId, editing, onClose, onSaved }: Mo
   });
 
   const onSubmit = async (values: ModifierOptionValues) => {
+    setSubmitError(null);
     if (editing) {
-      await supabase.from('modifier_options').update(values).eq('id', editing.id);
+      const { error } = await supabase.from('modifier_options').update(values).eq('id', editing.id);
+      if (error) {
+        setSubmitError(error.message);
+        return;
+      }
     } else {
-      await supabase
+      const { error } = await supabase
         .from('modifier_options')
         .insert({ ...values, restaurant_id: restaurantId, modifier_group_id: groupId });
+      if (error) {
+        setSubmitError(error.message);
+        return;
+      }
     }
     onSaved();
     onClose();
@@ -301,6 +346,7 @@ function ModOptionModal({ restaurantId, groupId, editing, onClose, onSaved }: Mo
           <input type="checkbox" {...register('is_default')} className="accent-emerald-500" />
           Default selection
         </label>
+        {submitError && <FieldError message={submitError} />}
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>
           <Button type="submit" loading={isSubmitting}>Save</Button>

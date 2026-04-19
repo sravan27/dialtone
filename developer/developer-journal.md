@@ -4,6 +4,24 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## April 19, 2026 — PR #15 review fixes for admin auth and save flows
+
+**What was done:**
+- Fixed the manual order form in `apps/admin/src/pages/orders/new-order-page.tsx` by syncing the RHF `items` field with the externally managed `lineItems` state on every add/remove action. This unblocks the Zod `items.min(1)` validation path so submit now works when the cart has items.
+- Added orphan-order cleanup in the same page: if `order_items` insert fails after the `orders` insert succeeds, the newly created order is deleted and the user sees a cleanup-aware error message.
+- Fixed silent save failures in `apps/admin/src/pages/hours/hours-page.tsx` by checking Supabase `update` and `insert` errors before clearing the dirty state or showing the success indicator.
+- Fixed the same silent failure pattern across all four menu CRUD modals in `apps/admin/src/pages/menu/menu-page.tsx` (`CategoryModal`, `ItemModal`, `ModGroupModal`, `ModOptionModal`) by surfacing Supabase write errors inline and only closing the modal after a successful save.
+- Removed the duplicate initial restaurant-context load in `apps/admin/src/lib/auth-context.tsx` by relying on `onAuthStateChange`'s `INITIAL_SESSION` event instead of calling both `getSession()` and the auth listener on mount.
+
+**Decisions and rationale:**
+- Kept the manual-order fix inside the existing RHF + Zod flow instead of moving cart validation outside the form schema. The repo already treats Zod as the boundary validator, so syncing `items` into RHF is the smaller fix and keeps one validation path.
+- Chose best-effort cleanup for orphaned orders rather than introducing a new RPC or Edge Function in this PR. Atomic server-side order creation is still the better long-term design, but deleting the just-created order closes the user-facing data integrity hole without widening the change surface.
+- Error handling in hours and menu stays local to each form/modal. This avoids adding a shared notification system just to address write-failure correctness.
+- `loadRestaurantContext` now clears stale restaurant/location/role state when the signed-in user has no active staff row, which is safer during auth transitions than leaving prior tenant context in memory.
+
+**Follow-ups / known issues:**
+- Manual order creation is still a two-step client-side write (`orders` then `order_items`). The cleanup path prevents empty paid orders, but a server-side transactional boundary would be stronger if manual orders expand further.
+
 ## April 18, 2026 — M3: local Supabase + seed + generated types + integration tests
 
 **What was done:**

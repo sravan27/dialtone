@@ -39,6 +39,7 @@ export function NewOrderPage() {
 
   const {
     register,
+    setValue,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<ManualOrderValues>({
@@ -76,22 +77,30 @@ export function NewOrderPage() {
 
   useEffect(() => { loadMenu(); }, [loadMenu]);
 
+  const syncLineItems = (updater: (previous: LineItem[]) => LineItem[]) => {
+    setLineItems((previous) => {
+      const next = updater(previous);
+      setValue('items', next, { shouldDirty: true, shouldValidate: true });
+      return next;
+    });
+  };
+
   const addItem = (item: MenuItem) => {
-    setLineItems((prev) => {
-      const existing = prev.find((l) => l.menu_item_id === item.id);
+    syncLineItems((previous) => {
+      const existing = previous.find((lineItem) => lineItem.menu_item_id === item.id);
       if (existing) {
-        return prev.map((l) =>
-          l.menu_item_id === item.id
+        return previous.map((lineItem) =>
+          lineItem.menu_item_id === item.id
             ? {
-                ...l,
-                quantity: l.quantity + 1,
-                line_total_cents: (l.quantity + 1) * l.base_price_cents,
+                ...lineItem,
+                quantity: lineItem.quantity + 1,
+                line_total_cents: (lineItem.quantity + 1) * lineItem.base_price_cents,
               }
-            : l,
+            : lineItem,
         );
       }
       return [
-        ...prev,
+        ...previous,
         {
           menu_item_id: item.id,
           name: item.name,
@@ -104,19 +113,19 @@ export function NewOrderPage() {
   };
 
   const removeItem = (menuItemId: string) => {
-    setLineItems((prev) => {
-      const existing = prev.find((l) => l.menu_item_id === menuItemId);
+    syncLineItems((previous) => {
+      const existing = previous.find((lineItem) => lineItem.menu_item_id === menuItemId);
       if (!existing || existing.quantity <= 1) {
-        return prev.filter((l) => l.menu_item_id !== menuItemId);
+        return previous.filter((lineItem) => lineItem.menu_item_id !== menuItemId);
       }
-      return prev.map((l) =>
-        l.menu_item_id === menuItemId
+      return previous.map((lineItem) =>
+        lineItem.menu_item_id === menuItemId
           ? {
-              ...l,
-              quantity: l.quantity - 1,
-              line_total_cents: (l.quantity - 1) * l.base_price_cents,
+              ...lineItem,
+              quantity: lineItem.quantity - 1,
+              line_total_cents: (lineItem.quantity - 1) * lineItem.base_price_cents,
             }
-          : l,
+          : lineItem,
       );
     });
   };
@@ -169,7 +178,12 @@ export function NewOrderPage() {
     );
 
     if (itemsError) {
-      setSubmitError(`Order created but items failed to save: ${itemsError.message}`);
+      const { error: cleanupError } = await supabase.from('orders').delete().eq('id', orderRow.id);
+      setSubmitError(
+        cleanupError
+          ? `Order items failed to save: ${itemsError.message}. Cleanup also failed: ${cleanupError.message}`
+          : `Order items failed to save: ${itemsError.message}. The incomplete order was removed.`,
+      );
       return;
     }
 
@@ -196,7 +210,7 @@ export function NewOrderPage() {
         <h1 className="text-xl font-semibold text-stone-100">New Manual Order</h1>
       </div>
 
-      <form onSubmit={handleSubmit((v) => onSubmit({ ...v, items: lineItems }))} noValidate>
+      <form onSubmit={handleSubmit(onSubmit)} noValidate>
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
           {/* Left: customer info + menu */}
           <div className="space-y-6">
