@@ -4,6 +4,23 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## April 19, 2026 — Coming-soon landing page live at dialtone.menu on Cloudflare
+
+**What was done:**
+- Deployed `index.html` (the coming-soon landing page) to Cloudflare Workers. Now reachable at [dialtone.menu](https://dialtone.menu).
+- Noted the deploy in `AGENTS.md`, `docs/project-status.md`, `developer/dialtone-tech-stack.md`, and `README.md` so the status is discoverable from every entry point.
+
+**Decisions and rationale:**
+- **Domain:** `dialtone.ai` was unavailable at registration, so the product is registered as **`dialtone.menu`**. This resolves the `.ai`-vs-`.menu` half of the historic PRD-vs-tech-stack discrepancy in favor of `.menu` — not as a preference, but because `.ai` wasn't on the table.
+- **Hosting:** shipping the landing page on Cloudflare Workers is a de-facto commitment to the Cloudflare direction of the discrepancy for the marketing origin. The tech-stack doc already specified Cloudflare Workers; the zone sits on Cloudflare DNS, which makes `kitchen.dialtone.menu` and `admin.dialtone.menu` a straight "add Custom Domain" step on each Worker when the apps deploy at M8.
+- Swept the PRD (`docs/PRD-DialTone-2026-04-17.md`) in the same session: kitchen/admin platform lines now say `kitchen.dialtone.menu` / `admin.dialtone.menu` (Cloudflare Workers with Static Assets); tech-stack table row changed from `Vercel (frontend) + Supabase Cloud` to `Cloudflare Workers with Static Assets (frontend) + Supabase Cloud`; Phase-1 and Phase-4 deploy steps retargeted to Cloudflare Workers; ops cost table row changed from `Vercel (Pro) $20/mo` to `Cloudflare Workers $0 (Free tier covers v1 scale; $5/mo on Workers Paid if limits grow)`. Discrepancy callouts in `AGENTS.md` and `docs/project-status.md` replaced with a "Deployment target (resolved)" section pointing at the same facts.
+- Vercel rationale retained in `developer/dialtone-tech-stack.md` under "What was considered and rejected" — that's historical design context, not a live discrepancy.
+
+**Follow-ups / known issues:**
+- Provision `kitchen.dialtone.menu` and `admin.dialtone.menu` as Cloudflare Workers Custom Domains when the M8 app deploys land. DNS and TLS are automatic since the zone is already on Cloudflare.
+
+---
+
 ## April 19, 2026 — PR #15 review fixes for admin auth and save flows
 
 **What was done:**

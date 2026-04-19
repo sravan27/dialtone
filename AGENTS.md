@@ -13,7 +13,7 @@ Key artifacts in the repo:
 - [supabase/](supabase/) — local Supabase workspace (`config.toml`, `migrations/`, `seed.sql`)
 - [apps/admin/](apps/admin/) and [apps/kitchen/](apps/kitchen/) — React 19 + Vite apps (scaffolded)
 - [packages/shared/](packages/shared/) — Supabase browser client factory, generated types, utility helpers
-- [index.html](index.html) — coming-soon landing page
+- [index.html](index.html) — coming-soon landing page (live at [dialtone.menu](https://dialtone.menu), served from Cloudflare Workers)
 
 Read the PRD and the four `developer/` docs before making substantive changes. They have been aligned once; keep them that way.
 
@@ -29,9 +29,14 @@ Read the PRD and the four `developer/` docs before making substantive changes. T
 
 If these disagree, flag it before silently picking one.
 
-### Known outstanding discrepancy
+### Deployment target (resolved Apr 19, 2026)
 
-The PRD table says `Vercel` for frontend hosting and uses `dialtone.ai` subdomains; `developer/dialtone-tech-stack.md` uses Cloudflare Workers with Static Assets and `dialtone.menu` subdomains with a deliberate rationale. Do not auto-resolve — ask which direction to align.
+Frontend hosting is **Cloudflare Workers with Static Assets**, domain is **`dialtone.menu`**. The PRD, `developer/dialtone-tech-stack.md`, and `docs/project-status.md` are now aligned.
+
+- `dialtone.ai` was unavailable at registration, so the product is registered as `dialtone.menu`.
+- Coming-soon landing page is live at [dialtone.menu](https://dialtone.menu) on Cloudflare Workers.
+- App subdomains `kitchen.dialtone.menu` and `admin.dialtone.menu` will be provisioned as separate Workers when the apps deploy (targeted at M8).
+- Vercel was considered during tech-stack design and rejected — rationale retained in `developer/dialtone-tech-stack.md` under "What was considered and rejected."
 
 ## Conventions that carry into code
 

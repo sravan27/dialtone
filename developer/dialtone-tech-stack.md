@@ -186,6 +186,10 @@ Non-negotiable for anything touching real phone calls. When a customer's order f
 
 Two frontend apps deployed as separate Workers with Static Assets from the monorepo, routed to `kitchen.dialtone.menu` and `admin.dialtone.menu`. Static asset requests are free, compute only bills when used, and everything runs on Cloudflare's edge network that's already serving DNS for the domain.
 
+**Status:** the coming-soon landing page (`index.html`) is **live at [dialtone.menu](https://dialtone.menu)** on Cloudflare Workers as of Apr 19, 2026. The `kitchen.*` and `admin.*` subdomains are not yet provisioned — the app deploys stand up at M8 (end-to-end demo) per the milestone plan. Each app will bind its Worker to a Cloudflare Custom Domain (`kitchen.dialtone.menu`, `admin.dialtone.menu`); DNS records and TLS certs are issued automatically by Cloudflare since the zone is already on their DNS.
+
+**Domain note:** `dialtone.ai` was unavailable at registration, so the product uses `dialtone.menu`. This resolves the domain half of the historic PRD-vs-tech-stack discrepancy.
+
 Cloudflare merged Pages into Workers through 2024–2026; Workers with Static Assets is the current recommended product for new projects. A single Worker serves the Vite build output and can optionally run light edge logic (redirects, auth middleware) from the same deployment if needed. Paired with Supabase Cloud for the database and Edge Functions, the whole stack is two managed services — Cloudflare for the frontend edge, Supabase for the backend — with no servers to patch.
 
 Deploys use `wrangler deploy` from CI or locally. Preview deploys per branch are supported through Wrangler's environments feature.

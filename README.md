@@ -18,7 +18,7 @@ Multi-tenant SaaS platform that gives restaurants an AI-powered phone ordering a
 | [developer/dialtone-schema-notes.md](developer/dialtone-schema-notes.md) | Design decisions behind the schema |
 | [developer/dialtone-vapi-prompt.md](developer/dialtone-vapi-prompt.md) | Vapi system prompt + tool schemas |
 | [developer/dialtone-tech-stack.md](developer/dialtone-tech-stack.md) | Stack choices and rationale |
-| [index.html](index.html) | Coming-soon landing page |
+| [index.html](index.html) | Coming-soon landing page — live at [dialtone.menu](https://dialtone.menu) (Cloudflare Workers) |
 | [AGENTS.md](AGENTS.md) | Instructions for AI coding agents working in this repo |
 
 ## Stack (planned)

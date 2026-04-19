@@ -122,7 +122,7 @@ The centerpiece of the product. An AI agent answers incoming calls and takes foo
 
 A real-time, browser-based order display for kitchen staff. No app download required — runs on any tablet or phone browser.
 
-**Platform:** React 19 + Vite, deployed to `kitchen.dialtone.ai`
+**Platform:** React 19 + Vite, deployed to `kitchen.dialtone.menu` (Cloudflare Workers with Static Assets)
 
 **Layout:** Three-column Kanban board:
 - **New Orders** — orders with `status = 'paid'`
@@ -154,7 +154,7 @@ A real-time, browser-based order display for kitchen staff. No app download requ
 
 Menu management, settings, and order history for restaurant owners and managers.
 
-**Platform:** React 19 + Vite, deployed to `admin.dialtone.ai`
+**Platform:** React 19 + Vite, deployed to `admin.dialtone.menu` (Cloudflare Workers with Static Assets)
 
 **Features:**
 
@@ -569,7 +569,7 @@ Content is free-form prose — no rigid categorization. The owner writes it the 
 | **SMS** | Twilio Messaging | Same vendor as telephony, single phone number |
 | **Validation** | Zod | Runtime schema validation at every boundary, TypeScript inference |
 | **Error Tracking** | Sentry | Exception capture with call context, set up day one |
-| **Deployment** | Vercel (frontend) + Supabase Cloud (backend) | Preview deploys, edge network, zero server management |
+| **Deployment** | Cloudflare Workers with Static Assets (frontend) + Supabase Cloud (backend) | Edge network, no bandwidth cap on free tier, zone already on Cloudflare DNS |
 | **Package Manager** | pnpm workspaces | Two apps (`apps/kitchen`, `apps/admin`) + shared package (`packages/shared`) |
 
 ### Rejected Alternatives
@@ -736,7 +736,7 @@ cancelled  cancelled  no_show
 - [ ] Build operating hours management
 - [ ] Build dining table management CRUD: label, capacity, active/inactive
 - [ ] Build reservation rules configuration: max party, lead times, duration, covers per slot, slot interval
-- [ ] Deploy admin app to Vercel (`admin.dialtone.ai`)
+- [ ] Deploy admin app to Cloudflare Workers (`admin.dialtone.menu`)
 
 ### Phase 2: Voice Agent + Order & Reservation Pipeline
 
@@ -784,7 +784,7 @@ cancelled  cancelled  no_show
 - [ ] Test on budget Android tablet in Chrome
 - [ ] Implement auto-reconnect on WiFi drops with connection status indicator
 - [ ] Enable Realtime publication on `orders`, `order_items`, `order_item_modifiers`
-- [ ] Deploy kitchen app to Vercel (`kitchen.dialtone.ai`)
+- [ ] Deploy kitchen app to Cloudflare Workers (`kitchen.dialtone.menu`)
 
 ### Phase 5: Reservation Management UI
 
@@ -927,7 +927,7 @@ These features are explicitly deferred from v1 but the schema and architecture a
 |---|---|---|
 | Twilio phone number | $1.15/mo per number | One per restaurant |
 | Supabase (Pro) | $25/mo | Shared across all restaurants |
-| Vercel (Pro) | $20/mo | Two apps, shared plan |
+| Cloudflare Workers | $0 | Free tier covers v1 scale (100k req/day/Worker); $5/mo floor on Workers Paid if limits grow |
 | Sentry | Free tier | Sufficient for v1 volume |
 | Vapi | Usage-based | No monthly minimum |
 
