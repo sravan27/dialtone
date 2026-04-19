@@ -2,8 +2,8 @@
 
 **Project Start:** April 17, 2026
 **Last Update:** April 19, 2026
-**Current Status:** M4 complete — Admin v0.9 is delivered with Supabase Auth, menu CRUD, hours management, order history + manual entry, role enforcement, and 50-test unit suite; M5 Kitchen tablet v1.0 is next
-**Milestones Complete:** 4 of 12
+**Current Status:** M5 complete — Kitchen tablet v1.0 is implemented and manually validated on a real tablet with authenticated staff access, live realtime intake, alert UX, and end-to-end kitchen status progression
+**Milestones Complete:** 5 of 12
 **Test Suite:** Workspace typecheck and production builds passing (`pnpm check`, `pnpm build`)
 **Dependencies:** pnpm workspace installed and locked (`pnpm-lock.yaml` present)
 
@@ -27,7 +27,7 @@
 
 ## Current Focus
 
-M5 is next: Kitchen tablet v1.0 — Kanban board (`New` → `Preparing` → `Ready`), Supabase Realtime subscription scoped to `restaurant_id`, audible alert + visual badge for new paid orders, tap-to-advance with optimistic UI, reconnect handling.
+M6 is next: Voice pipeline — Edge Functions for call lifecycle, ordering tool endpoints, Vapi tool integration, and tool-first ordering validation.
 
 Also still pending from parallel long-lead track:
 - A2P 10DLC registration (Twilio) — 1–3 week approval window
@@ -38,6 +38,8 @@ Also still pending from parallel long-lead track:
 
 ## Recently Completed
 
+- M5 Kitchen tablet v1.0 delivered and manually validated on a real tablet: authenticated staff sign-in, realtime `paid` order intake, sound alerts, unread indicator, optimistic `New` -> `Preparing` -> `Ready` -> `Completed` progression, reconnect handling, and touch-first manual QA all verified (Apr 19, 2026).
+- M5 kitchen tablet implementation started: `apps/kitchen/src/app.tsx` now renders an authenticated staff-only kitchen board backed by Supabase Realtime, optimistic order advancement, connection-state badges, unread paid-order alerts, and a detail panel with line items (Apr 19, 2026).
 - M4 Admin v0.9 delivered: `apps/admin/src/` fully implemented — auth context, role guards, menu/hours/orders pages, manual order entry, UI primitives, Zod schemas, format helpers, role matrix. 50 unit tests; `pnpm ci:fast` green (Apr 18, 2026).
 - M3 Supabase + seed data delivered: `supabase/` initialized with schema migration, Realtime migration, Sui's Sushi seed, generated `types.ts`, and integration test suite (`smoke.test.ts`, `rls.test.ts`). Supabase CLI pinned as workspace dev dependency (Apr 18, 2026).
 - M2 CI/CD foundation delivered: `eslint.config.mjs`, `vitest.config.ts`, `packages/shared/test/shared.test.ts` (3 passing unit tests), and `.github/workflows/ci.yml` added. Both `pnpm ci:fast` and `pnpm ci:full` pass locally (Apr 18, 2026).
@@ -61,7 +63,7 @@ Step tracking convention in `Detailed Steps`:
 | M2 | CI/CD foundation | [x]&nbsp;Complete | Lint, test, coverage lanes | - [x] Add ESLint flat config + `pnpm lint`.<br>- [x] Add Vitest + coverage config with 85% gate.<br>- [x] Add baseline unit tests for shared logic.<br>- [x] Add GitHub Actions fast lane (`lint + typecheck + unit`).<br>- [x] Add full lane (coverage gate + artifact upload).<br>- [x] Verify with `pnpm ci:fast` and `pnpm ci:full`. |
 | M3 | Supabase + seed data | [x]&nbsp;Complete | Schema + seed + types | - [x] Create dev Supabase project and store credentials securely.<br>- [x] Apply `developer/dialtone-schema.sql`.<br>- [x] Enable extensions (`pgvector`) and verify objects.<br>- [x] Seed Sui's Sushi menu, modifiers, hours, users, delivery settings.<br>- [x] Enable Realtime for `orders`, `order_items`, `order_item_modifiers`.<br>- [x] Generate DB types (`supabase gen types`) and replace placeholders.<br>- [x] Smoke-test CRUD + RLS with seeded users. |
 | M4 | Admin v0.9 | [x]&nbsp;Complete | Auth + menu + order entry | - [x] Implement Supabase Auth (sign-in/session/sign-out).<br>- [x] Build menu CRUD (categories, items, modifier groups/options).<br>- [x] Add restaurant hours management.<br>- [x] Add manual order entry flow.<br>- [x] Add order history with filters and status.<br>- [x] Enforce owner/manager/staff role access.<br>- [x] Add tests for critical forms and validations. |
-| M5 | Kitchen tablet v1.0 | [ ]&nbsp;Not&nbsp;started | Board + realtime + alerts | - [ ] Implement board columns (`New`, `Preparing`, `Ready`).<br>- [ ] Subscribe via Supabase Realtime with `restaurant_id` scope.<br>- [ ] Add audible alert + visual badge for new paid orders.<br>- [ ] Implement tap-to-advance status with optimistic UI.<br>- [ ] Add reconnect handling for unstable Wi-Fi.<br>- [ ] Validate touch-first UX on budget Android tablets. |
+| M5 | Kitchen tablet v1.0 | [x]&nbsp;Complete | Board + realtime + alerts delivered and tablet-validated | - [x] Implement board columns (`New`, `Preparing`, `Ready`).<br>- [x] Subscribe via Supabase Realtime with `restaurant_id` scope.<br>- [x] Add audible alert + visual badge for new paid orders.<br>- [x] Implement tap-to-advance status with optimistic UI.<br>- [x] Add reconnect handling for unstable Wi-Fi.<br>- [x] Validate touch-first UX on budget Android tablets. |
 | M6 | Voice pipeline | [ ]&nbsp;Not&nbsp;started | Edge functions + Vapi | - [ ] Create Edge Functions for call start/end lifecycle.<br>- [ ] Implement ordering tools (`get_menu`, `add_item`, `remove_last_item`, `finalize_order`).<br>- [ ] Connect Vapi tool schemas to Edge endpoints.<br>- [ ] Render per-restaurant prompt context at call start.<br>- [ ] Enforce tool-first constraints (no arithmetic/guessing by LLM).<br>- [ ] Run ordering scenario suite and resolve regressions. |
 | M7 | Stripe + SMS wiring | [ ]&nbsp;Not&nbsp;started | Connect + webhooks + SMS | - [ ] Implement Stripe Connect onboarding in admin.<br>- [ ] Generate payment links at finalization and persist Stripe IDs.<br>- [ ] Implement webhook handler with signature check + idempotency.<br>- [ ] Move order status `pending_payment` -> `paid` on success.<br>- [ ] Implement Twilio SMS for payment links and optional updates.<br>- [ ] Log payment and SMS events. |
 | M8 | End-to-end demo | [ ]&nbsp;Not&nbsp;started | MVP demo validation | - [ ] Execute full path: inbound call -> order -> SMS payment link.<br>- [ ] Complete Stripe test payment and verify webhook status update.<br>- [ ] Confirm paid order appears in real time on kitchen board.<br>- [ ] Validate failure modes (abandoned/unpaid/webhook retry).<br>- [ ] Record demo walkthrough and capture gaps.<br>- [ ] Freeze MVP scope and log post-MVP backlog. |

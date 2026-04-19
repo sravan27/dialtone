@@ -160,10 +160,20 @@ create trigger staff_set_updated_at
 -- ---------------------------------------------------------------------
 create or replace function user_restaurant_ids()
 returns setof uuid
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = public set row_security = off as $$
   select restaurant_id
-    from staff
+    from public.staff
    where user_id = auth.uid()
+     and is_active = true
+$$;
+
+create or replace function user_owned_restaurant_ids()
+returns setof uuid
+language sql stable security definer set search_path = public set row_security = off as $$
+  select restaurant_id
+    from public.staff
+   where user_id = auth.uid()
+     and role = 'owner'
      and is_active = true
 $$;
 
@@ -692,26 +702,13 @@ create policy locations_all on locations
 -- staff: users can see their own staff rows + other staff in same restaurant
 create policy staff_select on staff
   for select to authenticated
-  using (
-    user_id = auth.uid()
-    or restaurant_id in (select user_restaurant_ids())
-  );
+  using (restaurant_id in (select user_restaurant_ids()));
 
 -- Only owners can modify staff
 create policy staff_modify on staff
   for all to authenticated
-  using (
-    restaurant_id in (
-      select restaurant_id from staff
-       where user_id = auth.uid() and role = 'owner' and is_active
-    )
-  )
-  with check (
-    restaurant_id in (
-      select restaurant_id from staff
-       where user_id = auth.uid() and role = 'owner' and is_active
-    )
-  );
+  using (restaurant_id in (select user_owned_restaurant_ids()))
+  with check (restaurant_id in (select user_owned_restaurant_ids()));
 
 -- operating_hours
 create policy operating_hours_all on operating_hours
