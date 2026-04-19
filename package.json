@@ -11,8 +11,9 @@
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.24",
     "globals": "^16.4.0",
-    "tailwindcss": "^4.2.2"
-    ,"typescript-eslint": "^8.46.1",
+    "supabase": "2.92.1",
+    "tailwindcss": "^4.2.2",
+    "typescript-eslint": "^8.46.1",
     "vitest": "^3.2.4"
   },
   "scripts": {
@@ -21,9 +22,16 @@
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "build": "pnpm -r build",
     "check": "pnpm -r typecheck",
     "ci:fast": "pnpm lint && pnpm check && pnpm test",
-    "ci:full": "pnpm ci:fast && pnpm test:coverage"
+    "ci:full": "pnpm ci:fast && pnpm test:coverage",
+    "db:push": "supabase db push",
+    "db:reset": "supabase db reset",
+    "fn:deploy": "supabase functions deploy"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["supabase"]
   }
 }

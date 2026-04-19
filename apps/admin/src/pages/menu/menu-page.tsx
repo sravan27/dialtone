@@ -1,0 +1,653 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import type { Database } from '@dialtone/shared';
+import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../lib/auth-context';
+import { formatCents } from '../../lib/format';
+import {
+  CategorySchema,
+  MenuItemSchema,
+  ModifierGroupSchema,
+  ModifierOptionSchema,
+  type CategoryValues,
+  type MenuItemValues,
+  type ModifierGroupValues,
+  type ModifierOptionValues,
+} from '../../lib/schemas';
+import { Button } from '../../components/ui/button';
+import { Input, Textarea, Label, FieldError } from '../../components/ui/input';
+import { Modal } from '../../components/ui/modal';
+import { Spinner } from '../../components/ui/spinner';
+
+type Category = Database['public']['Tables']['menu_categories']['Row'];
+type MenuItem = Database['public']['Tables']['menu_items']['Row'];
+type ModifierGroup = Database['public']['Tables']['modifier_groups']['Row'];
+type ModifierOption = Database['public']['Tables']['modifier_options']['Row'];
+
+// ---------------------------------------------------------------------------
+// Category form modal
+// ---------------------------------------------------------------------------
+
+interface CategoryModalProps {
+  restaurantId: string;
+  editing: Category | null;
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+/**
+ * Modal form for creating or editing a menu category.
+ */
+function CategoryModal({ restaurantId, editing, onClose, onSaved }: CategoryModalProps) {
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<CategoryValues>({
+    resolver: zodResolver(CategorySchema),
+    defaultValues: editing
+      ? { name: editing.name, description: editing.description ?? '', sort_order: editing.sort_order }
+      : { name: '', description: '', sort_order: 0 },
+  });
+
+  const onSubmit = async (values: CategoryValues) => {
+    if (editing) {
+      await supabase.from('menu_categories').update(values).eq('id', editing.id);
+    } else {
+      await supabase.from('menu_categories').insert({ ...values, restaurant_id: restaurantId });
+    }
+    onSaved();
+    onClose();
+  };
+
+  return (
+    <Modal open title={editing ? 'Edit Category' : 'New Category'} onClose={onClose}>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-name">Name</Label>
+          <Input id="cat-name" {...register('name')} />
+          <FieldError message={errors.name?.message} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-desc">Description</Label>
+          <Textarea id="cat-desc" rows={2} {...register('description')} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="cat-order">Sort order</Label>
+          <Input id="cat-order" type="number" min={0} {...register('sort_order', { valueAsNumber: true })} />
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={isSubmitting}>Save</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Menu item form modal
+// ---------------------------------------------------------------------------
+
+interface ItemModalProps {
+  restaurantId: string;
+  categoryId: string;
+  editing: MenuItem | null;
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+/**
+ * Modal form for creating or editing a menu item.
+ */
+function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: ItemModalProps) {
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<MenuItemValues>({
+    resolver: zodResolver(MenuItemSchema),
+    defaultValues: editing
+      ? {
+          name: editing.name,
+          description: editing.description ?? '',
+          base_price_cents: editing.base_price_cents,
+          sort_order: editing.sort_order,
+          is_available: editing.is_available,
+        }
+      : { name: '', description: '', base_price_cents: 0, sort_order: 0, is_available: true },
+  });
+
+  const onSubmit = async (values: MenuItemValues) => {
+    if (editing) {
+      await supabase.from('menu_items').update(values).eq('id', editing.id);
+    } else {
+      await supabase
+        .from('menu_items')
+        .insert({ ...values, restaurant_id: restaurantId, category_id: categoryId });
+    }
+    onSaved();
+    onClose();
+  };
+
+  return (
+    <Modal open title={editing ? 'Edit Item' : 'New Item'} onClose={onClose}>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="item-name">Name</Label>
+          <Input id="item-name" {...register('name')} />
+          <FieldError message={errors.name?.message} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="item-desc">Description</Label>
+          <Textarea id="item-desc" rows={2} {...register('description')} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="item-price">Price (cents)</Label>
+          <Input id="item-price" type="number" min={0} {...register('base_price_cents', { valueAsNumber: true })} />
+          <FieldError message={errors.base_price_cents?.message} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="item-order">Sort order</Label>
+          <Input id="item-order" type="number" min={0} {...register('sort_order', { valueAsNumber: true })} />
+        </div>
+        <label className="flex items-center gap-2 text-sm text-stone-300">
+          <input type="checkbox" {...register('is_available')} className="accent-emerald-500" />
+          Available (not 86'd)
+        </label>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={isSubmitting}>Save</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Modifier group + option modals
+// ---------------------------------------------------------------------------
+
+interface ModGroupModalProps {
+  restaurantId: string;
+  menuItemId: string;
+  editing: ModifierGroup | null;
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+/**
+ * Modal form for creating or editing a modifier group.
+ */
+function ModGroupModal({ restaurantId, menuItemId, editing, onClose, onSaved }: ModGroupModalProps) {
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<ModifierGroupValues>({
+    resolver: zodResolver(ModifierGroupSchema),
+    defaultValues: editing
+      ? {
+          name: editing.name,
+          description: editing.description ?? '',
+          is_required: editing.is_required,
+          min_selections: editing.min_selections,
+          max_selections: editing.max_selections,
+          sort_order: editing.sort_order,
+        }
+      : { name: '', is_required: false, min_selections: 0, max_selections: 1, sort_order: 0 },
+  });
+
+  const onSubmit = async (values: ModifierGroupValues) => {
+    if (editing) {
+      await supabase.from('modifier_groups').update(values).eq('id', editing.id);
+    } else {
+      await supabase
+        .from('modifier_groups')
+        .insert({ ...values, restaurant_id: restaurantId, menu_item_id: menuItemId });
+    }
+    onSaved();
+    onClose();
+  };
+
+  return (
+    <Modal open title={editing ? 'Edit Modifier Group' : 'New Modifier Group'} onClose={onClose}>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        <div className="space-y-1.5">
+          <Label>Name</Label>
+          <Input {...register('name')} placeholder='e.g. "Size", "Toppings"' />
+          <FieldError message={errors.name?.message} />
+        </div>
+        <label className="flex items-center gap-2 text-sm text-stone-300">
+          <input type="checkbox" {...register('is_required')} className="accent-emerald-500" />
+          Required
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <Label>Min selections</Label>
+            <Input type="number" min={0} {...register('min_selections', { valueAsNumber: true })} />
+            <FieldError message={errors.min_selections?.message} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Max selections</Label>
+            <Input type="number" min={1} {...register('max_selections', { valueAsNumber: true })} />
+            <FieldError message={errors.max_selections?.message} />
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={isSubmitting}>Save</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+interface ModOptionModalProps {
+  restaurantId: string;
+  groupId: string;
+  editing: ModifierOption | null;
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+/**
+ * Modal form for creating or editing a modifier option.
+ */
+function ModOptionModal({ restaurantId, groupId, editing, onClose, onSaved }: ModOptionModalProps) {
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<ModifierOptionValues>({
+    resolver: zodResolver(ModifierOptionSchema),
+    defaultValues: editing
+      ? {
+          name: editing.name,
+          price_delta_cents: editing.price_delta_cents,
+          is_default: editing.is_default,
+          sort_order: editing.sort_order,
+        }
+      : { name: '', price_delta_cents: 0, is_default: false, sort_order: 0 },
+  });
+
+  const onSubmit = async (values: ModifierOptionValues) => {
+    if (editing) {
+      await supabase.from('modifier_options').update(values).eq('id', editing.id);
+    } else {
+      await supabase
+        .from('modifier_options')
+        .insert({ ...values, restaurant_id: restaurantId, modifier_group_id: groupId });
+    }
+    onSaved();
+    onClose();
+  };
+
+  return (
+    <Modal open title={editing ? 'Edit Option' : 'New Option'} onClose={onClose}>
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        <div className="space-y-1.5">
+          <Label>Name</Label>
+          <Input {...register('name')} placeholder='e.g. "Large", "Extra cheese"' />
+          <FieldError message={errors.name?.message} />
+        </div>
+        <div className="space-y-1.5">
+          <Label>Price delta (cents)</Label>
+          <Input type="number" {...register('price_delta_cents', { valueAsNumber: true })} />
+          <FieldError message={errors.price_delta_cents?.message} />
+        </div>
+        <label className="flex items-center gap-2 text-sm text-stone-300">
+          <input type="checkbox" {...register('is_default')} className="accent-emerald-500" />
+          Default selection
+        </label>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={isSubmitting}>Save</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Menu page
+// ---------------------------------------------------------------------------
+
+type CategoryModal =
+  | { type: 'category'; editing: Category | null }
+  | { type: 'item'; categoryId: string; editing: MenuItem | null }
+  | { type: 'mod-group'; itemId: string; editing: ModifierGroup | null }
+  | { type: 'mod-option'; groupId: string; editing: ModifierOption | null }
+  | null;
+
+/**
+ * Menu management page.
+ * Displays categories as an accordion; each category lists its items, with
+ * inline modifier group and option management.
+ */
+export function MenuPage() {
+  const { restaurant } = useAuth();
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [itemsByCategory, setItemsByCategory] = useState<Record<string, MenuItem[]>>({});
+  const [groupsByItem, setGroupsByItem] = useState<Record<string, ModifierGroup[]>>({});
+  const [optionsByGroup, setOptionsByGroup] = useState<Record<string, ModifierOption[]>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [modal, setModal] = useState<CategoryModal>(null);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    if (!restaurant) return;
+    setLoading(true);
+
+    const { data: cats } = await supabase
+      .from('menu_categories')
+      .select('*')
+      .eq('restaurant_id', restaurant.id)
+      .eq('is_active', true)
+      .order('sort_order');
+
+    if (!cats) { setLoading(false); return; }
+    setCategories(cats);
+
+    const { data: items } = await supabase
+      .from('menu_items')
+      .select('*')
+      .eq('restaurant_id', restaurant.id)
+      .eq('is_active', true)
+      .order('sort_order');
+
+    const byCategory: Record<string, MenuItem[]> = {};
+    for (const item of items ?? []) {
+      (byCategory[item.category_id] ??= []).push(item);
+    }
+    setItemsByCategory(byCategory);
+
+    const itemIds = (items ?? []).map((i) => i.id);
+    if (itemIds.length > 0) {
+      const { data: groups } = await supabase
+        .from('modifier_groups')
+        .select('*')
+        .in('menu_item_id', itemIds)
+        .eq('is_active', true)
+        .order('sort_order');
+
+      const byItem: Record<string, ModifierGroup[]> = {};
+      for (const g of groups ?? []) {
+        (byItem[g.menu_item_id] ??= []).push(g);
+      }
+      setGroupsByItem(byItem);
+
+      const groupIds = (groups ?? []).map((g) => g.id);
+      if (groupIds.length > 0) {
+        const { data: opts } = await supabase
+          .from('modifier_options')
+          .select('*')
+          .in('modifier_group_id', groupIds)
+          .eq('is_active', true)
+          .order('sort_order');
+
+        const byGroup: Record<string, ModifierOption[]> = {};
+        for (const o of opts ?? []) {
+          (byGroup[o.modifier_group_id] ??= []).push(o);
+        }
+        setOptionsByGroup(byGroup);
+      }
+    }
+
+    setLoading(false);
+  }, [restaurant]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const softDelete = async (table: 'menu_categories' | 'menu_items' | 'modifier_groups' | 'modifier_options', id: string) => {
+    await supabase.from(table).update({ is_active: false } as never).eq('id', id);
+    load();
+  };
+
+  const toggle86 = async (item: MenuItem) => {
+    await supabase.from('menu_items').update({ is_available: !item.is_available }).eq('id', item.id);
+    load();
+  };
+
+  const toggleCategory = (id: string) =>
+    setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
+
+  if (!restaurant) return null;
+
+  if (loading) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6 p-8">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <h1 className="text-xl font-semibold text-stone-100">Menu</h1>
+        <Button onClick={() => setModal({ type: 'category', editing: null })}>
+          + Category
+        </Button>
+      </div>
+
+      {/* Categories */}
+      {categories.length === 0 && (
+        <p className="text-sm text-stone-500">No categories yet. Add one to get started.</p>
+      )}
+
+      <div className="space-y-3">
+        {categories.map((cat) => (
+          <section
+            key={cat.id}
+            className="rounded-xl border border-white/10 bg-white/5 overflow-hidden"
+          >
+            {/* Category header */}
+            <div className="flex items-center gap-3 px-4 py-3">
+              <button
+                onClick={() => toggleCategory(cat.id)}
+                className="flex-1 text-left text-sm font-medium text-stone-100"
+              >
+                {expanded[cat.id] ? '▾' : '▸'} {cat.name}
+                <span className="ml-2 text-xs text-stone-500">
+                  ({(itemsByCategory[cat.id] ?? []).length} items)
+                </span>
+              </button>
+              <Button size="sm" variant="ghost" onClick={() => setModal({ type: 'category', editing: cat })}>
+                Edit
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-red-400 hover:text-red-300"
+                onClick={() => softDelete('menu_categories', cat.id)}
+              >
+                Delete
+              </Button>
+            </div>
+
+            {/* Items */}
+            {expanded[cat.id] && (
+              <div className="border-t border-white/10 px-4 py-3 space-y-4">
+                <div className="flex justify-end">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setModal({ type: 'item', categoryId: cat.id, editing: null })}
+                  >
+                    + Item
+                  </Button>
+                </div>
+
+                {(itemsByCategory[cat.id] ?? []).length === 0 && (
+                  <p className="text-sm text-stone-500">No items in this category.</p>
+                )}
+
+                {(itemsByCategory[cat.id] ?? []).map((item) => (
+                  <div key={item.id} className="rounded-lg border border-white/10 bg-stone-950 p-4 space-y-3">
+                    {/* Item row */}
+                    <div className="flex items-start gap-3">
+                      <div className="flex-1">
+                        <p className="text-sm font-medium text-stone-100">{item.name}</p>
+                        {item.description && (
+                          <p className="mt-0.5 text-xs text-stone-500">{item.description}</p>
+                        )}
+                        <p className="mt-1 text-xs text-stone-400">{formatCents(item.base_price_cents)}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => toggle86(item)}
+                          className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                            item.is_available
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-red-500/20 text-red-400'
+                          }`}
+                        >
+                          {item.is_available ? 'Available' : '86\'d'}
+                        </button>
+                        <Button size="sm" variant="ghost" onClick={() => setModal({ type: 'item', categoryId: cat.id, editing: item })}>
+                          Edit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-red-400 hover:text-red-300"
+                          onClick={() => softDelete('menu_items', item.id)}
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Modifier groups */}
+                    <div className="space-y-2 pl-3 border-l border-white/10">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs uppercase tracking-wide text-stone-500">Modifier Groups</p>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setModal({ type: 'mod-group', itemId: item.id, editing: null })}
+                        >
+                          + Group
+                        </Button>
+                      </div>
+
+                      {(groupsByItem[item.id] ?? []).map((group) => (
+                        <div key={group.id} className="rounded-lg bg-white/5 p-3 space-y-2">
+                          <div className="flex items-center gap-2">
+                            <p className="flex-1 text-xs font-medium text-stone-200">
+                              {group.name}
+                              {group.is_required && (
+                                <span className="ml-1 text-xs text-amber-400">required</span>
+                              )}
+                              <span className="ml-1 text-xs text-stone-500">
+                                ({group.min_selections}–{group.max_selections})
+                              </span>
+                            </p>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setModal({ type: 'mod-group', itemId: item.id, editing: group })}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-red-400 hover:text-red-300"
+                              onClick={() => softDelete('modifier_groups', group.id)}
+                            >
+                              Delete
+                            </Button>
+                          </div>
+
+                          {/* Options */}
+                          <div className="pl-3 border-l border-white/10 space-y-1">
+                            {(optionsByGroup[group.id] ?? []).map((opt) => (
+                              <div key={opt.id} className="flex items-center gap-2 text-xs text-stone-400">
+                                <span className="flex-1">
+                                  {opt.name}
+                                  {opt.price_delta_cents !== 0 && (
+                                    <span className="ml-1 text-stone-500">
+                                      ({opt.price_delta_cents > 0 ? '+' : ''}{formatCents(opt.price_delta_cents)})
+                                    </span>
+                                  )}
+                                  {opt.is_default && <span className="ml-1 text-emerald-500">default</span>}
+                                </span>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setModal({ type: 'mod-option', groupId: group.id, editing: opt })}
+                                >
+                                  Edit
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="text-red-400 hover:text-red-300"
+                                  onClick={() => softDelete('modifier_options', opt.id)}
+                                >
+                                  Del
+                                </Button>
+                              </div>
+                            ))}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setModal({ type: 'mod-option', groupId: group.id, editing: null })}
+                            >
+                              + Option
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        ))}
+      </div>
+
+      {/* Modals */}
+      {modal?.type === 'category' && (
+        <CategoryModal
+          restaurantId={restaurant.id}
+          editing={modal.editing}
+          onClose={() => setModal(null)}
+          onSaved={load}
+        />
+      )}
+      {modal?.type === 'item' && (
+        <ItemModal
+          restaurantId={restaurant.id}
+          categoryId={modal.categoryId}
+          editing={modal.editing}
+          onClose={() => setModal(null)}
+          onSaved={load}
+        />
+      )}
+      {modal?.type === 'mod-group' && (
+        <ModGroupModal
+          restaurantId={restaurant.id}
+          menuItemId={modal.itemId}
+          editing={modal.editing}
+          onClose={() => setModal(null)}
+          onSaved={load}
+        />
+      )}
+      {modal?.type === 'mod-option' && (
+        <ModOptionModal
+          restaurantId={restaurant.id}
+          groupId={modal.groupId}
+          editing={modal.editing}
+          onClose={() => setModal(null)}
+          onSaved={load}
+        />
+      )}
+    </div>
+  );
+}

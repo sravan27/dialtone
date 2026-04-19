@@ -2,7 +2,7 @@
 
 Multi-tenant SaaS platform that gives restaurants an AI-powered phone ordering and reservation system. A caller reaches the restaurant's number, an AI voice agent takes their food order or books a reservation, and the result flows to the right place: paid orders appear on a real-time kitchen display, reservations land on the host's list with an SMS confirmation.
 
-**Status:** Pre-implementation. This repo currently holds the product requirements, database schema, and voice-agent design. No application code has been written yet.
+**Status:** M1–M4 complete (scaffolding, CI/CD, Supabase + seed, Admin v0.9). Next: M5 — kitchen tablet v1.0. See [docs/project-status.md](docs/project-status.md) for milestone details and per-task progress.
 
 ## Functional Flow
 

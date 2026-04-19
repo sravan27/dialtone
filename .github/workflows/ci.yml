@@ -56,8 +56,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run full lane
+      - name: Run full lane (lint + typecheck + unit + coverage)
         run: pnpm ci:full
+
+      - name: Start local Supabase
+        run: pnpm supabase start
+
+      - name: Run integration tests (RLS + migration smoke + seed validation)
+        run: pnpm test:integration
+
+      - name: Stop local Supabase
+        if: always()
+        run: pnpm supabase stop
 
       - name: Upload coverage artifacts
         if: always()

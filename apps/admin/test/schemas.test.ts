@@ -1,0 +1,254 @@
+import { describe, expect, it } from 'vitest';
+import {
+  SignInSchema,
+  CategorySchema,
+  MenuItemSchema,
+  ModifierGroupSchema,
+  ModifierOptionSchema,
+  OperatingHoursRowSchema,
+  ManualOrderSchema,
+} from '../src/lib/schemas';
+
+// ---------------------------------------------------------------------------
+// SignInSchema
+// ---------------------------------------------------------------------------
+describe('SignInSchema', () => {
+  it('accepts valid email and password', () => {
+    const result = SignInSchema.safeParse({ email: 'owner@sushiplace.com', password: 'hunter2!' });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects an invalid email', () => {
+    const result = SignInSchema.safeParse({ email: 'not-an-email', password: 'hunter2!' });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a password shorter than 6 characters', () => {
+    const result = SignInSchema.safeParse({ email: 'a@b.com', password: '12345' });
+    expect(result.success).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CategorySchema
+// ---------------------------------------------------------------------------
+describe('CategorySchema', () => {
+  it('accepts a valid category', () => {
+    const result = CategorySchema.safeParse({ name: 'Sushi', sort_order: 1 });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects an empty name', () => {
+    const result = CategorySchema.safeParse({ name: '' });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects sort_order as a string', () => {
+    const result = CategorySchema.safeParse({ name: 'Rolls', sort_order: '3' });
+    expect(result.success).toBe(false);
+  });
+
+  it('accepts sort_order as a number', () => {
+    const result = CategorySchema.safeParse({ name: 'Rolls', sort_order: 3 });
+    expect(result.success).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// MenuItemSchema
+// ---------------------------------------------------------------------------
+describe('MenuItemSchema', () => {
+  const validItem = { name: 'Salmon Roll', base_price_cents: 1200, sort_order: 0, is_available: true };
+
+  it('accepts a valid menu item', () => {
+    const result = MenuItemSchema.safeParse(validItem);
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a negative price', () => {
+    const result = MenuItemSchema.safeParse({ ...validItem, base_price_cents: -1 });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects an empty name', () => {
+    const result = MenuItemSchema.safeParse({ ...validItem, name: '' });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects base_price_cents as a string', () => {
+    const result = MenuItemSchema.safeParse({ name: 'Tuna', base_price_cents: '1500', sort_order: 0, is_available: true });
+    expect(result.success).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ModifierGroupSchema
+// ---------------------------------------------------------------------------
+describe('ModifierGroupSchema', () => {
+  const base = { name: 'Sauces', is_required: false, min_selections: 0, max_selections: 2, sort_order: 0 };
+
+  it('accepts a valid optional group', () => {
+    const result = ModifierGroupSchema.safeParse(base);
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts a valid required group', () => {
+    const result = ModifierGroupSchema.safeParse({ ...base, name: 'Size', is_required: true, min_selections: 1, max_selections: 1 });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects when min exceeds max', () => {
+    const result = ModifierGroupSchema.safeParse({ ...base, min_selections: 3, max_selections: 2 });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects required group with min_selections = 0', () => {
+    const result = ModifierGroupSchema.safeParse({ ...base, is_required: true, min_selections: 0, max_selections: 1 });
+    expect(result.success).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ModifierOptionSchema
+// ---------------------------------------------------------------------------
+describe('ModifierOptionSchema', () => {
+  const baseOpt = { name: 'Large', price_delta_cents: 100, is_default: false, sort_order: 0 };
+
+  it('accepts a valid option with positive price delta', () => {
+    const result = ModifierOptionSchema.safeParse(baseOpt);
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts a negative price delta (size-down discount)', () => {
+    const result = ModifierOptionSchema.safeParse({ ...baseOpt, name: 'Small', price_delta_cents: -50 });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects an empty name', () => {
+    const result = ModifierOptionSchema.safeParse({ ...baseOpt, name: '' });
+    expect(result.success).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// OperatingHoursRowSchema
+// ---------------------------------------------------------------------------
+describe('OperatingHoursRowSchema', () => {
+  it('accepts a valid open day', () => {
+    const result = OperatingHoursRowSchema.safeParse({
+      day_of_week: 1,
+      is_closed: false,
+      open_time: '11:00',
+      close_time: '22:00',
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects day_of_week outside 0–6', () => {
+    const result = OperatingHoursRowSchema.safeParse({
+      day_of_week: 7,
+      is_closed: false,
+      open_time: '09:00',
+      close_time: '21:00',
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects malformed time strings', () => {
+    const result = OperatingHoursRowSchema.safeParse({
+      day_of_week: 2,
+      is_closed: false,
+      open_time: '9:00am',
+      close_time: '22:00',
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects open time after close time on an open day', () => {
+    const result = OperatingHoursRowSchema.safeParse({
+      day_of_week: 5,
+      is_closed: false,
+      open_time: '22:00',
+      close_time: '11:00',
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects zero-length hours on an open day', () => {
+    const result = OperatingHoursRowSchema.safeParse({
+      day_of_week: 3,
+      is_closed: false,
+      open_time: '11:00',
+      close_time: '11:00',
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('allows any times when the day is closed', () => {
+    const result = OperatingHoursRowSchema.safeParse({
+      day_of_week: 0,
+      is_closed: true,
+      open_time: '22:00',
+      close_time: '11:00',
+    });
+    expect(result.success).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ManualOrderSchema
+// ---------------------------------------------------------------------------
+describe('ManualOrderSchema', () => {
+  const baseItem = {
+    menu_item_id: 'a1b2c3d4-e5f6-4789-8abc-def012345678',
+    name: 'Salmon Roll',
+    base_price_cents: 1200,
+    quantity: 2,
+    line_total_cents: 2400,
+  };
+
+  it('accepts a valid pickup order', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a non-E.164 phone number', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '415-555-1234',
+      fulfillment: 'pickup',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects an order with no items', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      items: [],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects an invalid fulfillment type', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'dine_in',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects delivery (pickup-only in M4)', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'delivery',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(false);
+  });
+});
