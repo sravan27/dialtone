@@ -3,6 +3,13 @@
  * by its Twilio destination number, optional caller-id customer, and
  * returns the rendered prompt + tool list + first message. Also inserts
  * the `voice_calls` row that subsequent tool calls will attach to.
+ *
+ * Idempotent on `vapi_call_id`: if a call with this id already exists
+ * (Vapi retried the webhook, or a mid-call transient error caused a
+ * replay), we re-render the prompt from the existing row and return
+ * the same response shape. We intentionally DO NOT touch
+ * `raw_payload`, so any cart built up by in-flight `add_item` calls
+ * survives the retry — wiping it would erase the caller's order.
  */
 
 import { z } from 'zod';
@@ -61,19 +68,26 @@ Deno.serve(async (req) => {
       restaurant.voice_agent_greeting,
     );
 
-    const { error: insertErr } = await client.from('voice_calls').insert({
-      restaurant_id: restaurant.restaurant_id,
-      vapi_call_id: call_id,
-      customer_phone: caller_phone,
-      started_at: now.toISOString(),
-      raw_payload: toJson({
-        restaurant_id: restaurant.restaurant_id,
-        location_id: restaurant.location_id,
-        caller_phone,
-        cart: { items: [] },
-        tool_log: [{ tool: 'vapi_call_start', at: now.toISOString() }],
-      }),
-    });
+    // Upsert with ignoreDuplicates: on a retry, this is a no-op; the
+    // existing voice_calls row (and its in-progress cart) stays intact.
+    const { error: insertErr } = await client
+      .from('voice_calls')
+      .upsert(
+        {
+          restaurant_id: restaurant.restaurant_id,
+          vapi_call_id: call_id,
+          customer_phone: caller_phone,
+          started_at: now.toISOString(),
+          raw_payload: toJson({
+            restaurant_id: restaurant.restaurant_id,
+            location_id: restaurant.location_id,
+            caller_phone,
+            cart: { items: [] },
+            tool_log: [{ tool: 'vapi_call_start', at: now.toISOString() }],
+          }),
+        },
+        { onConflict: 'vapi_call_id', ignoreDuplicates: true },
+      );
     if (insertErr) throw insertErr;
 
     return jsonResponse({

@@ -211,6 +211,7 @@ describe('ManualOrderSchema', () => {
     const result = ManualOrderSchema.safeParse({
       customer_phone: '+14155551234',
       fulfillment: 'pickup',
+      payment_method: 'cash',
       items: [baseItem],
     });
     expect(result.success).toBe(true);
@@ -243,10 +244,51 @@ describe('ManualOrderSchema', () => {
     expect(result.success).toBe(false);
   });
 
-  it('rejects delivery (pickup-only in M4)', () => {
+  it('rejects delivery (pickup-only in M4+M7)', () => {
     const result = ManualOrderSchema.safeParse({
       customer_phone: '+14155551234',
       fulfillment: 'delivery',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('requires payment_method', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('accepts payment_method cash explicitly', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.payment_method).toBe('cash');
+  });
+
+  it('accepts payment_method card explicitly', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'card',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.payment_method).toBe('card');
+  });
+
+  it('rejects an unknown payment_method', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'invoice',
       items: [baseItem],
     });
     expect(result.success).toBe(false);

@@ -102,7 +102,7 @@ export type OperatingHoursRowValues = z.infer<typeof OperatingHoursRowSchema>;
 // ---------------------------------------------------------------------------
 
 export const ManualOrderItemSchema = z.object({
-  menu_item_id: z.string().uuid(),
+  menu_item_id: z.string().regex(/^[0-9a-f-]{36}$/i),
   name: z.string().min(1),
   base_price_cents: z.number().int().min(0),
   quantity: z.number().int().min(1),
@@ -112,10 +112,17 @@ export const ManualOrderItemSchema = z.object({
 /**
  * Manual order entry form.
  *
- * Pickup-only for M4 — delivery flows through the voice agent (M6), which
- * owns the radius check, fee application, and minimum-order enforcement
- * against `locations.delivery_*`. Manual delivery will come back once that
- * business logic is in place.
+ * Pickup-only for v1 — delivery flows through the voice agent and gets
+ * full radius / fee / minimum-order enforcement there. Manual delivery
+ * can be reintroduced once the admin UI mirrors the same validation.
+ *
+ * Payment method is required in M7:
+ *   - `cash` — paid at counter; server writes `status='paid'`,
+ *     `payment_method='cash'`, plus a `payment_events(kind='cash_at_counter')`
+ *     audit row.
+ *   - `card` — server creates a Stripe Checkout Session and SMSes the
+ *     link; order stays at `status='pending_payment'` until the
+ *     webhook flips it.
  */
 export const ManualOrderSchema = z.object({
   customer_phone: z
@@ -123,6 +130,7 @@ export const ManualOrderSchema = z.object({
     .regex(/^\+1\d{10}$/, 'Enter a valid US phone number (+1XXXXXXXXXX)'),
   customer_name: z.string().max(200).optional(),
   fulfillment: z.literal('pickup'),
+  payment_method: z.enum(['cash', 'card']),
   notes: z.string().max(1000).optional(),
   items: z.array(ManualOrderItemSchema).min(1, 'Add at least one item'),
 });

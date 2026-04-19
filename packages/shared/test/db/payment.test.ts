@@ -1,0 +1,480 @@
+/**
+ * M7 payment pipeline integration tests — exercises the Stripe webhook,
+ * `admin_create_manual_order` (cash + card), and `vapi_call_start`
+ * idempotency against the live local Supabase + Edge Functions stack.
+ *
+ * Prerequisites (same as voice.test.ts):
+ *   pnpm supabase start
+ *   pnpm supabase functions serve --no-verify-jwt (second shell)
+ */
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+
+import {
+  CALIFORNIA_ROLL_ID,
+  SUIS_SUSHI_ID,
+  SUIS_SUSHI_LOCATION_ID,
+  anonClient,
+  serviceClient,
+} from './helpers';
+
+/** Sign in and return just the access token — admin endpoints take a Bearer. */
+async function accessTokenFor(email: string): Promise<string> {
+  const { data, error } = await anonClient.auth.signInWithPassword({
+    email,
+    password: 'DevPassword1!',
+  });
+  if (error ?? !data.session) {
+    throw new Error(`accessTokenFor(${email}) failed: ${error?.message ?? 'no session'}`);
+  }
+  return data.session.access_token;
+}
+
+const FUNCTIONS_BASE =
+  process.env['SUPABASE_FUNCTIONS_URL'] ?? 'http://127.0.0.1:54321/functions/v1';
+
+const SUIS_DESTINATION = '+15551110100';
+
+function uniqueId(tag: string): string {
+  return `test-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+async function callFn<T = unknown>(
+  name: string,
+  body: unknown,
+  authHeader?: string,
+): Promise<{ status: number; json: T }> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (authHeader) headers['authorization'] = authHeader;
+  const res = await fetch(`${FUNCTIONS_BASE}/${name}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json()) as T;
+  return { status: res.status, json };
+}
+
+beforeAll(async () => {
+  try {
+    const res = await fetch(`${FUNCTIONS_BASE}/vapi_call_start`, {
+      method: 'POST',
+      body: '{}',
+    });
+    if (res.status === 0) throw new Error('no response');
+  } catch {
+    throw new Error(
+      `Edge Functions not reachable at ${FUNCTIONS_BASE}. Run \`pnpm supabase functions serve --no-verify-jwt\`.`,
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// admin_create_manual_order
+// ---------------------------------------------------------------------------
+
+describe('admin_create_manual_order — cash path', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  it('creates a paid order with payment_method=cash and a cash_at_counter audit row', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      order_id: string;
+      totals: { subtotal_cents: number; tax_cents: number; total_cents: number };
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550001',
+        customer_name: 'Walk-in',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    createdOrderIds.push(json.order_id);
+    expect(json.totals.subtotal_cents).toBe(999);
+    // 10.25% on 999 = 102.3975 -> 102
+    expect(json.totals.tax_cents).toBe(102);
+    expect(json.totals.total_cents).toBe(1101);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select(
+        'status, payment_method, source, paid_at, created_by_staff_id, stripe_checkout_session_id, stripe_payment_url',
+      )
+      .eq('id', json.order_id)
+      .single();
+    expect(order?.status).toBe('paid');
+    expect(order?.payment_method).toBe('cash');
+    expect(order?.source).toBe('manual');
+    expect(order?.paid_at).toBeTruthy();
+    expect(order?.created_by_staff_id).toBeTruthy();
+    expect(order?.stripe_checkout_session_id).toBeNull();
+    expect(order?.stripe_payment_url).toBeNull();
+
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('kind, stripe_event_id, amount_cents')
+      .eq('order_id', json.order_id);
+    expect(events).toHaveLength(1);
+    expect(events![0].kind).toBe('cash_at_counter');
+    expect(events![0].stripe_event_id).toBeNull();
+    expect(events![0].amount_cents).toBe(1101);
+  });
+
+  it('rejects without an Authorization header', async () => {
+    const { status, json } = await callFn<{ status: string }>('admin_create_manual_order', {
+      restaurant_id: SUIS_SUSHI_ID,
+      location_id: SUIS_SUSHI_LOCATION_ID,
+      payment_method: 'cash',
+      fulfillment: 'pickup',
+      customer_phone: '+14155550001',
+      items: [
+        {
+          menu_item_id: CALIFORNIA_ROLL_ID,
+          name: 'California Roll',
+          base_price_cents: 999,
+          quantity: 1,
+          line_total_cents: 999,
+        },
+      ],
+    });
+    expect(status).toBe(401);
+    expect(json.status).toBe('unauthorized');
+  });
+
+  it("rejects a staff user who doesn't belong to the target restaurant", async () => {
+    const accessToken = await accessTokenFor('owner@rivalramen.test');
+
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID, // trying to write into Sui's
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550001',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+  });
+});
+
+describe('admin_create_manual_order — card path', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      // Deleting orders cascades to order_items + modifiers; sms_messages has
+      // order_id ON DELETE SET NULL, so those rows survive for audit — clean
+      // them out explicitly.
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  it('creates a pending order, Stripe session (mock), and outbound SMS row', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { json } = await callFn<{
+      status: string;
+      order_id: string;
+      payment_url: string;
+      stripe_mode: 'live' | 'mock';
+      sms_outcome: { mode: 'live' | 'mock' } | null;
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550002',
+        customer_name: 'Card Customer',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(json.status).toBe('ok');
+    createdOrderIds.push(json.order_id);
+    expect(json.stripe_mode).toBe('mock');
+    expect(json.payment_url).toBe(`https://buy.stripe.test/pending/${json.order_id}`);
+    expect(json.sms_outcome?.mode).toBe('mock');
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select(
+        'status, payment_method, stripe_checkout_session_id, stripe_payment_url, paid_at',
+      )
+      .eq('id', json.order_id)
+      .single();
+    expect(order?.status).toBe('pending_payment');
+    expect(order?.payment_method).toBe('card');
+    expect(order?.stripe_checkout_session_id).toBe(`cs_mock_${json.order_id}`);
+    expect(order?.stripe_payment_url).toBe(
+      `https://buy.stripe.test/pending/${json.order_id}`,
+    );
+    expect(order?.paid_at).toBeNull();
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('direction, purpose, body, twilio_sid, twilio_status')
+      .eq('order_id', json.order_id);
+    expect(sms).toHaveLength(1);
+    expect(sms![0].direction).toBe('outbound');
+    expect(sms![0].purpose).toBe('payment_link');
+    expect(sms![0].body).toContain(`buy.stripe.test/pending/${json.order_id}`);
+    expect(sms![0].twilio_sid).toMatch(/^SM_mock_/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// stripe_webhook
+// ---------------------------------------------------------------------------
+
+describe('stripe_webhook', () => {
+  const createdOrderIds: string[] = [];
+  const createdEventIds: string[] = [];
+  afterEach(async () => {
+    if (createdEventIds.length > 0) {
+      await serviceClient.from('payment_events').delete().in('stripe_event_id', createdEventIds);
+      createdEventIds.length = 0;
+    }
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  async function createPendingCardOrder(): Promise<string> {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550010',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    if (json.status !== 'ok') throw new Error(`setup failed: ${JSON.stringify(json)}`);
+    createdOrderIds.push(json.order_id);
+    return json.order_id;
+  }
+
+  it('flips pending_payment -> paid on checkout.session.completed and is idempotent on replay', async () => {
+    const orderId = await createPendingCardOrder();
+    const eventId = uniqueId('evt-completed');
+    createdEventIds.push(eventId);
+
+    const event = {
+      id: eventId,
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: `cs_test_${orderId}`,
+          amount_total: 1101,
+          payment_intent: `pi_test_${orderId}`,
+          metadata: { order_id: orderId, restaurant_id: SUIS_SUSHI_ID },
+        },
+      },
+      created: Math.floor(Date.now() / 1000),
+      livemode: false,
+    };
+
+    // First delivery — should flip the order to paid.
+    const { status: s1, json: j1 } = await callFn<{ status: string; handled: boolean }>(
+      'stripe_webhook',
+      event,
+    );
+    expect(s1).toBe(200);
+    expect(j1.status).toBe('ok');
+    expect(j1.handled).toBe(true);
+
+    const { data: orderAfterFirst } = await serviceClient
+      .from('orders')
+      .select('status, paid_at, stripe_payment_intent_id')
+      .eq('id', orderId)
+      .single();
+    expect(orderAfterFirst?.status).toBe('paid');
+    expect(orderAfterFirst?.paid_at).toBeTruthy();
+    expect(orderAfterFirst?.stripe_payment_intent_id).toBe(`pi_test_${orderId}`);
+
+    // Duplicate delivery — should be idempotent (payment_events unique
+    // constraint catches it) and return ok.
+    const { status: s2, json: j2 } = await callFn<{ status: string; idempotent: boolean }>(
+      'stripe_webhook',
+      event,
+    );
+    expect(s2).toBe(200);
+    expect(j2.status).toBe('ok');
+    expect(j2.idempotent).toBe(true);
+
+    const { count } = await serviceClient
+      .from('payment_events')
+      .select('id', { count: 'exact', head: true })
+      .eq('stripe_event_id', eventId);
+    expect(count).toBe(1);
+  });
+
+  it('marks order failed on payment_intent.payment_failed', async () => {
+    const orderId = await createPendingCardOrder();
+    const eventId = uniqueId('evt-failed');
+    createdEventIds.push(eventId);
+
+    const { json } = await callFn<{ status: string; handled: boolean }>(
+      'stripe_webhook',
+      {
+        id: eventId,
+        type: 'payment_intent.payment_failed',
+        data: {
+          object: {
+            id: `pi_test_${orderId}`,
+            metadata: { order_id: orderId, restaurant_id: SUIS_SUSHI_ID },
+          },
+        },
+        created: Math.floor(Date.now() / 1000),
+        livemode: false,
+      },
+    );
+    expect(json.handled).toBe(true);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('failed');
+  });
+
+  it('acknowledges events without restaurant metadata as ignored', async () => {
+    const eventId = uniqueId('evt-noop');
+    const { status, json } = await callFn<{ status: string; reason: string }>(
+      'stripe_webhook',
+      {
+        id: eventId,
+        type: 'charge.refund.updated',
+        data: { object: { id: 'xyz', metadata: {} } },
+        created: Math.floor(Date.now() / 1000),
+        livemode: false,
+      },
+    );
+    expect(status).toBe(200);
+    expect(json.status).toBe('ignored');
+    expect(json.reason).toBe('no_restaurant_metadata');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// vapi_call_start — idempotency (M6 CI-flake follow-up)
+// ---------------------------------------------------------------------------
+
+describe('vapi_call_start — idempotency', () => {
+  const callId = uniqueId('idem');
+
+  afterAll(async () => {
+    const { data } = await serviceClient
+      .from('voice_calls')
+      .select('order_id')
+      .eq('vapi_call_id', callId)
+      .maybeSingle();
+    if (data?.order_id) {
+      await serviceClient.from('orders').delete().eq('id', data.order_id);
+    }
+    await serviceClient.from('voice_calls').delete().eq('vapi_call_id', callId);
+  });
+
+  it('second call_start with the same vapi_call_id returns 200 and does NOT wipe the cart', async () => {
+    const body = {
+      call_id: callId,
+      caller_phone: '+15555550050',
+      destination_phone: SUIS_DESTINATION,
+    };
+
+    const { status: s1 } = await callFn('vapi_call_start', body);
+    expect(s1).toBe(200);
+
+    // Simulate the Vapi agent adding an item between retries.
+    const { data: optRows } = await serviceClient
+      .from('modifier_options')
+      .select('id, name')
+      .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+    const whiteRiceId = optRows!.find((o) => o.name === 'White rice')!.id;
+
+    const { status: sAdd } = await callFn('vapi_add_item', {
+      call_id: callId,
+      arguments: {
+        menu_item_id: CALIFORNIA_ROLL_ID,
+        quantity: 1,
+        modifiers: [{ modifier_option_id: whiteRiceId }],
+      },
+    });
+    expect(sAdd).toBe(200);
+
+    // Second call_start with the same id (Vapi retry).
+    const { status: s2 } = await callFn('vapi_call_start', body);
+    expect(s2).toBe(200);
+
+    // Cart must still contain the item — the retry must not wipe it.
+    const { data: callRow } = await serviceClient
+      .from('voice_calls')
+      .select('raw_payload')
+      .eq('vapi_call_id', callId)
+      .single();
+    const cart = (callRow?.raw_payload as { cart: { items: unknown[] } } | null)?.cart;
+    expect(cart?.items).toHaveLength(1);
+  });
+});

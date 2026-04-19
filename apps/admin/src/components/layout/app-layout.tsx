@@ -30,6 +30,9 @@ export function AppLayout() {
     { to: '/orders', label: 'Orders' },
     ...(staffRole && canManageMenu(staffRole) ? [{ to: '/menu', label: 'Menu' }] : []),
     ...(staffRole && canManageHours(staffRole) ? [{ to: '/hours', label: 'Hours' }] : []),
+    ...(staffRole && canManageMenu(staffRole)
+      ? [{ to: '/settings/payments', label: 'Payments' }]
+      : []),
   ];
 
   const handleSignOut = async () => {

@@ -15,6 +15,7 @@ export default defineConfig({
         'packages/shared/src/*.ts',
         'packages/shared/src/supabase/client.ts',
         'packages/shared/src/voice/*.ts',
+        'packages/shared/src/payment/*.ts',
         'apps/admin/src/lib/*.ts',
         'apps/kitchen/src/lib/*.ts',
       ],
@@ -23,6 +24,7 @@ export default defineConfig({
         'packages/shared/src/supabase/index.ts',
         'packages/shared/src/supabase/types.ts',
         'packages/shared/src/voice/index.ts',
+        'packages/shared/src/payment/index.ts',
       ],
       thresholds: {
         lines: 85,
