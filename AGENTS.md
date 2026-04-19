@@ -4,15 +4,16 @@ Instructions for AI coding agents working in this repository.
 
 ## Current state
 
-M3 complete (Apr 18, 2026) — local Supabase stack stood up, Sui's Sushi + Rival Ramen seeded, DB types generated, integration test suite live. Currently working toward M4 (Admin v0.9). See [docs/project-status.md](docs/project-status.md) for milestone tracking.
+M6 complete (Apr 19, 2026) — voice pipeline delivered: six Vapi Edge Functions (`supabase/functions/vapi_*`), shared voice module at `packages/shared/src/voice/` (prompt renderer, cart math, modifier validation, menu normalization, tz-aware hours helpers, spoken-number / readback composer, tool catalog), atomic `finalize_voice_order` SQL function, and 60 integration tests against the live Supabase stack. Tax rate now lives on `locations.tax_rate_bps` (integer basis points). Currently working toward M7 (Stripe + SMS wiring). See [docs/project-status.md](docs/project-status.md) for milestone tracking.
 
 Key artifacts in the repo:
 
 - [docs/PRD-DialTone-2026-04-17.md](docs/PRD-DialTone-2026-04-17.md) — authoritative product scope for v1
-- [developer/](developer/) — schema, schema notes, Vapi prompt, tech-stack rationale, developer journal, testing plan
-- [supabase/](supabase/) — local Supabase workspace (`config.toml`, `migrations/`, `seed.sql`)
-- [apps/admin/](apps/admin/) and [apps/kitchen/](apps/kitchen/) — React 19 + Vite apps (scaffolded)
-- [packages/shared/](packages/shared/) — Supabase browser client factory, generated types, utility helpers
+- [developer/](developer/) — schema, schema notes, Vapi prompt, tech-stack rationale, developer journal, testing plan, planned migrations (`planned-migrations/`)
+- [supabase/](supabase/) — local Supabase workspace (`config.toml`, `migrations/`, `seed.sql`, `functions/` — Vapi ordering Edge Functions)
+- [apps/admin/](apps/admin/) — admin dashboard (M4: auth, role-aware routing, menu CRUD, hours, manual orders, order history)
+- [apps/kitchen/](apps/kitchen/) — kitchen tablet (M5: realtime board, sound alerts, optimistic state transitions)
+- [packages/shared/](packages/shared/) — Supabase browser client factory, generated types, utility helpers, and the voice module (`src/voice/`) imported by Edge Functions via relative `.ts` paths
 - [index.html](index.html) — coming-soon landing page (live at [dialtone.menu](https://dialtone.menu), served from Cloudflare Workers)
 
 Read the PRD and the four `developer/` docs before making substantive changes. They have been aligned once; keep them that way.
@@ -41,6 +42,7 @@ Frontend hosting is **Cloudflare Workers with Static Assets**, domain is **`dial
 ## Conventions that carry into code
 
 - Money is always integer `*_cents`. No floats, no `numeric` for money.
+- Tax rate is integer basis points on `locations.tax_rate_bps` (e.g. 875 = 8.75%). `finalize_voice_order()` computes `tax_cents = round(subtotal_cents * tax_rate_bps / 10000)` server-side; the LLM never does arithmetic.
 - Phone numbers are E.164, normalized at ingestion.
 - Every tenant-scoped row carries `restaurant_id` explicitly. Every table has RLS enabled.
 - Snapshot historical data (menu `name`/`base_price_cents` on order items, `duration_minutes` on reservations) so schema changes don't rewrite history.
@@ -49,6 +51,10 @@ Frontend hosting is **Cloudflare Workers with Static Assets**, domain is **`dial
 - `service_role` is only used in Edge Functions, never in client code.
 - `reservations.table_id` stays null until the host seats the party — table assignment is a seating-time decision, not a booking-time decision.
 - Double-booking prevention in `vapi_create_reservation` requires `SELECT ... FOR UPDATE` inside a transaction over the conflicting slot window.
+- In-call cart state lives on `voice_calls.raw_payload` (JSONB) keyed by `vapi_call_id`. `finalize_voice_order` is the atomic handoff that converts it into `orders` / `order_items` / `order_item_modifiers` rows.
+- Time-of-day logic (`isOpenNow`, day-of-week operating-hours lookup, `current_date` prompt substitution) MUST pass `restaurants.timezone` through `packages/shared/src/voice/hours.ts`. `new Date()` in the Deno Edge runtime is UTC — raw `getHours()` / `getDay()` on it is a correctness bug.
+- `serverError` in `supabase/functions/_shared/http.ts` logs the full error to stderr and returns only `{ status, code, request_id }` to the caller. Never add stack traces, SQL strings, or file paths to the HTTP body.
+- Edge Functions (Deno) import shared code via relative `.ts` paths — e.g. `../../../packages/shared/src/voice/prompt.ts`. Do **not** drop the `.ts` extension; Deno's resolver requires it. Root `tsconfig.base.json` has `allowImportingTsExtensions: true` so Node/Vitest accept the same paths.
 
 ## Testing conventions
 
@@ -74,4 +80,6 @@ Frontend hosting is **Cloudflare Workers with Static Assets**, domain is **`dial
 ## Tooling
 
 - **Supabase CLI** is a pinned workspace dev dependency (`supabase` in root `devDependencies`). pnpm 10's default blocks its postinstall (the binary is downloaded from GitHub releases, not shipped in the npm package); the `pnpm.onlyBuiltDependencies` allowlist in root `package.json` permits it. Invoke as `pnpm supabase ...` or via the root scripts: `pnpm db:push`, `pnpm db:reset`, `pnpm fn:deploy`. Do **not** `npm i -g supabase` — Supabase explicitly does not support global npm install. After changing the build allowlist for an already-installed package, use `pnpm rebuild <pkg>` to re-run lifecycle scripts; `pnpm install` alone does not necessarily re-run skipped postinstalls.
-- **Local-first Supabase** for M1–M5 development (via `pnpm supabase start` + Docker). The `supabase/` directory is the workspace root (`config.toml`, `migrations/`, `seed.sql`); treat it as the source of truth for local schema and test data. Cloud dev stands up at M6 (voice pipeline) when Vapi, Twilio, and Stripe webhooks need publicly reachable Edge Function URLs. See [docs/project-status.md](docs/project-status.md) for milestone tracking.
+- **Local-first Supabase** for M1–M6 development (via `pnpm supabase start` + `pnpm supabase functions serve --no-verify-jwt` + Docker). The `supabase/` directory is the workspace root (`config.toml`, `migrations/`, `seed.sql`, `functions/`); treat it as the source of truth for local schema, test data, and voice-pipeline code. Cloud dev stands up at M7 when Stripe and Twilio webhooks need publicly reachable Edge Function URLs; app subdomains (`kitchen.dialtone.menu`, `admin.dialtone.menu`) deploy at M8. See [docs/project-status.md](docs/project-status.md) for milestone tracking.
+- **Edge Function env vars.** Supabase injects `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` automatically at runtime — do not try to set them via `--env-file`; the CLI rejects env names starting with `SUPABASE_`. For any non-Supabase secrets (Stripe, Twilio, OpenAI when they land), add them to `supabase/.env.local` (gitignored) and pass via `--env-file`.
+- **Planned migrations** that are designed but not yet ready to apply live in `developer/planned-migrations/`. The file-number sequence in `supabase/migrations/` must remain gap-free and strictly ordered, so a migration is not promoted into `supabase/migrations/` until the milestone that owns it starts. Current queue: `m11-restaurant-branding.sql` (logo, brand color, tagline — fold into M11 Settings surface).
