@@ -214,7 +214,10 @@ Deno.serve(async (req) => {
       items: body.items.map((i) => ({
         name: formatLineName(i.name, i.modifiers),
         quantity: i.quantity,
-        unit_amount_cents: i.line_total_cents / i.quantity,
+        // line_total = unit * quantity in our math, so the division is
+        // mathematically integer. Math.round guards against IEEE-754
+        // drift — Stripe rejects fractional cents with a 400.
+        unit_amount_cents: Math.round(i.line_total_cents / i.quantity),
       })),
       tax_cents: tax,
       delivery_fee_cents: deliveryFee,

@@ -76,7 +76,7 @@ export async function dispatchSms(
     throw e;
   }
 
-  await client
+  const { error: patchErr } = await client
     .from('sms_messages')
     .update({
       twilio_sid: outcome.twilio_sid,
@@ -85,6 +85,16 @@ export async function dispatchSms(
       sent_at: new Date().toISOString(),
     })
     .eq('id', row.id);
+  // Non-fatal: the Twilio send already succeeded, so the SMS went out.
+  // But the row is stuck without a SID / from_number / sent_at, which
+  // hurts admin diagnostics — log loudly so we notice in the logs.
+  if (patchErr) {
+    console.error('[sms_messages_patch_failed]', {
+      sms_id: row.id,
+      twilio_sid: outcome.twilio_sid,
+      error: patchErr,
+    });
+  }
 
   return {
     sms_id: row.id,
