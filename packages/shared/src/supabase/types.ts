@@ -725,6 +725,7 @@ export type Database = {
           cancelled_at: string | null
           completed_at: string | null
           created_at: string
+          created_by_staff_id: string | null
           customer_id: string | null
           customer_name: string | null
           customer_phone: string
@@ -740,6 +741,7 @@ export type Database = {
           location_id: string
           notes: string | null
           paid_at: string | null
+          payment_method: Database["public"]["Enums"]["payment_method"]
           preparing_at: string | null
           ready_at: string | null
           requested_for: string | null
@@ -749,6 +751,7 @@ export type Database = {
           stripe_checkout_session_id: string | null
           stripe_payment_intent_id: string | null
           stripe_payment_link_id: string | null
+          stripe_payment_url: string | null
           subtotal_cents: number
           tax_cents: number
           tip_cents: number
@@ -760,6 +763,7 @@ export type Database = {
           cancelled_at?: string | null
           completed_at?: string | null
           created_at?: string
+          created_by_staff_id?: string | null
           customer_id?: string | null
           customer_name?: string | null
           customer_phone: string
@@ -775,6 +779,7 @@ export type Database = {
           location_id: string
           notes?: string | null
           paid_at?: string | null
+          payment_method?: Database["public"]["Enums"]["payment_method"]
           preparing_at?: string | null
           ready_at?: string | null
           requested_for?: string | null
@@ -784,6 +789,7 @@ export type Database = {
           stripe_checkout_session_id?: string | null
           stripe_payment_intent_id?: string | null
           stripe_payment_link_id?: string | null
+          stripe_payment_url?: string | null
           subtotal_cents?: number
           tax_cents?: number
           tip_cents?: number
@@ -795,6 +801,7 @@ export type Database = {
           cancelled_at?: string | null
           completed_at?: string | null
           created_at?: string
+          created_by_staff_id?: string | null
           customer_id?: string | null
           customer_name?: string | null
           customer_phone?: string
@@ -810,6 +817,7 @@ export type Database = {
           location_id?: string
           notes?: string | null
           paid_at?: string | null
+          payment_method?: Database["public"]["Enums"]["payment_method"]
           preparing_at?: string | null
           ready_at?: string | null
           requested_for?: string | null
@@ -819,6 +827,7 @@ export type Database = {
           stripe_checkout_session_id?: string | null
           stripe_payment_intent_id?: string | null
           stripe_payment_link_id?: string | null
+          stripe_payment_url?: string | null
           subtotal_cents?: number
           tax_cents?: number
           tip_cents?: number
@@ -827,6 +836,13 @@ export type Database = {
           vapi_call_id?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "orders_created_by_staff_id_fkey"
+            columns: ["created_by_staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "orders_customer_id_fkey"
             columns: ["customer_id"]
@@ -855,33 +871,36 @@ export type Database = {
           amount_cents: number | null
           created_at: string
           id: string
+          kind: Database["public"]["Enums"]["payment_event_kind"]
           order_id: string | null
           raw_payload: Json
           restaurant_id: string
-          stripe_event_id: string
-          stripe_event_type: string
+          stripe_event_id: string | null
+          stripe_event_type: string | null
           stripe_payment_intent_id: string | null
         }
         Insert: {
           amount_cents?: number | null
           created_at?: string
           id?: string
+          kind?: Database["public"]["Enums"]["payment_event_kind"]
           order_id?: string | null
           raw_payload: Json
           restaurant_id: string
-          stripe_event_id: string
-          stripe_event_type: string
+          stripe_event_id?: string | null
+          stripe_event_type?: string | null
           stripe_payment_intent_id?: string | null
         }
         Update: {
           amount_cents?: number | null
           created_at?: string
           id?: string
+          kind?: Database["public"]["Enums"]["payment_event_kind"]
           order_id?: string | null
           raw_payload?: Json
           restaurant_id?: string
-          stripe_event_id?: string
-          stripe_event_type?: string
+          stripe_event_id?: string | null
+          stripe_event_type?: string | null
           stripe_payment_intent_id?: string | null
         }
         Relationships: [
@@ -1292,6 +1311,56 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_pending_card_order: {
+        Args: {
+          p_created_by_staff_id: string
+          p_customer_name: string
+          p_customer_phone: string
+          p_delivery_address: Json
+          p_delivery_fee_cents: number
+          p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
+          p_items: Json
+          p_location_id: string
+          p_notes: string
+          p_restaurant_id: string
+          p_subtotal_cents: number
+          p_tax_cents: number
+          p_total_cents: number
+        }
+        Returns: string
+      }
+      finalize_cash_order: {
+        Args: {
+          p_created_by_staff_id: string
+          p_customer_name: string
+          p_customer_phone: string
+          p_delivery_address: Json
+          p_delivery_fee_cents: number
+          p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
+          p_items: Json
+          p_location_id: string
+          p_notes: string
+          p_restaurant_id: string
+          p_subtotal_cents: number
+          p_tax_cents: number
+          p_total_cents: number
+        }
+        Returns: string
+      }
+      finalize_voice_order: {
+        Args: {
+          p_customer_name: string
+          p_delivery_address: Json
+          p_delivery_fee_cents: number
+          p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
+          p_items: Json
+          p_subtotal_cents: number
+          p_tax_cents: number
+          p_total_cents: number
+          p_vapi_call_id: string
+        }
+        Returns: string
+      }
       user_owned_restaurant_ids: { Args: never; Returns: string[] }
       user_restaurant_ids: { Args: never; Returns: string[] }
     }
@@ -1315,6 +1384,8 @@ export type Database = {
         | "completed"
         | "cancelled"
         | "failed"
+      payment_event_kind: "stripe_webhook" | "cash_at_counter"
+      payment_method: "cash" | "card"
       reservation_status:
         | "confirmed"
         | "reminded"
@@ -1483,6 +1554,8 @@ export const Constants = {
         "cancelled",
         "failed",
       ],
+      payment_event_kind: ["stripe_webhook", "cash_at_counter"],
+      payment_method: ["cash", "card"],
       reservation_status: [
         "confirmed",
         "reminded",

@@ -1,14 +1,25 @@
 /**
  * vapi_call_end — fires when Vapi ends the call. Patches the
  * `voice_calls` row with duration, transcript, recording URL, cost, and
- * the `ended_reason` the agent reported. SMS + payment-link dispatch is
- * out-of-scope for M6 (wired in M7).
+ * the `ended_reason` the agent reported. Also dispatches follow-up SMS
+ * when the reason matches a notification-worthy state:
+ *
+ *   'order_placed'         -> payment link SMS via dispatchSms
+ *   'reservation_booked'   -> (M9) reservation confirmation SMS
+ *   'reservation_cancelled'-> no SMS (verbal confirmation sufficed)
+ *   anything else          -> no follow-up
+ *
+ * SMS failures are logged but don't fail the webhook — the row gets
+ * patched either way, so Vapi doesn't retry and cause a duplicate
+ * order.
  */
 
 import { z } from 'zod';
 
+import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
+import { dispatchSms } from '../_shared/sms.ts';
 
 const RequestSchema = z.object({
   call_id: z.string().min(1),
@@ -39,7 +50,7 @@ Deno.serve(async (req) => {
     const client = serviceClient();
     const { data: existing, error: fetchErr } = await client
       .from('voice_calls')
-      .select('id, raw_payload')
+      .select('id, restaurant_id, customer_phone, order_id, raw_payload')
       .eq('vapi_call_id', call_id)
       .maybeSingle();
     if (fetchErr) throw fetchErr;
@@ -60,8 +71,63 @@ Deno.serve(async (req) => {
       .eq('vapi_call_id', call_id);
     if (updateErr) throw updateErr;
 
-    return jsonResponse({ status: 'ok' });
+    // Follow-up SMS dispatch. Best-effort: log on failure, do not throw.
+    let sms_dispatched: { mode: 'live' | 'mock'; purpose: string } | null = null;
+    if (ended_reason === 'order_placed' && existing.order_id && existing.customer_phone) {
+      try {
+        sms_dispatched = await dispatchOrderPaymentSms(
+          client,
+          existing.restaurant_id,
+          existing.order_id,
+          existing.customer_phone,
+        );
+      } catch (e) {
+        console.error('[call_end_sms_failed]', e);
+      }
+    }
+
+    return jsonResponse({ status: 'ok', sms_dispatched });
   } catch (e) {
     return serverError('call_end_failed', e);
   }
 });
+
+async function dispatchOrderPaymentSms(
+  client: ReturnType<typeof serviceClient>,
+  restaurantId: string,
+  orderId: string,
+  to: string,
+): Promise<{ mode: 'live' | 'mock'; purpose: string }> {
+  const { data: order, error: orderErr } = await client
+    .from('orders')
+    .select('id, customer_id, total_cents, stripe_payment_url')
+    .eq('id', orderId)
+    .single();
+  if (orderErr) throw orderErr;
+
+  if (!order.stripe_payment_url) {
+    throw new Error(`Order ${orderId} has no stripe_payment_url persisted`);
+  }
+
+  const { data: restaurant } = await client
+    .from('restaurants')
+    .select('name')
+    .eq('id', restaurantId)
+    .single();
+
+  const body = paymentLinkSms({
+    restaurant_name: restaurant?.name ?? 'Your order',
+    total_cents: order.total_cents,
+    payment_url: order.stripe_payment_url,
+  });
+
+  const outcome = await dispatchSms(client, {
+    restaurant_id: restaurantId,
+    to,
+    body,
+    purpose: 'payment_link',
+    order_id: orderId,
+    customer_id: order.customer_id ?? undefined,
+  });
+  return { mode: outcome.mode, purpose: 'payment_link' };
+}

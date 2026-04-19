@@ -8,6 +8,7 @@ import { MenuPage } from './pages/menu/menu-page';
 import { HoursPage } from './pages/hours/hours-page';
 import { OrdersPage } from './pages/orders/orders-page';
 import { NewOrderPage } from './pages/orders/new-order-page';
+import { PaymentsSettingsPage } from './pages/settings/payments-page';
 
 /**
  * Redirects unauthenticated users to /sign-in.
@@ -98,6 +99,14 @@ function AppRoutes() {
         />
         <Route path="/orders" element={<OrdersPage />} />
         <Route path="/orders/new" element={<NewOrderPage />} />
+        <Route
+          path="/settings/payments"
+          element={
+            <ManagerRoute>
+              <PaymentsSettingsPage />
+            </ManagerRoute>
+          }
+        />
         <Route path="*" element={<Navigate to="/orders" replace />} />
       </Route>
     </Routes>

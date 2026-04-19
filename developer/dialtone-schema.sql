@@ -53,6 +53,10 @@ create type sms_purpose as enum (
   'other'
 );
 
+create type payment_method as enum ('cash', 'card');
+
+create type payment_event_kind as enum ('stripe_webhook', 'cash_at_counter');
+
 create type reservation_status as enum (
   'confirmed',   -- booked but not yet reminded or seated
   'reminded',    -- reminder SMS has been sent
@@ -123,6 +127,8 @@ create table locations (
   delivery_radius_miles numeric(5,2),
   delivery_fee_cents integer not null default 0,
   delivery_minimum_cents integer not null default 0,
+  tax_rate_bps      integer not null default 0         -- basis points; 875 = 8.75%
+    check (tax_rate_bps >= 0 and tax_rate_bps <= 10000),
   is_primary        boolean not null default true,     -- v1: always true
   is_active         boolean not null default true,
   created_at        timestamptz not null default now(),
@@ -504,6 +510,7 @@ create table orders (
   stripe_payment_intent_id text unique,
   stripe_payment_link_id   text,
   stripe_checkout_session_id text,
+  stripe_payment_url      text,           -- hosted URL, persisted for resend
   paid_at                 timestamptz,
 
   -- Timestamps through the kitchen flow
@@ -511,6 +518,10 @@ create table orders (
   ready_at                timestamptz,
   completed_at            timestamptz,
   cancelled_at            timestamptz,
+
+  -- Payment method + audit
+  payment_method          payment_method not null default 'card',        -- 'cash' only for admin manual orders
+  created_by_staff_id     uuid references staff(id) on delete set null,  -- null for voice/web
 
   -- Source metadata
   vapi_call_id            text,
@@ -531,6 +542,7 @@ create index orders_location_status_idx   on orders(location_id, status);
 create index orders_customer_idx          on orders(customer_id);
 create index orders_created_at_idx        on orders(restaurant_id, created_at desc);
 create index orders_vapi_call_idx         on orders(vapi_call_id);
+create index orders_created_by_idx        on orders(created_by_staff_id);
 create trigger orders_set_updated_at
   before update on orders
   for each row execute function set_updated_at();
@@ -586,12 +598,18 @@ create table payment_events (
   id                      uuid primary key default gen_random_uuid(),
   restaurant_id           uuid not null references restaurants(id) on delete cascade,
   order_id                uuid references orders(id) on delete set null,
-  stripe_event_id         text unique not null,
-  stripe_event_type       text not null,
+  kind                    payment_event_kind not null default 'stripe_webhook',
+  -- Stripe fields: required for kind='stripe_webhook', null for kind='cash_at_counter'
+  stripe_event_id         text unique,
+  stripe_event_type       text,
   stripe_payment_intent_id text,
   amount_cents            integer,
   raw_payload             jsonb not null,
-  created_at              timestamptz not null default now()
+  created_at              timestamptz not null default now(),
+  constraint payment_events_shape_chk check (
+    (kind = 'stripe_webhook'  and stripe_event_id is not null and stripe_event_type is not null) or
+    (kind = 'cash_at_counter' and stripe_event_id is null     and stripe_event_type is null)
+  )
 );
 create index payment_events_order_idx on payment_events(order_id);
 
@@ -641,6 +659,84 @@ create table voice_calls (
   created_at      timestamptz not null default now()
 );
 create index voice_calls_restaurant_idx on voice_calls(restaurant_id, created_at desc);
+
+
+-- =====================================================================
+-- TRANSACTIONAL ORDER WRITES (service-role only)
+-- =====================================================================
+-- Both ordering paths (voice, manual-cash) write the full order tree
+-- through a single RPC so partial failures roll back cleanly. The voice
+-- path comes in via Vapi tool calls at the end of a call; the manual
+-- path comes in from the admin new-order page when staff selects cash
+-- payment. Each function upserts the customer, inserts `orders` at the
+-- correct `status` + `payment_method`, expands items and modifiers, and
+-- writes a `payment_events` row where applicable.
+--
+-- Both are `security definer` and explicitly granted to `service_role`
+-- only; `authenticated` callers cannot execute them directly.
+-- =====================================================================
+
+create or replace function finalize_voice_order(
+  p_vapi_call_id        text,
+  p_fulfillment         fulfillment_type,
+  p_customer_name       text,
+  p_subtotal_cents      integer,
+  p_tax_cents           integer,
+  p_delivery_fee_cents  integer,
+  p_total_cents         integer,
+  p_delivery_address    jsonb,
+  p_items               jsonb
+) returns uuid language plpgsql security definer set search_path = public as $$
+-- ... (full body in supabase/migrations/0005_finalize_voice_order_fn.sql)
+-- Inserts orders at status='pending_payment', payment_method='card',
+-- source='voice'. Links the newly-created order back to the
+-- voice_calls row via voice_calls.order_id.
+$$;
+
+create or replace function finalize_cash_order(
+  p_restaurant_id         uuid,
+  p_location_id           uuid,
+  p_created_by_staff_id   uuid,
+  p_customer_phone        text,
+  p_customer_name         text,
+  p_fulfillment           fulfillment_type,
+  p_subtotal_cents        integer,
+  p_tax_cents             integer,
+  p_delivery_fee_cents    integer,
+  p_total_cents           integer,
+  p_delivery_address      jsonb,
+  p_items                 jsonb,
+  p_notes                 text
+) returns uuid language plpgsql security definer set search_path = public as $$
+-- ... (full body in supabase/migrations/0006_m7_payments.sql)
+-- Inserts orders at status='paid', payment_method='cash',
+-- source='manual'. Writes a payment_events row with
+-- kind='cash_at_counter' for audit.
+$$;
+
+create or replace function create_pending_card_order(
+  p_restaurant_id         uuid,
+  p_location_id           uuid,
+  p_created_by_staff_id   uuid,
+  p_customer_phone        text,
+  p_customer_name         text,
+  p_fulfillment           fulfillment_type,
+  p_subtotal_cents        integer,
+  p_tax_cents             integer,
+  p_delivery_fee_cents    integer,
+  p_total_cents           integer,
+  p_delivery_address      jsonb,
+  p_items                 jsonb,
+  p_notes                 text
+) returns uuid language plpgsql security definer set search_path = public as $$
+-- ... (full body in supabase/migrations/0006_m7_payments.sql)
+-- Inserts orders at status='pending_payment', payment_method='card',
+-- source='manual'. The admin_create_card_order Edge Function calls
+-- this, then creates the Stripe Checkout Session and patches
+-- stripe_checkout_session_id + stripe_payment_url on the order.
+-- The stripe_webhook Edge Function flips status -> 'paid' when
+-- checkout.session.completed arrives.
+$$;
 
 
 -- =====================================================================

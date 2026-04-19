@@ -11,6 +11,10 @@ import { Button } from '../../components/ui/button';
 import { Input, Label, FieldError, Textarea } from '../../components/ui/input';
 import { Spinner } from '../../components/ui/spinner';
 
+const FUNCTIONS_URL =
+  (import.meta.env['VITE_SUPABASE_FUNCTIONS_URL'] as string | undefined) ??
+  `${(import.meta.env['VITE_SUPABASE_URL'] as string | undefined) ?? 'http://127.0.0.1:54321'}/functions/v1`;
+
 type MenuItem = Database['public']['Tables']['menu_items']['Row'];
 type Category = Database['public']['Tables']['menu_categories']['Row'];
 
@@ -36,44 +40,51 @@ export function NewOrderPage() {
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [taxRateBps, setTaxRateBps] = useState(0);
 
   const {
     register,
     setValue,
+    watch,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<ManualOrderValues>({
     resolver: zodResolver(ManualOrderSchema),
-    defaultValues: { fulfillment: 'pickup', items: [] },
+    defaultValues: { fulfillment: 'pickup', payment_method: 'cash', items: [] },
   });
 
+  const paymentMethod = watch('payment_method');
+
   const loadMenu = useCallback(async () => {
-    if (!restaurant) return;
+    if (!restaurant || !location) return;
     setLoadingMenu(true);
 
-    const { data: cats } = await supabase
-      .from('menu_categories')
-      .select('*')
-      .eq('restaurant_id', restaurant.id)
-      .eq('is_active', true)
-      .order('sort_order');
+    const [cats, items, loc] = await Promise.all([
+      supabase
+        .from('menu_categories')
+        .select('*')
+        .eq('restaurant_id', restaurant.id)
+        .eq('is_active', true)
+        .order('sort_order'),
+      supabase
+        .from('menu_items')
+        .select('*')
+        .eq('restaurant_id', restaurant.id)
+        .eq('is_active', true)
+        .eq('is_available', true)
+        .order('sort_order'),
+      supabase.from('locations').select('tax_rate_bps').eq('id', location.id).single(),
+    ]);
 
-    const { data: items } = await supabase
-      .from('menu_items')
-      .select('*')
-      .eq('restaurant_id', restaurant.id)
-      .eq('is_active', true)
-      .eq('is_available', true)
-      .order('sort_order');
-
-    setCategories(cats ?? []);
+    setCategories(cats.data ?? []);
     const byCategory: Record<string, MenuItem[]> = {};
-    for (const item of items ?? []) {
+    for (const item of items.data ?? []) {
       (byCategory[item.category_id] ??= []).push(item);
     }
     setItemsByCategory(byCategory);
+    setTaxRateBps(loc.data?.tax_rate_bps ?? 0);
     setLoadingMenu(false);
-  }, [restaurant]);
+  }, [restaurant, location]);
 
   useEffect(() => { loadMenu(); }, [loadMenu]);
 
@@ -131,59 +142,63 @@ export function NewOrderPage() {
   };
 
   const subtotal = lineItems.reduce((sum, l) => sum + l.line_total_cents, 0);
+  const taxPreview = Math.round((subtotal * taxRateBps) / 10000);
+  const totalPreview = subtotal + taxPreview;
 
   const onSubmit = async (values: ManualOrderValues) => {
     if (!restaurant || !location || lineItems.length === 0) return;
     setSubmitError(null);
 
-    // Insert order.
-    const { data: orderRow, error: orderError } = await supabase
-      .from('orders')
-      .insert({
-        restaurant_id: restaurant.id,
-        location_id: location.id,
-        customer_phone: values.customer_phone,
-        customer_name: values.customer_name ?? null,
-        fulfillment: values.fulfillment,
-        status: 'paid',
-        source: 'manual',
-        paid_at: new Date().toISOString(),
-        notes: values.notes ?? null,
-        subtotal_cents: subtotal,
-        tax_cents: 0,
-        delivery_fee_cents: 0,
-        tip_cents: 0,
-        total_cents: subtotal,
-      })
-      .select('id')
-      .single();
-
-    if (orderError || !orderRow) {
-      setSubmitError(orderError?.message ?? 'Failed to create order. Please try again.');
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) {
+      setSubmitError('Not signed in. Please sign in again.');
       return;
     }
 
-    // Insert order items.
-    const { error: itemsError } = await supabase.from('order_items').insert(
-      lineItems.map((l, i) => ({
+    const response = await fetch(`${FUNCTIONS_URL}/admin_create_manual_order`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
         restaurant_id: restaurant.id,
-        order_id: orderRow.id,
-        menu_item_id: l.menu_item_id,
-        name: l.name,
-        base_price_cents: l.base_price_cents,
-        quantity: l.quantity,
-        line_total_cents: l.line_total_cents,
-        sort_order: i,
-      })),
-    );
+        location_id: location.id,
+        payment_method: values.payment_method,
+        fulfillment: values.fulfillment,
+        customer_phone: values.customer_phone,
+        customer_name: values.customer_name,
+        notes: values.notes,
+        items: lineItems.map((l) => ({
+          menu_item_id: l.menu_item_id,
+          name: l.name,
+          base_price_cents: l.base_price_cents,
+          quantity: l.quantity,
+          line_total_cents: l.line_total_cents,
+        })),
+      }),
+    });
 
-    if (itemsError) {
-      const { error: cleanupError } = await supabase.from('orders').delete().eq('id', orderRow.id);
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as {
+        status?: string;
+        message?: string;
+        code?: string;
+      };
       setSubmitError(
-        cleanupError
-          ? `Order items failed to save: ${itemsError.message}. Cleanup also failed: ${cleanupError.message}`
-          : `Order items failed to save: ${itemsError.message}. The incomplete order was removed.`,
+        payload.message ?? payload.code ?? `Failed to create order (HTTP ${response.status}).`,
       );
+      return;
+    }
+
+    const result = (await response.json()) as {
+      status: string;
+      order_id?: string;
+      message?: string;
+    };
+    if (result.status !== 'ok') {
+      setSubmitError(result.message ?? 'Order creation failed.');
       return;
     }
 
@@ -232,6 +247,39 @@ export function NewOrderPage() {
                 <p className="text-xs text-stone-500">
                   Manual orders are pickup-only. Delivery ordering flows through the voice agent.
                 </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Payment method</Label>
+                <div className="flex flex-col gap-2">
+                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-white/10 bg-white/5 p-3 hover:border-white/20">
+                    <input
+                      type="radio"
+                      value="cash"
+                      className="mt-1"
+                      {...register('payment_method')}
+                    />
+                    <div>
+                      <p className="text-sm text-stone-200">Cash (paid at counter)</p>
+                      <p className="text-xs text-stone-500">
+                        Order saves as paid. A cash audit row is logged.
+                      </p>
+                    </div>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-white/10 bg-white/5 p-3 hover:border-white/20">
+                    <input
+                      type="radio"
+                      value="card"
+                      className="mt-1"
+                      {...register('payment_method')}
+                    />
+                    <div>
+                      <p className="text-sm text-stone-200">Card (send SMS link)</p>
+                      <p className="text-xs text-stone-500">
+                        Creates a Stripe Checkout link and texts it to the customer.
+                      </p>
+                    </div>
+                  </label>
+                </div>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="notes">Notes (optional)</Label>
@@ -299,13 +347,25 @@ export function NewOrderPage() {
                     </div>
                   ))}
 
-                  <div className="border-t border-white/10 pt-3">
-                    <div className="flex justify-between font-medium text-stone-100">
-                      <span>Total</span>
+                  <div className="border-t border-white/10 pt-3 space-y-1">
+                    <div className="flex justify-between text-sm text-stone-400">
+                      <span>Subtotal</span>
                       <span>{formatCents(subtotal)}</span>
                     </div>
-                    <p className="mt-1 text-xs text-stone-500">
-                      Manual orders are recorded as paid. No Stripe link is generated.
+                    {taxRateBps > 0 && (
+                      <div className="flex justify-between text-sm text-stone-400">
+                        <span>Tax ({(taxRateBps / 100).toFixed(2)}%)</span>
+                        <span>{formatCents(taxPreview)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between pt-1 font-medium text-stone-100">
+                      <span>Total</span>
+                      <span>{formatCents(totalPreview)}</span>
+                    </div>
+                    <p className="mt-2 text-xs text-stone-500">
+                      {paymentMethod === 'cash'
+                        ? 'Saved as paid. Cash audit row is logged.'
+                        : 'Creates a Stripe Checkout link and texts it to the customer.'}
                     </p>
                   </div>
                 </div>
@@ -329,7 +389,7 @@ export function NewOrderPage() {
               loading={isSubmitting}
               disabled={lineItems.length === 0}
             >
-              Submit Order
+              {paymentMethod === 'cash' ? 'Save cash order' : 'Create & send SMS link'}
             </Button>
           </div>
         </div>
