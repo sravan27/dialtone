@@ -33,19 +33,33 @@ async function callFn<T = unknown>(name: string, body: unknown): Promise<{ statu
   return { status: res.status, json };
 }
 
+/**
+ * Starts a call via the `vapi_call_start` Edge Function. Retries once on
+ * 5xx — the local Supabase stack under GitHub Actions' memory budget
+ * occasionally emits "An invalid response was received from the upstream
+ * server" from Kong when PostgREST drops a query under rapid load. The
+ * function fails before the `voice_calls` insert on that path, so retry
+ * is safe. 4xx responses are deterministic and are not retried.
+ */
 async function startCall(
   callId: string,
   callerPhone = '+15555550000',
   destinationPhone = SUIS_DESTINATION,
 ): Promise<void> {
-  const { status, json } = await callFn<{ status: string }>('vapi_call_start', {
+  const body = {
     call_id: callId,
     caller_phone: callerPhone,
     destination_phone: destinationPhone,
-  });
-  if (status !== 200 || json.status !== 'ok') {
-    throw new Error(`call_start failed: ${status} ${JSON.stringify(json)}`);
+  };
+  let last: { status: number; json: { status: string } } | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { status, json } = await callFn<{ status: string }>('vapi_call_start', body);
+    if (status === 200 && json.status === 'ok') return;
+    last = { status, json };
+    if (status < 500) break;
+    await new Promise((r) => setTimeout(r, 200));
   }
+  throw new Error(`call_start failed: ${last?.status} ${JSON.stringify(last?.json)}`);
 }
 
 async function cleanupCall(callId: string): Promise<void> {
