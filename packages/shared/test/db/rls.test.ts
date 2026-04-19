@@ -21,6 +21,18 @@ import { RIVAL_RAMEN_ID, SUIS_SUSHI_ID, signInAs } from './helpers';
 // ---------------------------------------------------------------------------
 
 describe('RLS — own-tenant read allowed', () => {
+  it("Sui's Sushi staff can read their own active staff row", async () => {
+    const client = await signInAs('staff@suissushi.test');
+    const { data, error } = await client
+      .from('staff')
+      .select('restaurant_id, role, is_active')
+      .eq('is_active', true);
+
+    expect(error).toBeNull();
+    expect(data).toHaveLength(3);
+    expect(new Set(data!.map((row) => row.restaurant_id))).toEqual(new Set([SUIS_SUSHI_ID]));
+  });
+
   it("Sui's Sushi owner can read their own restaurant", async () => {
     const client = await signInAs('owner@suissushi.test');
     const { data, error } = await client

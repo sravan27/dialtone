@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    include: ['packages/**/test/**/*.test.ts', 'apps/admin/test/**/*.test.ts'],
+    include: ['packages/**/test/**/*.test.ts', 'apps/admin/test/**/*.test.ts', 'apps/kitchen/test/**/*.test.ts'],
     // Integration tests in test/db/ require a live Supabase instance.
     // They run separately via `pnpm test:integration`.
     exclude: ['**/test/db/**'],
@@ -15,6 +15,7 @@ export default defineConfig({
         'packages/shared/src/*.ts',
         'packages/shared/src/supabase/client.ts',
         'apps/admin/src/lib/*.ts',
+        'apps/kitchen/src/lib/*.ts',
       ],
       exclude: [
         'packages/shared/src/index.ts',
