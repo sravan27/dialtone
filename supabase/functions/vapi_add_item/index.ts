@@ -44,7 +44,10 @@ Deno.serve(async (req) => {
     const state = await loadCallState(client, call_id);
     if (!state) return notFound(`No active call ${call_id}`);
 
-    const [itemRes, groupsRes, optsRes] = await Promise.all([
+    // Item + its modifier groups in parallel. Options come next, scoped
+    // to exactly those groups — fetching `restaurant_id=X` alone would
+    // pull every option for every item on the menu on every add.
+    const [itemRes, groupsRes] = await Promise.all([
       client
         .from('menu_items')
         .select(
@@ -60,16 +63,9 @@ Deno.serve(async (req) => {
         )
         .eq('menu_item_id', args.menu_item_id)
         .eq('restaurant_id', state.restaurant_id),
-      client
-        .from('modifier_options')
-        .select(
-          'id, modifier_group_id, name, price_delta_cents, is_default, is_available, is_active, sort_order',
-        )
-        .eq('restaurant_id', state.restaurant_id),
     ]);
     if (itemRes.error) throw itemRes.error;
     if (groupsRes.error) throw groupsRes.error;
-    if (optsRes.error) throw optsRes.error;
 
     if (!itemRes.data || !itemRes.data.is_available || !itemRes.data.is_active) {
       return jsonResponse({
@@ -78,6 +74,22 @@ Deno.serve(async (req) => {
         message: "That item isn't on the menu right now.",
       });
     }
+
+    const groupIds = groupsRes.data.map((g) => g.id);
+    const options =
+      groupIds.length === 0
+        ? []
+        : await (async () => {
+            const optsRes = await client
+              .from('modifier_options')
+              .select(
+                'id, modifier_group_id, name, price_delta_cents, is_default, is_available, is_active, sort_order',
+              )
+              .eq('restaurant_id', state.restaurant_id)
+              .in('modifier_group_id', groupIds);
+            if (optsRes.error) throw optsRes.error;
+            return optsRes.data;
+          })();
 
     const menu = normalizeMenu({
       restaurant_id: state.restaurant_id,
@@ -92,7 +104,7 @@ Deno.serve(async (req) => {
       ],
       items: [itemRes.data],
       modifier_groups: groupsRes.data,
-      modifier_options: optsRes.data,
+      modifier_options: options,
     });
     const item = menu.categories[0]?.items[0];
     if (!item) {

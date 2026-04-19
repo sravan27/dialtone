@@ -13,7 +13,6 @@ import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import {
   buildPromptContext,
-  formatCurrentDate,
   lookupCustomer,
   lookupRestaurantByDestination,
 } from '../_shared/context.ts';
@@ -39,13 +38,15 @@ Deno.serve(async (req) => {
 
     const customer = await lookupCustomer(client, restaurant.restaurant_id, caller_phone);
 
+    // `now` is a UTC instant. `buildPromptContext` projects it into the
+    // restaurant's local wall clock using `restaurant.restaurant_timezone`
+    // — do not pre-shift it here.
     const now = new Date();
     const context = await buildPromptContext(client, {
       restaurant,
       customer,
       caller_phone,
       now,
-      current_date_str: formatCurrentDate(now),
     });
 
     const prompt = renderPrompt(context);

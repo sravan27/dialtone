@@ -8,7 +8,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import type { PromptContext, ToneName } from '../../../packages/shared/src/voice/types.ts';
-import { formatHoursToday, isOpenNow } from '../../../packages/shared/src/voice/hours.ts';
+import {
+  formatCurrentDateInTz,
+  formatHoursToday,
+  isOpenNow,
+  localDayOfWeek,
+} from '../../../packages/shared/src/voice/hours.ts';
 import { menuSummary, normalizeMenu } from '../../../packages/shared/src/voice/menu.ts';
 
 export interface RestaurantLookup {
@@ -97,17 +102,24 @@ export interface PromptBuildInputs {
   restaurant: RestaurantLookup;
   customer: CustomerLookup;
   caller_phone: string;
-  now: Date; // already localized to restaurant timezone
-  current_date_str: string; // e.g. "2026-04-19 (Sunday)"
+  /**
+   * UTC instant when the call started. This function projects it into
+   * the restaurant's local wall clock via `restaurant.restaurant_timezone`
+   * — do NOT pre-shift it in the caller.
+   */
+  now: Date;
 }
 
 export async function buildPromptContext(
   client: SupabaseClient<Database>,
   inputs: PromptBuildInputs,
 ): Promise<PromptContext> {
-  const { restaurant, customer, caller_phone, now, current_date_str } = inputs;
+  const { restaurant, customer, caller_phone, now } = inputs;
+  const tz = restaurant.restaurant_timezone;
 
-  const dow = now.getDay();
+  const dow = localDayOfWeek(now, tz);
+  const current_date_str = formatCurrentDateInTz(now, tz);
+
   const { data: hoursRow } = await client
     .from('operating_hours')
     .select('day_of_week, open_time, close_time, is_closed')
@@ -116,7 +128,7 @@ export async function buildPromptContext(
     .maybeSingle();
 
   const hours_today = formatHoursToday(hoursRow ?? null);
-  const is_currently_open = isOpenNow(hoursRow ?? null, now);
+  const is_currently_open = isOpenNow(hoursRow ?? null, now, tz);
 
   const [categoriesRes, itemsRes] = await Promise.all([
     client
@@ -184,17 +196,4 @@ export async function buildPromptContext(
     knowledge_base_enabled: (kbRes.count ?? 0) > 0,
     knowledge_categories: '',
   };
-}
-
-/**
- * "2026-04-19 (Sunday)" — used as the current_date substitution. The
- * caller passes the already-localized Date; we do not re-shift timezones
- * here.
- */
-export function formatCurrentDate(nowLocal: Date): string {
-  const y = nowLocal.getFullYear();
-  const m = String(nowLocal.getMonth() + 1).padStart(2, '0');
-  const d = String(nowLocal.getDate()).padStart(2, '0');
-  const weekday = nowLocal.toLocaleDateString('en-US', { weekday: 'long' });
-  return `${y}-${m}-${d} (${weekday})`;
 }
