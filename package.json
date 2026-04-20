@@ -14,7 +14,8 @@
     "supabase": "2.92.1",
     "tailwindcss": "^4.2.2",
     "typescript-eslint": "^8.46.1",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "wrangler": "4.83.0"
   },
   "scripts": {
     "dev:admin": "pnpm --filter @dialtone/admin dev",
@@ -29,9 +30,15 @@
     "ci:full": "pnpm ci:fast && pnpm test:coverage",
     "db:push": "supabase db push",
     "db:reset": "supabase db reset",
-    "fn:deploy": "supabase functions deploy"
+    "fn:deploy": "supabase functions deploy",
+    "deploy:admin": "pnpm --filter @dialtone/admin build && wrangler deploy --config apps/admin/wrangler.toml --env production",
+    "deploy:kitchen": "pnpm --filter @dialtone/kitchen build && wrangler deploy --config apps/kitchen/wrangler.toml --env production",
+    "deploy:fns": "supabase functions deploy",
+    "deploy:all": "pnpm deploy:admin && pnpm deploy:kitchen && pnpm deploy:fns"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["supabase"]
+    "onlyBuiltDependencies": [
+      "supabase"
+    ]
   }
 }

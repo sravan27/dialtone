@@ -1,0 +1,29 @@
+# DialTone — Admin dashboard
+# Cloudflare Workers with Static Assets
+# Docs: https://developers.cloudflare.com/workers/static-assets/
+
+name = "dialtone-admin"
+compatibility_date = "2026-04-19"
+compatibility_flags = []
+
+# Static assets: serve the Vite production build.
+# not_found_handling = "single-page-application" rewrites any unknown path
+# to /index.html so React Router handles client-side navigation correctly.
+[assets]
+directory = "./dist"
+not_found_handling = "single-page-application"
+
+# ---------------------------------------------------------------------------
+# Production environment — admin.dialtone.menu
+# Custom domain is bound to this Worker in the Cloudflare dashboard.
+# ---------------------------------------------------------------------------
+[env.production]
+name = "dialtone-admin"
+# VITE_* vars are baked into the JS bundle at build time (not runtime secrets).
+# Inject them as env vars during `pnpm --filter @dialtone/admin build` in CI.
+
+# ---------------------------------------------------------------------------
+# Preview environment — branch deploys / staging
+# ---------------------------------------------------------------------------
+[env.preview]
+name = "dialtone-admin-preview"
