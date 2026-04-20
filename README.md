@@ -24,7 +24,7 @@ Multi-tenant SaaS platform that gives restaurants an AI-powered phone ordering a
 | [packages/shared/src/voice/](packages/shared/src/voice/) | Shared voice module — prompt renderer, cart math, modifier validation, menu normalization, tz-aware hours helpers, readback generator |
 | [apps/admin/](apps/admin/) | Admin dashboard — auth, menu CRUD, hours, manual orders, order history |
 | [apps/kitchen/](apps/kitchen/) | Kitchen tablet — realtime board, sound alerts, optimistic state transitions |
-| [index.html](index.html) | Coming-soon landing page — live at [dialtone.menu](https://dialtone.menu) (Cloudflare Workers) |
+| [landing/](landing/) | Marketing site (`index.html`, `privacy.html`) — live at [dialtone.menu](https://dialtone.menu) (Cloudflare Workers, auto-deployed via `.github/workflows/deploy-landing.yml`) |
 | [AGENTS.md](AGENTS.md) | Instructions for AI coding agents working in this repo |
 
 ## Stack

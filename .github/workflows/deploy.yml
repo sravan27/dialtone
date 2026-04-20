@@ -1,0 +1,180 @@
+name: Deploy
+
+# Runs after the CI fast lane passes on main (automatic promotion),
+# or manually via workflow_dispatch for ad-hoc deploys.
+#
+# Required GitHub Actions secrets:
+#   CLOUDFLARE_API_TOKEN     — Workers edit permission on the dialtone.menu zone
+#   CLOUDFLARE_ACCOUNT_ID    — Cloudflare account ID
+#   VITE_SUPABASE_URL        — Cloud Supabase project API URL (baked into JS bundle at build time)
+#   VITE_SUPABASE_ANON_KEY   — Cloud Supabase anon key (safe to embed; not a secret at runtime)
+#   SUPABASE_ACCESS_TOKEN    — Personal access token for `supabase functions deploy`
+#   SUPABASE_PROJECT_REF     — Cloud Supabase project reference slug (e.g. abcdefghijklmno)
+#
+# Cloud Edge Function secrets (set once via `supabase secrets set`, NOT injected per-deploy):
+#   STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
+#   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: What to deploy
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - admin
+          - kitchen
+          - functions
+
+  # Auto-deploy on every push to main that passes the CI fast lane.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+jobs:
+  # -------------------------------------------------------------------------
+  # Guard: skip auto-deploy if CI did not succeed.
+  # -------------------------------------------------------------------------
+  guard:
+    name: Check CI result
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    steps:
+      - name: CI passed or manual trigger — proceeding
+        run: echo "Deploy gate passed."
+
+  # -------------------------------------------------------------------------
+  # Deploy admin.dialtone.menu
+  # -------------------------------------------------------------------------
+  deploy-admin:
+    name: Deploy admin (admin.dialtone.menu)
+    runs-on: ubuntu-latest
+    needs: guard
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.target == 'all' || github.event.inputs.target == 'admin') ||
+      github.event_name == 'workflow_run'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.3
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build admin (with cloud Supabase credentials)
+        working-directory: apps/admin
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_SENTRY_ENVIRONMENT: production
+        run: pnpm build
+
+      - name: Deploy admin to Cloudflare Workers
+        working-directory: apps/admin
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm wrangler deploy --config wrangler.toml --env production
+
+  # -------------------------------------------------------------------------
+  # Deploy kitchen.dialtone.menu
+  # -------------------------------------------------------------------------
+  deploy-kitchen:
+    name: Deploy kitchen (kitchen.dialtone.menu)
+    runs-on: ubuntu-latest
+    needs: guard
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.target == 'all' || github.event.inputs.target == 'kitchen') ||
+      github.event_name == 'workflow_run'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.3
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build kitchen (with cloud Supabase credentials)
+        working-directory: apps/kitchen
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_SENTRY_ENVIRONMENT: production
+        run: pnpm build
+
+      - name: Deploy kitchen to Cloudflare Workers
+        working-directory: apps/kitchen
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm wrangler deploy --config wrangler.toml --env production
+
+  # -------------------------------------------------------------------------
+  # Deploy Supabase Edge Functions
+  # -------------------------------------------------------------------------
+  deploy-functions:
+    name: Deploy Edge Functions
+    runs-on: ubuntu-latest
+    needs: guard
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.target == 'all' || github.event.inputs.target == 'functions') ||
+      github.event_name == 'workflow_run'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.3
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Deploy all Edge Functions to Supabase Cloud
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        # --project-ref targets the cloud project directly without requiring
+        # a prior `supabase link` step in CI (link writes to supabase/.temp/).
+        run: |
+          pnpm supabase functions deploy \
+            --project-ref ${{ secrets.SUPABASE_PROJECT_REF }} \
+            --no-verify-jwt

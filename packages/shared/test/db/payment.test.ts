@@ -400,6 +400,37 @@ describe('stripe_webhook', () => {
     expect(order?.status).toBe('failed');
   });
 
+  it('marks order failed on checkout.session.expired (abandoned payment)', async () => {
+    const orderId = await createPendingCardOrder();
+    const eventId = uniqueId('evt-expired');
+    createdEventIds.push(eventId);
+
+    const { status, json } = await callFn<{ status: string; handled: boolean }>(
+      'stripe_webhook',
+      {
+        id: eventId,
+        type: 'checkout.session.expired',
+        data: {
+          object: {
+            id: `cs_test_${orderId}`,
+            metadata: { order_id: orderId, restaurant_id: SUIS_SUSHI_ID },
+          },
+        },
+        created: Math.floor(Date.now() / 1000),
+        livemode: false,
+      },
+    );
+    expect(status).toBe(200);
+    expect(json.handled).toBe(true);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('failed');
+  });
+
   it('acknowledges events without restaurant metadata as ignored', async () => {
     const eventId = uniqueId('evt-noop');
     const { status, json } = await callFn<{ status: string; reason: string }>(

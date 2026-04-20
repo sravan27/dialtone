@@ -1,0 +1,25 @@
+# DialTone — marketing landing site (dialtone.menu, www.dialtone.menu)
+# Cloudflare Workers with Static Assets
+# Docs: https://developers.cloudflare.com/workers/static-assets/
+#
+# This is a two-page static site (index.html, privacy.html). The live
+# Worker that serves dialtone.menu was originally created via the
+# Cloudflare dashboard's "Upload assets" flow (which generates the
+# three-part random name). Keeping that exact name here so
+# `wrangler deploy --config landing/wrangler.toml` updates the same
+# Worker rather than creating a duplicate, and the existing custom
+# domain bindings (`dialtone.menu`, `www.dialtone.menu`) stay intact.
+
+name = "dawn-pine-d058"
+compatibility_date = "2026-04-20"
+compatibility_flags = []
+
+# Assets directory is this same folder (`landing/`). `.assetsignore`
+# excludes `wrangler.toml` itself so the config doesn't get served
+# back to visitors.
+[assets]
+directory = "./"
+# not_found_handling = "none" — this is a static multi-page site, not
+# an SPA, so unknown paths should return 404 rather than rewriting
+# to /index.html.
+not_found_handling = "none"
