@@ -21,37 +21,51 @@
 -- ---------------------------------------------------------------------
 -- orders: payment_method + created_by_staff_id
 -- ---------------------------------------------------------------------
-create type payment_method as enum ('cash', 'card');
+-- NOTE: 0001_initial.sql was later updated to fold in the enums, columns,
+-- index, and constraint below. All DDL is therefore guarded as idempotent
+-- so this migration still parses cleanly on environments where 0001
+-- already has them, while preserving historical semantics for the
+-- original M7-era apply order.
+do $$ begin
+  create type payment_method as enum ('cash', 'card');
+exception when duplicate_object then null; end $$;
 
 alter table orders
-  add column payment_method        payment_method not null default 'card',
-  add column created_by_staff_id   uuid references staff(id) on delete set null,
-  add column stripe_payment_url    text;
+  add column if not exists payment_method        payment_method not null default 'card',
+  add column if not exists created_by_staff_id   uuid references staff(id) on delete set null,
+  add column if not exists stripe_payment_url    text;
 
 comment on column orders.payment_method      is 'cash = paid at counter (manual only); card = Stripe-mediated (voice or manual).';
 comment on column orders.created_by_staff_id is 'Staff member who entered the order in admin. Null for voice/web orders.';
 comment on column orders.stripe_payment_url  is 'Hosted Stripe Checkout Session URL sent to the customer via SMS. Persisted so call-end + retry paths can resend without re-hitting Stripe.';
 
-create index orders_created_by_idx on orders(created_by_staff_id);
+create index if not exists orders_created_by_idx on orders(created_by_staff_id);
 
 
 -- ---------------------------------------------------------------------
 -- payment_events: kind enum + nullable Stripe fields + shape guard
 -- ---------------------------------------------------------------------
-create type payment_event_kind as enum ('stripe_webhook', 'cash_at_counter');
+do $$ begin
+  create type payment_event_kind as enum ('stripe_webhook', 'cash_at_counter');
+exception when duplicate_object then null; end $$;
 
 alter table payment_events
-  add column kind payment_event_kind not null default 'stripe_webhook';
+  add column if not exists kind payment_event_kind not null default 'stripe_webhook';
 
 -- Cash rows have no Stripe event to dedupe on; relax the NOT NULLs and
 -- let the partial unique index handle Stripe-side idempotency alone.
+-- (No-op when 0001 already declared these columns without NOT NULL.)
 alter table payment_events
   alter column stripe_event_id   drop not null,
   alter column stripe_event_type drop not null;
 
 -- The existing `stripe_event_id UNIQUE` stays in place — Postgres treats
 -- NULLs as distinct, so cash rows (NULL stripe_event_id) don't collide.
--- Shape guard prevents future code from half-populating a row.
+-- Shape guard prevents future code from half-populating a row. Drop
+-- first so the constraint re-creates cleanly whether it came from 0001
+-- or from this migration.
+alter table payment_events
+  drop constraint if exists payment_events_shape_chk;
 alter table payment_events
   add constraint payment_events_shape_chk check (
     (kind = 'stripe_webhook'  and stripe_event_id is not null and stripe_event_type is not null) or
