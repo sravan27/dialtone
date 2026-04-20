@@ -1,6 +1,6 @@
 # DialTone — Supabase Project Setup
 
-This guide is for creating the first DialTone Supabase project now that M1 is complete.
+This guide covers bringing up a **cloud** Supabase project for DialTone. M1–M7 all ran against the local Supabase stack (`pnpm supabase start` + Docker); the cloud project is needed for **M8** (end-to-end demo), where Vapi / Stripe / Twilio webhooks require publicly reachable Edge Function URLs. See [github/ISSUES/008-m8-end-to-end-demo.md](../github/ISSUES/008-m8-end-to-end-demo.md) for the full M8 operational checklist.
 
 Assumption: you already have a Supabase account. These steps start at project creation, not sign-up.
 
@@ -8,40 +8,33 @@ Assumption: you already have a Supabase account. These steps start at project cr
 
 ## Goal
 
-Create a **dev** Supabase project for DialTone and connect this repo to it so M3 can proceed:
+Create a **dev** Supabase project for DialTone and link this repo to it so the M8 path can proceed:
 
 - create the Supabase project
-- link the repo with the Supabase CLI
-- apply the initial schema from `developer/dialtone-schema.sql`
-- enable the realtime tables needed for the kitchen app
-- generate typed database bindings for `packages/shared`
-- wire the client env vars for `apps/admin` and `apps/kitchen`
+- link the repo with the Supabase CLI (already installed as a pinned workspace dev dep)
+- push all existing migrations (`0001` through `0006`, which already live under `supabase/migrations/`)
+- seed the two-tenant fixture data (Sui's Sushi + Rival Ramen)
+- regenerate typed database bindings for `packages/shared`
+- wire the frontend env vars for `apps/admin` and `apps/kitchen`
+- wire the Edge Function secrets (Stripe, Twilio) via `supabase/.env.local` for local/dev and project secrets for cloud
+
+Frontend deployment (Cloudflare Workers) is a separate track — see `apps/admin/wrangler.toml`, `apps/kitchen/wrangler.toml`, and `.github/workflows/deploy.yml`.
 
 ---
 
 ## Prerequisites
 
 - Supabase account with access to an organization
-- Supabase CLI installed locally
-- `pnpm` installed locally
-- this repo checked out and M1 already passing (`pnpm check`, `pnpm build`)
+- `pnpm` installed locally (the Supabase CLI rides as a pinned workspace dev dep — no separate install needed)
+- this repo checked out and `pnpm install` run at least once
+- `pnpm ci:fast` passing locally, as a sanity check before you start mutating a cloud project
 
-If the CLI is not installed yet:
+The Supabase CLI is pinned in the root `package.json` `devDependencies` and invoked via `pnpm supabase ...`. Do **not** run `npm i -g supabase` — Supabase explicitly does not support global npm install, and we rely on the pinned version for reproducibility (AGENTS.md → Tooling).
 
-```bash
-brew install supabase/tap/supabase
-```
-
-Or on Linux:
+Log in once (opens a browser for device flow):
 
 ```bash
-npm install -g supabase
-```
-
-Then log in once:
-
-```bash
-supabase login
+pnpm supabase login
 ```
 
 ---
@@ -91,121 +84,101 @@ Never put the `service_role` key in client-side `.env` files.
 
 ---
 
-## 3. Initialize Supabase In This Repo
+## 3. Link This Repo To The Cloud Project
 
-From the repo root:
+The `supabase/` directory already exists in this repo (config, migrations, functions). You do **not** need to run `supabase init` — that was done in M3.
 
-```bash
-supabase init
-```
-
-This creates a local `supabase/` directory for config, migrations, and functions.
-
-Then link the repo to the hosted project:
+Link the workspace to the hosted project:
 
 ```bash
-supabase link --project-ref <your-project-ref>
+pnpm supabase link --project-ref <your-project-ref>
 ```
 
-Replace `<your-project-ref>` with the value from the dashboard.
+Replace `<your-project-ref>` with the value from the dashboard. Linking persists the project ref in `supabase/.temp/` (gitignored) so subsequent `db push` / `gen types --linked` calls know where to go.
 
 ---
 
-## 4. Add The Initial Migration
+## 4. Apply All Migrations
 
-The authoritative schema already exists in [developer/dialtone-schema.sql](/home/scotton/dev/projects/dialtone/developer/dialtone-schema.sql).
+The migration set lives in [supabase/migrations/](/home/scotton/dev/projects/dialtone/supabase/migrations) and currently contains (in application order):
 
-Create the first migration file inside `supabase/migrations/` and paste the schema into it. Suggested name:
+- `0001_initial.sql` — full schema from `developer/dialtone-schema.sql` (tables, enums, triggers, RLS, `pgvector` + `citext` + `pgcrypto` extensions)
+- `0002_realtime.sql` — adds `orders`, `order_items`, `order_item_modifiers`, `reservations` to `supabase_realtime`
+- `0003_staff_rls_fix.sql` — fixes a staff-table RLS recursion discovered during M5
+- `0004_location_tax.sql` — adds `locations.tax_rate_bps` (integer basis points)
+- `0005_finalize_voice_order_fn.sql` — atomic voice-order SQL function
+- `0006_m7_payments.sql` — M7 payments schema: `payment_method` / `payment_event_kind` enums, `orders.payment_method` / `orders.created_by_staff_id` / `orders.stripe_payment_url`, `payment_events.kind` + shape-check, `finalize_cash_order` + `create_pending_card_order` RPCs
 
-```text
-supabase/migrations/0001_initial.sql
-```
-
-The simplest workflow is:
-
-1. create `supabase/migrations/0001_initial.sql`
-2. copy the contents of `developer/dialtone-schema.sql` into it
-
-Why this matters:
-
-- `developer/dialtone-schema.sql` is the design source of truth right now
-- `supabase/migrations/0001_initial.sql` becomes the applied migration source for the project
-
-Keep them aligned until the repo fully transitions to migration-first workflow.
-
----
-
-## 5. Apply The Schema
-
-Push the migration to the linked dev project:
+Push all of them to the linked project with a single command:
 
 ```bash
-supabase db push
+pnpm supabase db push
 ```
 
-This should create:
+This creates tables, enums, triggers, RLS policies, and installs the `pgcrypto` / `citext` / `vector` extensions. No manual `create extension` step is needed — the migrations handle it.
 
-- tables
-- enums
-- triggers
-- RLS policies
-- extensions including `vector`
-
-The schema already includes:
-
-- `create extension if not exists "pgcrypto"`
-- `create extension if not exists "citext"`
-- `create extension if not exists "vector"`
-
-So you should not need to enable `pgvector` separately if the migration applies cleanly.
+If you add a new migration later, `pnpm supabase db push` detects and applies only the new files. Never patch the cloud project by hand in the SQL editor; add a numbered migration instead so the set stays replayable against fresh environments.
 
 ---
 
-## 6. Enable Realtime Publications
+## 5. Load Seed Data
 
-After the schema is applied, run the realtime publication statements manually.
+`supabase/seed.sql` runs on `pnpm supabase db reset` locally. Cloud projects don't auto-run it — you push seeds explicitly when you want them.
 
-The schema file leaves these as comments on purpose. Run them in the Supabase SQL editor:
+The seed ships **two tenants** on purpose:
+
+- **Sui's Sushi** — full menu, 7 categories, 25+ items with modifier groups, operating hours, reservation rules, 12 dining tables, 3 staff users
+- **Rival Ramen** — minimal menu + one staff user; exists specifically to exercise cross-tenant RLS isolation in `packages/shared/test/db/rls.test.ts`
+
+**Do not remove the second tenant** — the RLS suite will fail. (See AGENTS.md → Testing conventions.)
+
+For a dev cloud project, the simplest approach is to paste `supabase/seed.sql` into the Supabase Studio SQL Editor and run it once. Alternatively, pipe through `psql` with the connection string from `Project Settings → Database → Connection string`:
+
+```bash
+psql "postgresql://postgres:<db-password>@db.<project-ref>.supabase.co:5432/postgres" -f supabase/seed.sql
+```
+
+For staging/prod, you'll typically load a minimal real-restaurant seed via the admin UI rather than this dev fixture. The test fixture (Sui's / Rival) only belongs in dev.
+
+---
+
+## 6. Verify Realtime Publication
+
+`0002_realtime.sql` adds `orders`, `order_items`, `order_item_modifiers`, and `reservations` to `supabase_realtime` during migration push — nothing manual to run.
+
+To verify on the linked project, open **Supabase Studio → SQL Editor** (cloud dashboard, not the local Studio) and run:
 
 ```sql
-alter publication supabase_realtime add table orders;
-alter publication supabase_realtime add table order_items;
-alter publication supabase_realtime add table order_item_modifiers;
-alter publication supabase_realtime add table reservations;
+select schemaname, tablename
+from pg_publication_tables
+where pubname = 'supabase_realtime'
+  and tablename in ('orders','order_items','order_item_modifiers','reservations')
+order by tablename;
 ```
 
-Why manual:
-
-- Supabase environments can differ slightly on first setup
-- the publication may not exist yet at migration authoring time
-- this avoids silent failure during initial bootstrap
+Expect four rows. If any are missing, add a follow-up migration rather than patching the remote by hand.
 
 ---
 
-## 7. Configure Auth For M4
+## 7. Confirm Auth Configuration
 
-DialTone plans to use Supabase Auth with email/password.
+DialTone uses Supabase Auth with email/password (admin + kitchen apps). In the Supabase dashboard:
 
-In the Supabase dashboard:
-
-1. Open `Authentication`.
-2. Confirm email/password sign-in is enabled.
-3. Leave social auth off for now unless you explicitly want it.
-
-You do not need to build the auth UI yet, but the provider should be enabled before M4 starts.
+1. Open `Authentication → Providers`.
+2. Confirm email/password sign-in is **enabled**.
+3. Leave social auth off unless you explicitly want it.
+4. Under `Authentication → URL Configuration`, set `Site URL` to the production admin URL (or `http://localhost:5173` during dev) and add the Cloudflare Workers admin URL (`https://admin.dialtone.menu`) to the redirect allow-list once it's provisioned.
 
 ---
 
 ## 8. Wire Frontend Env Vars
 
-Both frontend apps need the same public Supabase values.
-
-Create these files:
+Both frontend apps need the same public Supabase values. Create:
 
 - `apps/admin/.env.local`
 - `apps/kitchen/.env.local`
 
-Use:
+Contents of each:
 
 ```bash
 VITE_SUPABASE_URL=https://<your-project-ref>.supabase.co
@@ -216,68 +189,136 @@ VITE_SENTRY_ENVIRONMENT=development
 
 Notes:
 
-- `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are consumed by the apps
-- Sentry can stay blank until the project exists
-- do not add `service_role` to either app
+- `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are consumed by the apps.
+- Sentry can stay blank until the project exists.
+- Do **not** add `service_role` to either app. Repo convention: `service_role` is only used in Edge Functions.
+
+For the Cloudflare Workers production deploy, set the same three `VITE_*` vars in `apps/admin/wrangler.toml` / `apps/kitchen/wrangler.toml` `[vars]` blocks (or via `wrangler secret put` for anything sensitive).
 
 ---
 
-## 9. Generate Database Types
+## 9. Wire Edge Function Secrets
 
-Once the schema is applied, replace the placeholder shared database types.
+Edge Functions need non-Supabase secrets for Stripe and Twilio. For **local dev**, put them in `supabase/.env.local` (gitignored):
+
+```bash
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+
+TWILIO_ACCOUNT_SID=AC...
+TWILIO_AUTH_TOKEN=...
+# Use ONE of the following two — messaging service wins if both are set.
+# TWILIO_MESSAGING_SERVICE_SID is required for US A2P 10DLC compliance.
+TWILIO_MESSAGING_SERVICE_SID=MG...
+# TWILIO_PHONE_NUMBER=+1...     # fallback for test / non-US numbers only
+```
+
+Then `pnpm supabase functions serve --env-file supabase/.env.local --no-verify-jwt` for local testing.
+
+When any of these is **unset**, `_shared/stripe.ts` and `_shared/twilio.ts` fall through to deterministic mock mode — intentional so the local stack runs end-to-end without vendor accounts. See AGENTS.md → Conventions. The hardening knobs `STRIPE_MOCK_MODE=never` / `TWILIO_MOCK_MODE=never` turn mock mode off.
+
+For the **cloud project**, set the same keys as function secrets:
+
+```bash
+pnpm supabase secrets set \
+  STRIPE_SECRET_KEY=sk_test_... \
+  STRIPE_WEBHOOK_SECRET=whsec_... \
+  TWILIO_ACCOUNT_SID=AC... \
+  TWILIO_AUTH_TOKEN=... \
+  TWILIO_MESSAGING_SERVICE_SID=MG... \
+  STRIPE_MOCK_MODE=never \
+  TWILIO_MOCK_MODE=never
+```
+
+(Use `TWILIO_PHONE_NUMBER=+1...` instead of `TWILIO_MESSAGING_SERVICE_SID` only if you're sending from a single number — not recommended for US production, which requires A2P 10DLC via a messaging service.)
+
+`STRIPE_WEBHOOK_SECRET` comes from either:
+
+- Stripe Dashboard → Developers → Webhooks → endpoint → `Signing secret` (once you've registered the Edge Function URL as a webhook endpoint), or
+- Stripe CLI `stripe listen --forward-to <edge-url>` output (for local testing with real Stripe).
+
+---
+
+## 10. Deploy Edge Functions
+
+Once migrations are pushed and secrets are set, deploy the Edge Functions:
+
+```bash
+pnpm supabase functions deploy vapi_call_start
+pnpm supabase functions deploy vapi_get_menu
+pnpm supabase functions deploy vapi_add_item
+pnpm supabase functions deploy vapi_remove_last_item
+pnpm supabase functions deploy vapi_finalize_order
+pnpm supabase functions deploy vapi_call_end
+pnpm supabase functions deploy stripe_webhook
+pnpm supabase functions deploy admin_create_manual_order
+```
+
+Or use the convenience script:
+
+```bash
+pnpm fn:deploy
+```
+
+Each gets a URL like `https://<project-ref>.supabase.co/functions/v1/<function-name>`. Register `stripe_webhook`'s URL as a webhook endpoint in the Stripe Dashboard before live-mode testing — without that, Stripe events never reach the function.
+
+---
+
+## 11. Generate Database Types
 
 From the repo root:
 
 ```bash
-supabase gen types typescript --linked --schema public > packages/shared/src/supabase/types.ts
+pnpm supabase gen types typescript --linked --schema public > packages/shared/src/supabase/types.ts
 ```
 
-This replaces the M1 placeholder in [packages/shared/src/supabase/types.ts](/home/scotton/dev/projects/dialtone/packages/shared/src/supabase/types.ts) with real generated types.
-
-That step is part of finishing M3 cleanly.
+This replaces the committed types with types generated against your linked cloud project. In practice, local types generated via `--local` are what live in the repo — they should match after a clean `db push`, so if the file diffs you likely have a drift between local migrations and what's applied on the cloud project.
 
 ---
 
-## 10. Verify The Setup
+## 12. Verify The Setup
 
 Run:
 
 ```bash
-pnpm check
-pnpm build
+pnpm ci:fast
+pnpm ci:full
 ```
 
 Then verify in the Supabase dashboard:
 
-- the public schema tables exist
-- `vector` extension is installed
-- RLS is enabled on the expected tables
-- `orders`, `order_items`, `order_item_modifiers`, and `reservations` are in `supabase_realtime`
+- the public schema tables exist (20 tables per `0001_initial.sql`)
+- `vector`, `citext`, `pgcrypto` extensions are installed
+- RLS is enabled on every tenant-scoped table
+- `orders`, `order_items`, `order_item_modifiers`, `reservations` are in `supabase_realtime`
+- `Edge Functions` tab lists all 8 deployed functions
+- `Authentication → Providers` shows email/password enabled
 
-At that point the project is ready for:
+Ready for:
 
-- seed data for Sui's Sushi
-- auth wiring
-- realtime kitchen work
-- admin CRUD against real tables
+- Vapi assistant wired to the Edge Functions URLs
+- Stripe webhook endpoint registered and test-mode payments flowing
+- Twilio A2P number provisioned and live SMS delivery
+- Cloudflare Workers deploy of the admin + kitchen apps (`.github/workflows/deploy.yml`)
 
 ---
 
-## Recommended Next Steps For DialTone
+## Recommended Next Steps
 
-After the project exists, M3 should proceed in this order:
+After the cloud project exists and `db push` + `fn:deploy` succeed:
 
-1. add `supabase/migrations/0001_initial.sql`
-2. run `supabase db push`
-3. enable realtime publications
-4. generate `packages/shared` database types
-5. seed one dev restaurant, one location, hours, and one staff user
+1. Register the `stripe_webhook` URL in the Stripe Dashboard and confirm test events arrive (`stripe listen --forward-to <edge-url>` for local bridging, direct endpoint for cloud).
+2. Wire the Vapi assistant to the 6 `vapi_*` Edge Function URLs.
+3. Onboard Twilio (A2P 10DLC registration is a 1–3 week lead time — start early).
+4. Run the M8 end-to-end demo checklist: [github/ISSUES/008-m8-end-to-end-demo.md](../github/ISSUES/008-m8-end-to-end-demo.md).
+5. Deploy the admin + kitchen apps to Cloudflare Workers via `.github/workflows/deploy.yml` (manual `workflow_dispatch` the first time, then auto-on-CI-pass).
 
 ---
 
 ## Security Notes
 
-- Use separate Supabase projects for dev, staging, and prod.
-- Keep `service_role` out of all client apps.
-- Treat `developer/dialtone-schema.sql` as authoritative unless and until migrations become the new single source of truth.
-- Do not test Vapi, Stripe, or Twilio against a future production project from local development.
+- Use separate Supabase projects for dev, staging, and prod. Never point dev code at a prod project.
+- Keep `service_role` out of all client apps — it is only consumed by Edge Functions via injected env, never `VITE_` vars.
+- Treat the committed `supabase/migrations/*.sql` as authoritative; `developer/dialtone-schema.sql` is the design-doc mirror and may drift during a feature branch.
+- Do not test Vapi, Stripe, or Twilio against a production Supabase project from local development. Use the dev project with Stripe/Twilio test-mode credentials.
+- When rotating Stripe/Twilio keys, rotate them in **both** `supabase/.env.local` (local dev) and the cloud project's function secrets (`pnpm supabase secrets set`).
