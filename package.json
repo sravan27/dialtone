@@ -33,8 +33,9 @@
     "fn:deploy": "supabase functions deploy",
     "deploy:admin": "pnpm --filter @dialtone/admin build && wrangler deploy --config apps/admin/wrangler.toml --env production",
     "deploy:kitchen": "pnpm --filter @dialtone/kitchen build && wrangler deploy --config apps/kitchen/wrangler.toml --env production",
+    "deploy:landing": "wrangler deploy --config landing/wrangler.toml",
     "deploy:fns": "supabase functions deploy",
-    "deploy:all": "pnpm deploy:admin && pnpm deploy:kitchen && pnpm deploy:fns"
+    "deploy:all": "pnpm deploy:admin && pnpm deploy:kitchen && pnpm deploy:landing && pnpm deploy:fns"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
