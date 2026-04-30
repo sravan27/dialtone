@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pricing · DialTone</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,500;0,9..144,700;1,9..144,500&family=JetBrains+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #1a1410;
+    --paper: #f5efe6;
+    --paper-warm: #ebe3d5;
+    --accent: #c8391a;
+    --accent-dark: #a02d14;
+    --muted: #6b5d4f;
+    --line: #2a211a;
+    --gold: #b89968;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: 'Instrument Sans', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "ss01", "ss02";
+  }
+
+  body {
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(26, 20, 16, 0.06) 1px, transparent 0);
+    background-size: 24px 24px;
+  }
+
+  .container {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 0 2rem;
+  }
+
+  /* NAV */
+  nav {
+    border-bottom: 1px solid var(--line);
+    padding: 1.25rem 0;
+    background: var(--paper);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  nav .container {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .logo {
+    font-family: 'Fraunces', serif;
+    font-weight: 700;
+    font-size: 1.5rem;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: baseline;
+    gap: 0.15rem;
+  }
+  .logo::before {
+    content: "●";
+    color: var(--accent);
+    font-size: 0.7em;
+    margin-right: 0.35rem;
+  }
+  .nav-links {
+    display: flex;
+    gap: 2.5rem;
+    font-size: 0.9rem;
+    font-weight: 500;
+  }
+  .nav-links a {
+    color: var(--ink);
+    text-decoration: none;
+    opacity: 0.7;
+    transition: opacity 0.2s;
+  }
+  .nav-links a:hover { opacity: 1; }
+  .nav-cta {
+    background: var(--ink);
+    color: var(--paper);
+    padding: 0.6rem 1.2rem;
+    border-radius: 2px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background 0.2s;
+  }
+  .nav-cta:hover { background: var(--accent); }
+
+  /* HERO */
+  .hero {
+    padding: 6rem 0 4rem;
+    border-bottom: 1px solid var(--line);
+    position: relative;
+  }
+  .hero::before {
+    content: "PRICING — EST. 2026";
+    position: absolute;
+    top: 2rem;
+    right: 2rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.2em;
+    color: var(--muted);
+  }
+  .hero-eyebrow {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    letter-spacing: 0.2em;
+    color: var(--accent);
+    margin-bottom: 1.5rem;
+    text-transform: uppercase;
+  }
+  .hero h1 {
+    font-family: 'Fraunces', serif;
+    font-weight: 300;
+    font-size: clamp(2.8rem, 6.5vw, 5.5rem);
+    line-height: 0.95;
+    letter-spacing: -0.035em;
+    margin-bottom: 2rem;
+    max-width: 14ch;
+  }
+  .hero h1 em {
+    font-style: italic;
+    font-weight: 500;
+    color: var(--accent);
+  }
+  .hero-sub {
+    font-size: 1.15rem;
+    line-height: 1.6;
+    color: var(--muted);
+    max-width: 52ch;
+    margin-bottom: 0.5rem;
+  }
+
+  /* TIERS */
+  .tiers {
+    padding: 5rem 0 3rem;
+  }
+  .tiers-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    border: 1px solid var(--line);
+    background: var(--paper);
+  }
+  .tier {
+    padding: 3rem 2.5rem;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  .tier.standard {
+    border-right: 1px solid var(--line);
+  }
+  .tier.pro {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .tier-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    margin-bottom: 1rem;
+    opacity: 0.6;
+  }
+  .tier.pro .tier-badge { color: var(--gold); opacity: 1; }
+  .tier-name {
+    font-family: 'Fraunces', serif;
+    font-weight: 500;
+    font-size: 2.5rem;
+    letter-spacing: -0.03em;
+    margin-bottom: 0.25rem;
+  }
+  .tier-tagline {
+    font-size: 0.95rem;
+    opacity: 0.7;
+    margin-bottom: 2rem;
+    font-style: italic;
+    font-family: 'Fraunces', serif;
+  }
+  .tier-price {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+    font-family: 'Fraunces', serif;
+  }
+  .tier-price .amount {
+    font-size: 4rem;
+    font-weight: 300;
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+  .tier-price .unit {
+    font-size: 0.95rem;
+    opacity: 0.7;
+    font-style: italic;
+  }
+  .tier-billing {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    letter-spacing: 0.05em;
+    opacity: 0.6;
+    margin-bottom: 2rem;
+  }
+  .tier-features {
+    list-style: none;
+    margin-bottom: 2.5rem;
+    flex-grow: 1;
+  }
+  .tier-features li {
+    padding: 0.7rem 0;
+    border-bottom: 1px solid rgba(26, 20, 16, 0.1);
+    font-size: 0.95rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+  .tier.pro .tier-features li {
+    border-bottom-color: rgba(245, 239, 230, 0.1);
+  }
+  .tier-features li::before {
+    content: "→";
+    color: var(--accent);
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+  .tier.pro .tier-features li::before {
+    color: var(--gold);
+  }
+  .tier-features strong {
+    font-weight: 600;
+  }
+  .tier-cta {
+    display: inline-block;
+    padding: 1rem 2rem;
+    text-decoration: none;
+    font-weight: 500;
+    font-size: 0.95rem;
+    letter-spacing: 0.02em;
+    text-align: center;
+    border: 1px solid currentColor;
+    transition: all 0.2s;
+    cursor: pointer;
+  }
+  .tier.standard .tier-cta {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--ink);
+  }
+  .tier.standard .tier-cta:hover {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .tier.pro .tier-cta {
+    background: var(--gold);
+    color: var(--ink);
+    border-color: var(--gold);
+  }
+  .tier.pro .tier-cta:hover {
+    background: var(--paper);
+    border-color: var(--paper);
+  }
+
+  /* ADD-ONS */
+  .addons {
+    padding: 5rem 0;
+    border-top: 1px solid var(--line);
+  }
+  .section-header {
+    margin-bottom: 3rem;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2rem;
+  }
+  .section-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    letter-spacing: 0.2em;
+    color: var(--accent);
+    text-transform: uppercase;
+  }
+  .section-title {
+    font-family: 'Fraunces', serif;
+    font-weight: 400;
+    font-size: clamp(2rem, 4vw, 3rem);
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+    max-width: 20ch;
+  }
+  .section-title em {
+    font-style: italic;
+    color: var(--accent);
+  }
+  .section-description {
+    max-width: 40ch;
+    color: var(--muted);
+    font-size: 0.95rem;
+    line-height: 1.6;
+  }
+  .addon-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+  }
+  .addon {
+    padding: 2rem;
+    border: 1px solid var(--line);
+    background: var(--paper-warm);
+    transition: transform 0.2s, background 0.2s;
+    position: relative;
+  }
+  .addon:hover {
+    transform: translate(-2px, -2px);
+    box-shadow: 4px 4px 0 var(--ink);
+    background: var(--paper);
+  }
+  .addon-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 1rem;
+  }
+  .addon-name {
+    font-family: 'Fraunces', serif;
+    font-size: 1.5rem;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+  .addon-price {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.85rem;
+    background: var(--ink);
+    color: var(--paper);
+    padding: 0.3rem 0.6rem;
+    white-space: nowrap;
+  }
+  .addon-description {
+    font-size: 0.9rem;
+    color: var(--muted);
+    line-height: 1.6;
+    margin-bottom: 1rem;
+  }
+  .addon-includes {
+    list-style: none;
+    font-size: 0.85rem;
+  }
+  .addon-includes li {
+    padding: 0.3rem 0;
+    color: var(--ink);
+  }
+  .addon-includes li::before {
+    content: "· ";
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  /* COMPARISON */
+  .compare {
+    padding: 5rem 0;
+    border-top: 1px solid var(--line);
+  }
+  .compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+  }
+  .compare-table thead th {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 1rem 1.5rem;
+    border-bottom: 2px solid var(--line);
+    text-align: left;
+  }
+  .compare-table thead th:nth-child(2),
+  .compare-table thead th:nth-child(3) {
+    text-align: center;
+    width: 22%;
+  }
+  .compare-table thead th:nth-child(3) {
+    color: var(--accent);
+  }
+  .compare-table tbody td {
+    padding: 1rem 1.5rem;
+    border-bottom: 1px solid rgba(26, 20, 16, 0.15);
+  }
+  .compare-table tbody td:nth-child(2),
+  .compare-table tbody td:nth-child(3) {
+    text-align: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.9rem;
+  }
+  .compare-table tbody tr:hover {
+    background: var(--paper-warm);
+  }
+  .check { color: var(--accent); font-weight: 700; font-size: 1.1rem; }
+  .pro-check { color: var(--gold); }
+  .dash { color: var(--muted); opacity: 0.4; }
+  .row-section td {
+    background: var(--paper-warm);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--ink);
+    padding: 0.6rem 1.5rem !important;
+  }
+
+  /* FAQ */
+  .faq {
+    padding: 5rem 0;
+    border-top: 1px solid var(--line);
+  }
+  .faq-list {
+    margin-top: 2rem;
+  }
+  details {
+    border-bottom: 1px solid var(--line);
+    padding: 1.5rem 0;
+  }
+  summary {
+    font-family: 'Fraunces', serif;
+    font-size: 1.25rem;
+    font-weight: 500;
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::after {
+    content: "+";
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.5rem;
+    color: var(--accent);
+    font-weight: 300;
+    transition: transform 0.2s;
+    flex-shrink: 0;
+  }
+  details[open] summary::after {
+    transform: rotate(45deg);
+  }
+  details p {
+    margin-top: 1rem;
+    color: var(--muted);
+    line-height: 1.7;
+    font-size: 0.95rem;
+    max-width: 70ch;
+  }
+
+  /* FOOTER CTA */
+  .final-cta {
+    padding: 6rem 0 5rem;
+    text-align: center;
+    border-top: 1px solid var(--line);
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .final-cta h2 {
+    font-family: 'Fraunces', serif;
+    font-weight: 300;
+    font-size: clamp(2.5rem, 5vw, 4rem);
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+    margin-bottom: 1rem;
+  }
+  .final-cta h2 em {
+    font-style: italic;
+    color: var(--gold);
+  }
+  .final-cta p {
+    color: rgba(245, 239, 230, 0.7);
+    font-size: 1.05rem;
+    margin-bottom: 2.5rem;
+  }
+  .final-cta .cta-btn {
+    display: inline-block;
+    background: var(--accent);
+    color: var(--paper);
+    padding: 1.1rem 2.5rem;
+    text-decoration: none;
+    font-weight: 500;
+    border: 2px solid var(--accent);
+    transition: all 0.2s;
+  }
+  .final-cta .cta-btn:hover {
+    background: transparent;
+  }
+
+  footer {
+    padding: 2.5rem 0 2rem;
+    background: var(--ink);
+    color: rgba(245, 239, 230, 0.5);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    letter-spacing: 0.12em;
+    border-top: 1px solid rgba(245, 239, 230, 0.1);
+  }
+  footer .footer-grid {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 0 2rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+  footer .attribution {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  footer .attribution .parent {
+    color: rgba(245, 239, 230, 0.35);
+    font-size: 0.68rem;
+  }
+  footer .attribution .parent a {
+    color: rgba(245, 239, 230, 0.55);
+    text-decoration: none;
+    border-bottom: 1px solid transparent;
+    transition: border-color 0.2s;
+  }
+  footer .attribution .parent a:hover {
+    border-bottom-color: var(--gold);
+    color: var(--gold);
+  }
+  footer .footer-links {
+    display: flex;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+  }
+  footer .footer-links a {
+    color: rgba(245, 239, 230, 0.6);
+    text-decoration: none;
+    transition: color 0.2s;
+  }
+  footer .footer-links a:hover {
+    color: var(--gold);
+  }
+
+  /* RESPONSIVE */
+  @media (max-width: 780px) {
+    .tiers-grid { grid-template-columns: 1fr; }
+    .tier.standard { border-right: none; border-bottom: 1px solid var(--line); }
+    .addon-grid { grid-template-columns: 1fr; }
+    .section-header { flex-direction: column; align-items: flex-start; }
+    .hero::before { display: none; }
+    .nav-links { display: none; }
+    .compare-table { font-size: 0.85rem; }
+    .compare-table thead th, .compare-table tbody td { padding: 0.75rem 0.5rem; }
+    footer .footer-grid { flex-direction: column; align-items: flex-start; gap: 1.25rem; }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="container">
+    <div class="logo">DialTone</div>
+    <div class="nav-links">
+      <a href="#">How it works</a>
+      <a href="#">For restaurants</a>
+      <a href="#" style="opacity:1;color:var(--accent);">Pricing</a>
+      <a href="#">Contact</a>
+    </div>
+    <a href="#" class="nav-cta">Start free trial</a>
+  </div>
+</nav>
+
+<section class="hero">
+  <div class="container">
+    <div class="hero-eyebrow">Simple pricing, per location — you win when you win</div>
+    <h1>Your phone <em>answered.</em><br>Your orders <em>captured.</em></h1>
+    <p class="hero-sub">DialTone answers every call, takes every order, and sends it straight to your kitchen. A low monthly base plus a small fee on every order we actually complete for you. No long-term contracts. Cancel anytime.</p>
+  </div>
+</section>
+
+<section class="tiers">
+  <div class="container">
+    <div class="tiers-grid">
+
+      <div class="tier standard">
+        <div class="tier-badge">Plan 01 · Standard</div>
+        <div class="tier-name">Standard</div>
+        <div class="tier-tagline">For single-location independents.</div>
+        <div class="tier-price">
+          <span class="amount">$79</span>
+          <span class="unit">/ mo · per location</span>
+        </div>
+        <div class="tier-billing">PLUS $0.75 PER COMPLETED PAID ORDER</div>
+        <ul class="tier-features">
+          <li><span><strong>First 50 orders every month</strong> included in your base</span></li>
+          <li><span>$0.75 per completed paid order after that</span></li>
+          <li><span>$0.25 per reservation <em>(v1.1)</em></span></li>
+          <li><span>1 concurrent call</span></li>
+          <li><span>Default AI voice &amp; agent personality</span></li>
+          <li><span>Menu sync &amp; order routing to your kitchen</span></li>
+          <li><span>Email support</span></li>
+          <li><span>14-day free trial</span></li>
+        </ul>
+        <a href="#" class="tier-cta">Start free trial</a>
+      </div>
+
+      <div class="tier pro">
+        <div class="tier-badge">Plan 02 · Pro</div>
+        <div class="tier-name">Pro</div>
+        <div class="tier-tagline">For multi-location &amp; high-volume.</div>
+        <div class="tier-price">
+          <span class="amount">$199</span>
+          <span class="unit">/ mo · per location</span>
+        </div>
+        <div class="tier-billing">PLUS $0.50 PER COMPLETED PAID ORDER</div>
+        <ul class="tier-features">
+          <li><span><strong>First 200 orders every month</strong> included in your base</span></li>
+          <li><span>$0.50 per completed paid order after that</span></li>
+          <li><span><strong>Reservations included</strong> <em>(v1.1)</em></span></li>
+          <li><span>Up to 5 concurrent calls</span></li>
+          <li><span>Custom voice &amp; branded agent personality</span></li>
+          <li><span>Multi-location management console</span></li>
+          <li><span>POS integration (Toast, Square, Clover)</span></li>
+          <li><span>Priority support &amp; dedicated onboarding</span></li>
+        </ul>
+        <a href="#" class="tier-cta">Talk to sales</a>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<section class="addons">
+  <div class="container">
+    <div class="section-header">
+      <div>
+        <div class="section-label">Add-Ons · Available on any plan</div>
+        <h2 class="section-title">Grow <em>when you're ready.</em></h2>
+      </div>
+      <p class="section-description">Skip them at launch. Add them when the data tells you it's time. Billed per location per month, alongside your plan.</p>
+    </div>
+    <div class="addon-grid">
+
+      <div class="addon">
+        <div class="addon-header">
+          <div class="addon-name">Analytics &amp; Statistics</div>
+          <div class="addon-price">+$49/mo</div>
+        </div>
+        <p class="addon-description">Know what's selling, when your phones ring, and which items get abandoned mid-order.</p>
+        <ul class="addon-includes">
+          <li>Call volume heatmaps by hour &amp; day</li>
+          <li>Order composition &amp; average ticket</li>
+          <li>Call recordings &amp; transcripts</li>
+          <li>Abandoned order analysis</li>
+          <li>CSV export</li>
+        </ul>
+      </div>
+
+      <div class="addon">
+        <div class="addon-header">
+          <div class="addon-name">Marketing</div>
+          <div class="addon-price">+$79/mo</div>
+        </div>
+        <p class="addon-description">Turn first-time callers into regulars. SMS campaigns, promotions, and loyalty tools built on your order data.</p>
+        <ul class="addon-includes">
+          <li>SMS campaigns to past callers</li>
+          <li>Promotional offers &amp; coupon codes</li>
+          <li>Birthday &amp; re-engagement flows</li>
+          <li>Loyalty points tracking</li>
+          <li>TCPA-compliant opt-in management</li>
+        </ul>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<section class="compare">
+  <div class="container">
+    <div class="section-header">
+      <div>
+        <div class="section-label">Compare · Feature by feature</div>
+        <h2 class="section-title">The <em>full rundown.</em></h2>
+      </div>
+      <p class="section-description">Everything in both plans, side by side. If something's not listed, just ask.</p>
+    </div>
+
+    <table class="compare-table">
+      <thead>
+        <tr>
+          <th>Feature</th>
+          <th>Standard</th>
+          <th>Pro</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="row-section"><td colspan="3">Voice ordering</td></tr>
+        <tr><td>Monthly base</td><td>$79 / location</td><td>$199 / location</td></tr>
+        <tr><td>Included orders / month</td><td>First 50</td><td>First 200</td></tr>
+        <tr><td>Per-order rate after included</td><td>$0.75</td><td>$0.50</td></tr>
+        <tr><td>Reservations <em>(v1.1)</em></td><td>$0.25 each</td><td>Included</td></tr>
+        <tr><td>Concurrent calls</td><td>1</td><td>Up to 5</td></tr>
+        <tr><td>Menu updates</td><td>Self-serve</td><td>Self-serve + assisted</td></tr>
+        <tr><td>Order routing to kitchen</td><td><span class="check">✓</span></td><td><span class="check pro-check">✓</span></td></tr>
+
+        <tr class="row-section"><td colspan="3">Customization</td></tr>
+        <tr><td>Default AI voice</td><td><span class="check">✓</span></td><td><span class="check pro-check">✓</span></td></tr>
+        <tr><td>Custom voice &amp; personality</td><td><span class="dash">—</span></td><td><span class="check pro-check">✓</span></td></tr>
+        <tr><td>Branded greeting &amp; script</td><td><span class="dash">—</span></td><td><span class="check pro-check">✓</span></td></tr>
+
+        <tr class="row-section"><td colspan="3">Scale &amp; operations</td></tr>
+        <tr><td>Multi-location management</td><td><span class="dash">—</span></td><td><span class="check pro-check">✓</span></td></tr>
+        <tr><td>POS integration</td><td><span class="dash">—</span></td><td>Toast · Square · Clover</td></tr>
+
+        <tr class="row-section"><td colspan="3">Support</td></tr>
+        <tr><td>Email support</td><td><span class="check">✓</span></td><td><span class="check pro-check">✓</span></td></tr>
+        <tr><td>Priority support SLA</td><td><span class="dash">—</span></td><td><span class="check pro-check">✓</span></td></tr>
+        <tr><td>Dedicated onboarding</td><td><span class="dash">—</span></td><td><span class="check pro-check">✓</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="faq">
+  <div class="container">
+    <div class="section-header">
+      <div>
+        <div class="section-label">FAQ · The questions we get most</div>
+        <h2 class="section-title">Before you <em>pick up.</em></h2>
+      </div>
+    </div>
+    <div class="faq-list">
+
+      <details open>
+        <summary>What counts as a "completed paid order"?</summary>
+        <p>A completed paid order is one where your customer called, placed an order through DialTone's voice agent, received a payment link via text, and successfully paid through Stripe. If the customer hangs up mid-order, doesn't pay, or the order fails for any reason, you don't get charged. You only pay for orders that actually make it to your kitchen.</p>
+      </details>
+
+      <details>
+        <summary>What if a customer calls but doesn't order anything?</summary>
+        <p>Free to you. DialTone handles menu questions, hours, directions, and general inquiries at no per-call cost. You only pay when we successfully convert a call into a paid order.</p>
+      </details>
+
+      <details>
+        <summary>Is there a setup fee or long-term contract?</summary>
+        <p>No setup fee, no contract. DialTone is month-to-month. You can cancel anytime and your service runs through the end of the current paid period.</p>
+      </details>
+
+      <details>
+        <summary>How does the free trial work?</summary>
+        <p>14 days free on the Standard plan, with a card required at signup. You won't be charged a base fee or per-order fees during the trial. If you cancel before day 15, you pay nothing. Pro plans start with a kickoff call and custom onboarding.</p>
+      </details>
+
+      <details>
+        <summary>What happens if a customer won't consent to SMS?</summary>
+        <p>DialTone needs to text the customer a Stripe payment link to complete the order, which means SMS consent is required for voice ordering. If a customer declines consent during the call, our agent politely offers to transfer them to your staff so you don't lose the order — it just won't be completed through DialTone.</p>
+      </details>
+
+      <details>
+        <summary>Do you handle text message consent for us?</summary>
+        <p>DialTone is 10DLC compliant as a platform, and we capture the customer's verbal consent during the call itself — no extra work from your staff. The restaurant is the legal sender of the SMS messages, and we help you meet your consent obligations by recording and time-stamping every opt-in.</p>
+      </details>
+
+      <details>
+        <summary>Can I switch between plans?</summary>
+        <p>Yes, any time. Upgrades take effect immediately and are prorated. Downgrades take effect at the start of your next billing period.</p>
+      </details>
+
+    </div>
+  </div>
+</section>
+
+<section class="final-cta">
+  <div class="container">
+    <h2>Never miss <em>another order.</em></h2>
+    <p>Start your 14-day free trial. No setup fees, no contract, cancel anytime.</p>
+    <a href="#" class="cta-btn">Start free trial →</a>
+  </div>
+</section>
+
+<footer>
+  <div class="footer-grid">
+    <div class="attribution">
+      <div>© 2026 DIALTONE · NASHVILLE, TN</div>
+      <div class="parent">A product of <a href="https://bytestreams.ai">ByteStreams LLC</a></div>
+    </div>
+    <div class="footer-links">
+      <a href="/terms">Terms</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/sms-terms">SMS Terms</a>
+      <a href="mailto:hello@bytestreams.ai">Contact</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

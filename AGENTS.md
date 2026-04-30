@@ -14,7 +14,8 @@ Key artifacts in the repo:
 - [apps/admin/](apps/admin/) — admin dashboard (M4: auth, role-aware routing, menu CRUD, hours, manual orders, order history)
 - [apps/kitchen/](apps/kitchen/) — kitchen tablet (M5: realtime board, sound alerts, optimistic state transitions)
 - [packages/shared/](packages/shared/) — Supabase browser client factory, generated types, utility helpers, and the voice module (`src/voice/`) imported by Edge Functions via relative `.ts` paths
-- [landing/](landing/) — marketing site (`index.html`, `privacy.html`) live at [dialtone.menu](https://dialtone.menu), served by Worker `dawn-pine-d058` and auto-deployed via `.github/workflows/deploy-landing.yml` when files under `landing/` change
+
+The marketing site at [dialtone.menu](https://dialtone.menu) is **not** in this repo — it lives in the sibling `dialtone_menu/` repo (Worker `dawn-pine-d058`) and is deployed independently. Do not add marketing pages, landing configs, or the `deploy:landing` script back here.
 
 Read the PRD and the four `developer/` docs before making substantive changes. They have been aligned once; keep them that way.
 
@@ -35,7 +36,7 @@ If these disagree, flag it before silently picking one.
 Frontend hosting is **Cloudflare Workers with Static Assets**, domain is **`dialtone.menu`**. The PRD, `developer/dialtone-tech-stack.md`, and `docs/project-status.md` are now aligned.
 
 - `dialtone.ai` was unavailable at registration, so the product is registered as `dialtone.menu`.
-- Coming-soon landing page is live at [dialtone.menu](https://dialtone.menu) on Cloudflare Workers.
+- Coming-soon landing page is live at [dialtone.menu](https://dialtone.menu) on Cloudflare Workers (source in the separate `dialtone_menu/` repo).
 - App subdomains `kitchen.dialtone.menu` and `admin.dialtone.menu` have `wrangler.toml` configs ready (`apps/admin/wrangler.toml`, `apps/kitchen/wrangler.toml`). Custom domain binding in the Cloudflare Workers dashboard and the first `deploy.yml` run are the remaining one-time setup steps.
 - Vercel was considered during tech-stack design and rejected — rationale retained in `developer/dialtone-tech-stack.md` under "What was considered and rejected."
 

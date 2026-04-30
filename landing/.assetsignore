@@ -1,4 +1,0 @@
-# Files in this directory that should NOT be deployed to the Worker
-# as public assets. Uses gitignore-style syntax.
-wrangler.toml
-.assetsignore

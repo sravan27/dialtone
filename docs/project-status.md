@@ -16,7 +16,7 @@
 - Completed: Tech stack rationale documented (`developer/dialtone-tech-stack.md`).
 - Completed: Vapi agent prompt + tool contracts documented (`developer/dialtone-vapi-prompt.md`).
 - Completed: Roadmap sequenced (`roadmap.md`) — MVP (M1–M8), v1.0 (M9–M11), v1.1 (M12).
-- Completed: Coming-soon landing page (`index.html`) — live at https://dialtone.menu, deployed to Cloudflare Workers.
+- Completed: Coming-soon landing page — live at https://dialtone.menu, deployed to Cloudflare Workers. Source now lives in the separate `dialtone_menu/` repo.
 - Completed: M1 scaffolding — pnpm workspace initialized with `apps/admin`, `apps/kitchen`, and `packages/shared`; both apps build successfully with React 19 + Vite + Tailwind baseline and Sentry initialization.
 - Completed: Shared package baseline — shared Supabase browser client factory, utility helpers, and placeholder database types scaffolded for replacement with generated Supabase types in M3.
 - Completed: M2 CI/CD foundation — ESLint (flat config, TypeScript + React plugins), Vitest with coverage-v8 and 85% gate, and `.github/workflows/ci.yml` with fast lane (lint + typecheck + unit) and full lane (coverage-gated) configured.
@@ -84,7 +84,7 @@ Step tracking convention in `Detailed Steps`:
 Frontend hosting is **Cloudflare Workers with Static Assets**, domain is **`dialtone.menu`**. PRD, `developer/dialtone-tech-stack.md`, and this file are now aligned — no outstanding discrepancy.
 
 - `dialtone.ai` was unavailable at registration, so the product is registered as `dialtone.menu`.
-- Coming-soon landing page is live at [dialtone.menu](https://dialtone.menu) on Cloudflare Workers.
+- Coming-soon landing page is live at [dialtone.menu](https://dialtone.menu) on Cloudflare Workers (source in the separate `dialtone_menu/` repo).
 - App subdomains `kitchen.dialtone.menu` and `admin.dialtone.menu` have `wrangler.toml` configs ready; custom domain binding in the Cloudflare Workers dashboard is a one-time step during M8 operational setup.
 - Vercel was considered during tech-stack design and rejected — rationale retained in `developer/dialtone-tech-stack.md` under "What was considered and rejected."
 

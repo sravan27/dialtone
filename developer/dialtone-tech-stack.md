@@ -186,7 +186,7 @@ Non-negotiable for anything touching real phone calls. When a customer's order f
 
 Two frontend apps deployed as separate Workers with Static Assets from the monorepo, routed to `kitchen.dialtone.menu` and `admin.dialtone.menu`. Static asset requests are free, compute only bills when used, and everything runs on Cloudflare's edge network that's already serving DNS for the domain.
 
-**Status:** the coming-soon landing page (`index.html`) is **live at [dialtone.menu](https://dialtone.menu)** on Cloudflare Workers as of Apr 19, 2026. The `kitchen.*` and `admin.*` subdomains are not yet provisioned — the app deploys stand up at M8 (end-to-end demo) per the milestone plan. Each app will bind its Worker to a Cloudflare Custom Domain (`kitchen.dialtone.menu`, `admin.dialtone.menu`); DNS records and TLS certs are issued automatically by Cloudflare since the zone is already on their DNS.
+**Status:** the coming-soon landing page is **live at [dialtone.menu](https://dialtone.menu)** on Cloudflare Workers as of Apr 19, 2026 (source now lives in the separate `dialtone_menu/` repo). The `kitchen.*` and `admin.*` subdomains are not yet provisioned — the app deploys stand up at M8 (end-to-end demo) per the milestone plan. Each app will bind its Worker to a Cloudflare Custom Domain (`kitchen.dialtone.menu`, `admin.dialtone.menu`); DNS records and TLS certs are issued automatically by Cloudflare since the zone is already on their DNS.
 
 **Domain note:** `dialtone.ai` was unavailable at registration, so the product uses `dialtone.menu`. This resolves the domain half of the historic PRD-vs-tech-stack discrepancy.
 
