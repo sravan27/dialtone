@@ -9,6 +9,11 @@
 -- .test TLD is IANA-reserved and safe for development.
 -- =====================================================================
 
+-- pgcrypto lives in the `extensions` schema on both local and cloud
+-- Supabase, but the seed runner's role on cloud has a stricter
+-- search_path than local. Qualify `crypt`/`gen_salt` explicitly so
+-- the seed works in both environments.
+
 -- =====================================================================
 -- AUTH USERS  (pre-confirmed so they can sign in immediately)
 -- =====================================================================
@@ -37,7 +42,7 @@ INSERT INTO auth.users (
     '00000000-0000-0000-0000-000000000000',
     'authenticated', 'authenticated',
     'owner@suissushi.test',
-    crypt('DevPassword1!', gen_salt('bf')),
+    extensions.crypt('DevPassword1!', extensions.gen_salt('bf')),
     now(),
     '{"provider":"email","providers":["email"]}'::jsonb,
     '{}'::jsonb,
@@ -50,7 +55,7 @@ INSERT INTO auth.users (
     '00000000-0000-0000-0000-000000000000',
     'authenticated', 'authenticated',
     'manager@suissushi.test',
-    crypt('DevPassword1!', gen_salt('bf')),
+    extensions.crypt('DevPassword1!', extensions.gen_salt('bf')),
     now(),
     '{"provider":"email","providers":["email"]}'::jsonb,
     '{}'::jsonb,
@@ -63,7 +68,7 @@ INSERT INTO auth.users (
     '00000000-0000-0000-0000-000000000000',
     'authenticated', 'authenticated',
     'staff@suissushi.test',
-    crypt('DevPassword1!', gen_salt('bf')),
+    extensions.crypt('DevPassword1!', extensions.gen_salt('bf')),
     now(),
     '{"provider":"email","providers":["email"]}'::jsonb,
     '{}'::jsonb,
@@ -76,7 +81,7 @@ INSERT INTO auth.users (
     '00000000-0000-0000-0000-000000000000',
     'authenticated', 'authenticated',
     'owner@rivalramen.test',
-    crypt('DevPassword1!', gen_salt('bf')),
+    extensions.crypt('DevPassword1!', extensions.gen_salt('bf')),
     now(),
     '{"provider":"email","providers":["email"]}'::jsonb,
     '{}'::jsonb,
@@ -135,7 +140,7 @@ VALUES
     'Sui''s Sushi',
     'suis-sushi',
     'America/Chicago',
-    '+15551110100',
+    '+16296001047',
     'warm_casual',
     true
   ),

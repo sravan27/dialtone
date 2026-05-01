@@ -32,7 +32,7 @@ async function accessTokenFor(email: string): Promise<string> {
 const FUNCTIONS_BASE =
   process.env['SUPABASE_FUNCTIONS_URL'] ?? 'http://127.0.0.1:54321/functions/v1';
 
-const SUIS_DESTINATION = '+15551110100';
+const SUIS_DESTINATION = '+16296001047';
 
 function uniqueId(tag: string): string {
   return `test-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -265,7 +265,7 @@ describe('admin_create_manual_order — card path', () => {
     expect(sms![0].direction).toBe('outbound');
     expect(sms![0].purpose).toBe('payment_link');
     expect(sms![0].body).toContain(`buy.stripe.test/pending/${json.order_id}`);
-    expect(sms![0].twilio_sid).toMatch(/^SM_mock_/);
+    expect(sms![0].twilio_sid).toMatch(/^TX_mock_/);
   });
 });
 

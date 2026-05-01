@@ -24,9 +24,9 @@
  *   4. Dispatch payment-link SMS via dispatchSms.
  *   5. Return order_id + payment_url.
  *
- * Stripe/Twilio mock modes flow through automatically when the
+ * Stripe/Telnyx mock modes flow through automatically when the
  * respective env keys are unset (see `_shared/stripe.ts` and
- * `_shared/twilio.ts`).
+ * `_shared/telnyx.ts`).
  */
 
 import { createClient } from '@supabase/supabase-js';

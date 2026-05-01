@@ -2,14 +2,14 @@
 
 All code for M8 is complete and tested against the local mock stack. This document covers the remaining operational steps to run the live end-to-end demo against real vendor accounts.
 
-The steps below are sequential but many of the vendor account tasks (Stripe, Twilio, Vapi) can be done in parallel. The A2P 10DLC registration (step 6) has the longest lead time — start it first.
+The steps below are sequential but many of the vendor account tasks (Stripe, Telnyx, Vapi) can be done in parallel. Telnyx 10DLC campaign registration (step 9) is the longest lead time — start it first.
 
 ---
 
 ## Prerequisites
 
 - Repo is on `chore/end-to-end` (or merged to `main`) and `pnpm ci:fast` is green
-- Access to: Supabase dashboard, Cloudflare dashboard, GitHub repository settings, Stripe dashboard, Twilio console, Vapi dashboard
+- Access to: Supabase dashboard, Cloudflare dashboard, GitHub repository settings, Stripe dashboard, Telnyx mission control, Vapi dashboard
 - `pnpm supabase` CLI available (`pnpm supabase --version` should print `2.x`)
 
 ---
@@ -72,11 +72,12 @@ Run once on the cloud project. These are never committed to the repo or injected
 
 ```bash
 pnpm supabase secrets set \
-  STRIPE_SECRET_KEY=sk_test_... \
+  STRIPE_SECRET_KEY=sk_live_... \
   STRIPE_WEBHOOK_SECRET=whsec_placeholder \
-  TWILIO_ACCOUNT_SID=AC... \
-  TWILIO_AUTH_TOKEN=... \
-  TWILIO_PHONE_NUMBER=+1...
+  TELNYX_API_KEY=KEY... \
+  TELNYX_FROM_NUMBER=+16296001047
+# Add TELNYX_MESSAGING_PROFILE_ID once the 10DLC campaign is approved
+# and a profile is registered — it will take precedence over TELNYX_FROM_NUMBER.
 ```
 
 `STRIPE_WEBHOOK_SECRET` is a placeholder until step 7 (Stripe webhook registration). Re-run `secrets set` after you have the real value.
@@ -179,18 +180,22 @@ where slug = 'suis-sushi';
 
 ---
 
-## 9. Provision Twilio phone number + A2P 10DLC
+## 9. Provision Telnyx phone number + 10DLC
 
-**Start this step as early as possible — A2P approval takes 1–3 weeks.**
+**Start this step as early as possible — 10DLC campaign approval is the longest pole.**
 
-In the Twilio console:
+The starting DID for Sui's Sushi is `+16296001047` (already set in `supabase/seed.sql`). Telnyx account vetting (Level 2) is complete.
 
-1. **Buy a phone number** — US long code (10DLC) with Voice and SMS capabilities. Set it as the `TWILIO_PHONE_NUMBER` secret (step 3 above).
-2. **Register A2P 10DLC brand** — Twilio console → Messaging → Regulatory Compliance → US A2P 10DLC → Register Brand. Fill in the business details for DialTone.
-3. **Register a campaign** — after brand approval, create a campaign with use case "Mixed" or "Notifications". Link the phone number to the campaign.
-4. **Configure Voice webhook** — in the Twilio console, set the phone number's incoming call webhook to the Vapi number (configured in step 10).
+In Telnyx Mission Control:
 
-For the demo before A2P approval, a Twilio trial number can send SMS to verified caller IDs only. This is sufficient for an internal demo; real customer SMS requires A2P approval.
+1. **Confirm the DID** — the number `+16296001047` should already be assigned to the account with SMS + Voice capabilities. Set it as the `TELNYX_FROM_NUMBER` secret (step 3 above).
+2. **Generate an API key** — Mission Control → Account → API Keys → Create. Set it as the `TELNYX_API_KEY` secret (step 3 above).
+3. **Register a 10DLC brand** — Mission Control → Messaging → 10DLC → Brands. Submit DialTone's business details. Brand vetting takes 1–3 business days.
+4. **Register a 10DLC campaign** — after brand approval, create a campaign (use case: "Mixed" or "Account Notifications"). Carrier review takes 1–2 business weeks.
+5. **Create a messaging profile** — Mission Control → Messaging → Messaging Profiles → Create. Attach the campaign and the DID to the profile. Copy the profile id and set it as the `TELNYX_MESSAGING_PROFILE_ID` secret. With this set, the Edge Function uses the profile (and its 10DLC compliance) and ignores `TELNYX_FROM_NUMBER`.
+6. **Wire voice routing** — create a SIP connection / outbound voice profile pointed at Vapi. Use the **IP** address Vapi documents, not `sip.telnyx.com` — Vapi returns 400 on the FQDN form. Assign the DID to the SIP connection so inbound calls hit Vapi.
+
+For the demo before 10DLC campaign approval, the DID can send SMS to verified phone numbers only (Telnyx requires destination verification on unregistered traffic). This is sufficient for an internal demo; real customer SMS requires the campaign to be approved.
 
 ---
 
@@ -207,13 +212,13 @@ In the [Vapi dashboard](https://dashboard.vapi.ai):
    - `finalize_order` → `.../vapi_finalize_order`
    - (reservation and KB tools are stubs for now — can point to `vapi_call_start` as a placeholder)
 4. Set TTS to ElevenLabs (recommended voice: Rachel or similar warm/natural voice).
-5. Assign the Twilio phone number to the assistant under **Phone Numbers**.
+5. Assign the Telnyx DID (`+16296001047`) to the assistant under **Phone Numbers** (BYO carrier / SIP-trunk path; the SIP connection from step 9.6 routes inbound traffic to Vapi).
 
-Update the `restaurants` row with the Vapi phone number:
+The seed already sets `restaurants.phone_number = '+16296001047'` for `suis-sushi`. If a different DID is later assigned, update with:
 
 ```sql
 update restaurants
-set phone_number = '+1...'  -- the Twilio number assigned to the Vapi assistant
+set phone_number = '+1...'  -- the Telnyx DID assigned to the Vapi assistant
 where slug = 'suis-sushi';
 ```
 
@@ -223,7 +228,7 @@ where slug = 'suis-sushi';
 
 With everything wired, run the full path:
 
-1. Call the Twilio number from a real phone.
+1. Call the Telnyx number (`+16296001047`) from a real phone.
 2. Agent greets: *"Hi, welcome to Sui's Sushi…"*
 3. Order an item — e.g. *"I'd like a California Roll."*
 4. Agent reads back the order and total, asks to confirm.
@@ -253,13 +258,13 @@ With everything wired, run the full path:
 All items below must be checked before M8 is marked fully complete:
 
 - [ ] Cloud Supabase project provisioned; all 6 migrations applied; seed data present
-- [ ] All Edge Function secrets set (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TWILIO_*`)
+- [ ] All Edge Function secrets set (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TELNYX_API_KEY`, `TELNYX_FROM_NUMBER` and/or `TELNYX_MESSAGING_PROFILE_ID`)
 - [ ] GitHub Actions secrets set (6 values)
 - [ ] `deploy.yml` workflow ran green; admin + kitchen + Edge Functions all deployed
 - [ ] `admin.dialtone.menu` and `kitchen.dialtone.menu` load over HTTPS with valid TLS
 - [ ] Stripe webhook registered; `STRIPE_WEBHOOK_SECRET` updated and functions re-deployed
 - [ ] Stripe Connect platform account active; Sui's Sushi connected account wired
-- [ ] Twilio phone number provisioned; A2P 10DLC registration submitted
+- [ ] Telnyx DID provisioned (`+16296001047`); 10DLC brand + campaign submitted; messaging profile created and attached
 - [ ] Vapi assistant created; all tool webhooks pointing to cloud Edge Function URLs; phone number assigned
 - [ ] Full demo path executed end-to-end (voice → order → SMS → Stripe payment → kitchen board)
 - [ ] All three failure modes validated (abandoned, declined, replay)

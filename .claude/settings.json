@@ -8,7 +8,8 @@
       "Bash(pnpm test:integration)",
       "Bash(pnpm ci:fast)",
       "Bash(pnpm ci:full)",
-      "Bash(curl -s -o /dev/null -w \"%{http_code}\" -X POST http://127.0.0.1:54321/functions/v1/vapi_call_start -H \"content-type: application/json\" -d '{}')"
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" -X POST http://127.0.0.1:54321/functions/v1/vapi_call_start -H \"content-type: application/json\" -d '{}')",
+      "WebFetch(domain:developers.telnyx.com)"
     ]
   }
 }

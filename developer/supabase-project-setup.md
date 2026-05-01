@@ -1,6 +1,6 @@
 # DialTone — Supabase Project Setup
 
-This guide covers bringing up a **cloud** Supabase project for DialTone. M1–M7 all ran against the local Supabase stack (`pnpm supabase start` + Docker); the cloud project is needed for **M8** (end-to-end demo), where Vapi / Stripe / Twilio webhooks require publicly reachable Edge Function URLs. See [github/ISSUES/008-m8-end-to-end-demo.md](../github/ISSUES/008-m8-end-to-end-demo.md) for the full M8 operational checklist.
+This guide covers bringing up a **cloud** Supabase project for DialTone. M1–M7 all ran against the local Supabase stack (`pnpm supabase start` + Docker); the cloud project is needed for **M8** (end-to-end demo), where Vapi / Stripe / Telnyx webhooks require publicly reachable Edge Function URLs. See [github/ISSUES/008-m8-end-to-end-demo.md](../github/ISSUES/008-m8-end-to-end-demo.md) for the full M8 operational checklist.
 
 Assumption: you already have a Supabase account. These steps start at project creation, not sign-up.
 
@@ -16,7 +16,7 @@ Create a **dev** Supabase project for DialTone and link this repo to it so the M
 - seed the two-tenant fixture data (Sui's Sushi + Rival Ramen)
 - regenerate typed database bindings for `packages/shared`
 - wire the frontend env vars for `apps/admin` and `apps/kitchen`
-- wire the Edge Function secrets (Stripe, Twilio) via `supabase/.env.local` for local/dev and project secrets for cloud
+- wire the Edge Function secrets (Stripe, Telnyx) via `supabase/.env.local` for local/dev and project secrets for cloud
 
 Frontend deployment (Cloudflare Workers) is a separate track — see `apps/admin/wrangler.toml`, `apps/kitchen/wrangler.toml`, and `.github/workflows/deploy.yml`.
 
@@ -199,38 +199,36 @@ For the Cloudflare Workers production deploy, set the same three `VITE_*` vars i
 
 ## 9. Wire Edge Function Secrets
 
-Edge Functions need non-Supabase secrets for Stripe and Twilio. For **local dev**, put them in `supabase/.env.local` (gitignored):
+Edge Functions need non-Supabase secrets for Stripe and Telnyx. For **local dev**, put them in `supabase/.env.local` (gitignored):
 
 ```bash
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 
-TWILIO_ACCOUNT_SID=AC...
-TWILIO_AUTH_TOKEN=...
-# Use ONE of the following two — messaging service wins if both are set.
-# TWILIO_MESSAGING_SERVICE_SID is required for US A2P 10DLC compliance.
-TWILIO_MESSAGING_SERVICE_SID=MG...
-# TWILIO_PHONE_NUMBER=+1...     # fallback for test / non-US numbers only
+TELNYX_API_KEY=KEY...
+# Use ONE of the following two — messaging profile wins if both are set.
+# TELNYX_MESSAGING_PROFILE_ID is required for US 10DLC compliance.
+TELNYX_MESSAGING_PROFILE_ID=...
+# TELNYX_FROM_NUMBER=+16296001047   # fallback for pre-10DLC / test sends
 ```
 
 Then `pnpm supabase functions serve --env-file supabase/.env.local --no-verify-jwt` for local testing.
 
-When any of these is **unset**, `_shared/stripe.ts` and `_shared/twilio.ts` fall through to deterministic mock mode — intentional so the local stack runs end-to-end without vendor accounts. See AGENTS.md → Conventions. The hardening knobs `STRIPE_MOCK_MODE=never` / `TWILIO_MOCK_MODE=never` turn mock mode off.
+When any of these is **unset**, `_shared/stripe.ts` and `_shared/telnyx.ts` fall through to deterministic mock mode — intentional so the local stack runs end-to-end without vendor accounts. See AGENTS.md → Conventions. The hardening knobs `STRIPE_MOCK_MODE=never` / `TELNYX_MOCK_MODE=never` turn mock mode off.
 
 For the **cloud project**, set the same keys as function secrets:
 
 ```bash
 pnpm supabase secrets set \
-  STRIPE_SECRET_KEY=sk_test_... \
+  STRIPE_SECRET_KEY=sk_live_... \
   STRIPE_WEBHOOK_SECRET=whsec_... \
-  TWILIO_ACCOUNT_SID=AC... \
-  TWILIO_AUTH_TOKEN=... \
-  TWILIO_MESSAGING_SERVICE_SID=MG... \
+  TELNYX_API_KEY=KEY... \
+  TELNYX_MESSAGING_PROFILE_ID=... \
   STRIPE_MOCK_MODE=never \
-  TWILIO_MOCK_MODE=never
+  TELNYX_MOCK_MODE=never
 ```
 
-(Use `TWILIO_PHONE_NUMBER=+1...` instead of `TWILIO_MESSAGING_SERVICE_SID` only if you're sending from a single number — not recommended for US production, which requires A2P 10DLC via a messaging service.)
+(Use `TELNYX_FROM_NUMBER=+1...` instead of `TELNYX_MESSAGING_PROFILE_ID` only if you're sending from a single DID — not recommended for US production, which requires 10DLC via a messaging profile.)
 
 `STRIPE_WEBHOOK_SECRET` comes from either:
 
@@ -298,7 +296,7 @@ Ready for:
 
 - Vapi assistant wired to the Edge Functions URLs
 - Stripe webhook endpoint registered and test-mode payments flowing
-- Twilio A2P number provisioned and live SMS delivery
+- Telnyx number with 10DLC-registered messaging profile and live SMS delivery
 - Cloudflare Workers deploy of the admin + kitchen apps (`.github/workflows/deploy.yml`)
 
 ---
@@ -309,7 +307,7 @@ After the cloud project exists and `db push` + `fn:deploy` succeed:
 
 1. Register the `stripe_webhook` URL in the Stripe Dashboard and confirm test events arrive (`stripe listen --forward-to <edge-url>` for local bridging, direct endpoint for cloud).
 2. Wire the Vapi assistant to the 6 `vapi_*` Edge Function URLs.
-3. Onboard Twilio (A2P 10DLC registration is a 1–3 week lead time — start early).
+3. Onboard Telnyx (10DLC brand + campaign + messaging profile registration is the longest lead time — start early).
 4. Run the M8 end-to-end demo checklist: [github/ISSUES/008-m8-end-to-end-demo.md](../github/ISSUES/008-m8-end-to-end-demo.md).
 5. Deploy the admin + kitchen apps to Cloudflare Workers via `.github/workflows/deploy.yml` (manual `workflow_dispatch` the first time, then auto-on-CI-pass).
 
@@ -320,5 +318,5 @@ After the cloud project exists and `db push` + `fn:deploy` succeed:
 - Use separate Supabase projects for dev, staging, and prod. Never point dev code at a prod project.
 - Keep `service_role` out of all client apps — it is only consumed by Edge Functions via injected env, never `VITE_` vars.
 - Treat the committed `supabase/migrations/*.sql` as authoritative; `developer/dialtone-schema.sql` is the design-doc mirror and may drift during a feature branch.
-- Do not test Vapi, Stripe, or Twilio against a production Supabase project from local development. Use the dev project with Stripe/Twilio test-mode credentials.
-- When rotating Stripe/Twilio keys, rotate them in **both** `supabase/.env.local` (local dev) and the cloud project's function secrets (`pnpm supabase secrets set`).
+- Do not test Vapi, Stripe, or Telnyx against a production Supabase project from local development. Use the dev project with Stripe test-mode credentials and a Telnyx test-only DID.
+- When rotating Stripe/Telnyx keys, rotate them in **both** `supabase/.env.local` (local dev) and the cloud project's function secrets (`pnpm supabase secrets set`).

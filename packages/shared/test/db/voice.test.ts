@@ -17,7 +17,7 @@ import {
 } from './helpers';
 
 const FUNCTIONS_BASE = process.env['SUPABASE_FUNCTIONS_URL'] ?? 'http://127.0.0.1:54321/functions/v1';
-const SUIS_DESTINATION = '+15551110100';
+const SUIS_DESTINATION = '+16296001047';
 
 function uniqueCallId(tag: string): string {
   return `test-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

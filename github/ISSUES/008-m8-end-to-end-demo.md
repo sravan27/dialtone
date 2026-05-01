@@ -8,7 +8,7 @@
 
 Deliver the deployment infrastructure for the full production stack and validate the complete ordering path end-to-end: inbound voice call → voice agent takes order → Stripe Checkout Session created → SMS payment link sent → customer pays → webhook flips order to `paid` → order appears on kitchen board in real time.
 
-M7 delivered all the business logic running against mock Stripe + Twilio. M8 wires it to live vendor accounts, deploys the frontend apps and Edge Functions to production, and validates the path under realistic conditions.
+M7 delivered all the business logic running against mock Stripe + SMS provider. The SMS provider was swapped from Twilio to Telnyx on May 1, 2026. M8 wires it to live vendor accounts, deploys the frontend apps and Edge Functions to production, and validates the path under realistic conditions.
 
 ## Changes
 
@@ -36,14 +36,14 @@ M7 delivered all the business logic running against mock Stripe + Twilio. M8 wir
 | `SUPABASE_PROJECT_REF` | Cloud project reference slug |
 
 Edge Function secrets are set once in the Supabase dashboard via `supabase secrets set`, never in CI:
-`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`
+`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TELNYX_API_KEY`, `TELNYX_FROM_NUMBER` and/or `TELNYX_MESSAGING_PROFILE_ID`
 
 ## Operational setup (one-time, human steps)
 
 1. **Provision cloud Supabase project** — create project in Supabase dashboard, run `pnpm supabase link --project-ref <ref>`, then `pnpm supabase db push` to apply all migrations.
-2. **Set Edge Function secrets** — `pnpm supabase secrets set STRIPE_SECRET_KEY=sk_test_... STRIPE_WEBHOOK_SECRET=whsec_... TWILIO_ACCOUNT_SID=... TWILIO_AUTH_TOKEN=... TWILIO_PHONE_NUMBER=+1...`
-3. **Stripe Connect** — activate platform account; onboard Sui's Sushi as a test-mode connected account.
-4. **Twilio** — provision phone number; register A2P 10DLC brand + campaign (or use trial number for demo).
+2. **Set Edge Function secrets** — `pnpm supabase secrets set STRIPE_SECRET_KEY=sk_live_... STRIPE_WEBHOOK_SECRET=whsec_... TELNYX_API_KEY=KEY... TELNYX_FROM_NUMBER=+16296001047`. Add `TELNYX_MESSAGING_PROFILE_ID=...` once the 10DLC campaign is approved.
+3. **Stripe Connect** — activate platform account; onboard Sui's Sushi as a connected account (Stripe is vetted/live as of May 1, 2026).
+4. **Telnyx** — DID `+16296001047` is provisioned; register 10DLC brand + campaign + messaging profile (campaign approval is the long lead time).
 5. **Vapi assistant** — create assistant in Vapi dashboard: set `serverUrl` to `https://<project-ref>.supabase.co/functions/v1/vapi_call_start`; add tool definitions matching `packages/shared/src/voice/tools.ts`.
 6. **Cloudflare custom domains** — in the Workers dashboard, bind `admin.dialtone.menu` to `dialtone-admin` and `kitchen.dialtone.menu` to `dialtone-kitchen`. Cloudflare issues TLS certs automatically since the zone is already on Cloudflare DNS.
 7. **Seed cloud project** — insert a production restaurant row + owner staff user, or run `pnpm supabase db reset --linked` to apply seed data (Sui's Sushi demo).
@@ -53,7 +53,7 @@ Edge Function secrets are set once in the Supabase dashboard via `supabase secre
 
 ## Demo script
 
-1. Call the Twilio number from any phone.
+1. Call the Telnyx number (`+16296001047`) from any phone.
 2. Agent greets: "Hi, welcome to Sui's Sushi…"
 3. Order a California Roll + any modifier.
 4. Agent reads back the order and total, asks to confirm.
