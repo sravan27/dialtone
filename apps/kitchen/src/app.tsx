@@ -15,6 +15,10 @@ import {
 } from './lib/board';
 import { supabase } from './lib/supabase';
 
+// Session type inferred from the supabase client to avoid taking a
+// direct @supabase/supabase-js dependency in this app.
+type Session = Awaited<ReturnType<typeof supabase.auth.getSession>>['data']['session'];
+
 type Order = Database['public']['Tables']['orders']['Row'];
 type OrderItem = Database['public']['Tables']['order_items']['Row'];
 type StaffRole = Database['public']['Enums']['staff_role'];
@@ -111,9 +115,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, session) => {
+    // Bootstrap from getSession() so a restored session that fails to
+    // emit INITIAL_SESSION still flips authLoading off. Handler is
+    // idempotent — a redundant INITIAL_SESSION fire is harmless.
+    const handleSession = async (session: Session | null): Promise<void> => {
       setAuthLoading(true);
 
       if (!session?.user) {
@@ -125,6 +130,16 @@ export function App() {
       setUser({ id: session.user.id, email: session.user.email ?? null });
       await loadStaffAccess(session.user.id);
       setAuthLoading(false);
+    };
+
+    void supabase.auth.getSession().then(({ data: { session } }) => {
+      void handleSession(session);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      void handleSession(session);
     });
 
     return () => subscription.unsubscribe();

@@ -82,19 +82,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Keep state in sync with auth events, including INITIAL_SESSION on mount.
+    // Keep state in sync with auth events. We can't rely solely on
+    // onAuthStateChange firing INITIAL_SESSION on mount — in some
+    // browser/SDK combinations a restored session never produces an
+    // event, leaving `loading` stuck at true. Bootstrap from
+    // getSession() once, then subscribe for future changes. The handler
+    // is idempotent so a redundant INITIAL_SESSION fire is harmless.
+    const handleSession = async (s: Session | null): Promise<void> => {
+      setSession(s);
+      setUser(s?.user ?? null);
+      if (s?.user) {
+        await loadRestaurantContext(s.user.id);
+      } else {
+        setRestaurant(null);
+        setLocation(null);
+        setStaffRole(null);
+      }
+      setLoading(false);
+    };
+
+    void supabase.auth.getSession().then(({ data: { session: s } }) => {
+      void handleSession(s);
+    });
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (_event, s) => {
-        setSession(s);
-        setUser(s?.user ?? null);
-        if (s?.user) {
-          await loadRestaurantContext(s.user.id);
-        } else {
-          setRestaurant(null);
-          setLocation(null);
-          setStaffRole(null);
-        }
-        setLoading(false);
+      (_event, s) => {
+        void handleSession(s);
       },
     );
 
