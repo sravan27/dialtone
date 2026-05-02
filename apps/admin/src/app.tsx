@@ -8,6 +8,7 @@ import { MenuPage } from './pages/menu/menu-page';
 import { HoursPage } from './pages/hours/hours-page';
 import { OrdersPage } from './pages/orders/orders-page';
 import { NewOrderPage } from './pages/orders/new-order-page';
+import { OrderResultPage } from './pages/orders/order-result-page';
 import { PaymentsSettingsPage } from './pages/settings/payments-page';
 
 /**
@@ -71,6 +72,15 @@ function AppRoutes() {
           </PublicRoute>
         }
       />
+      {/*
+        Customer-facing Stripe Checkout landing pages. Public — the
+        customer paying via SMS link has no admin session. Branding is
+        loaded via the get_restaurant_branding RPC keyed by order_id.
+        Both routes ride above the ProtectedRoute wrapper so they don't
+        bounce to /sign-in.
+      */}
+      <Route path="/orders/:id/paid" element={<OrderResultPage kind="paid" />} />
+      <Route path="/orders/:id/cancel" element={<OrderResultPage kind="cancel" />} />
 
       {/* Protected */}
       <Route

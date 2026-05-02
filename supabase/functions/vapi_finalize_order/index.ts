@@ -142,7 +142,10 @@ Deno.serve(async (req) => {
       .eq('id', state.restaurant_id)
       .single();
 
-    const publicBaseUrl = optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://dialtone.menu';
+    // See comment in admin_create_manual_order — landing pages live in
+    // the admin app at admin.dialtone.menu, NOT the marketing site.
+    const publicBaseUrl =
+      optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
 
     const checkout = await createCheckoutSession({
       restaurant_id: state.restaurant_id,

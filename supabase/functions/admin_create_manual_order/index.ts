@@ -212,7 +212,15 @@ Deno.serve(async (req) => {
       .eq('id', body.restaurant_id)
       .single();
 
-    const publicBaseUrl = optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://dialtone.menu';
+    // The post-payment landing pages (`/orders/:id/paid` + `/cancel`)
+    // live in the admin app, served from admin.dialtone.menu — they
+    // need to be public so customers without an admin session can land
+    // on them after Stripe Checkout, but the routes belong to the
+    // admin Vite bundle (NOT the marketing site at dialtone.menu,
+    // which has no /orders/... routes). Default reflects that. Set
+    // DIALTONE_PUBLIC_BASE_URL to override (e.g. for staging).
+    const publicBaseUrl =
+      optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
 
     const checkout = await createCheckoutSession({
       restaurant_id: body.restaurant_id,
