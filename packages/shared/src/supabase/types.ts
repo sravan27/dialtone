@@ -7,10 +7,30 @@ export type Json =
   | Json[]
 
 export type Database = {
-  // Allows to automatically instantiate createClient with right options
-  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
-  __InternalSupabase: {
-    PostgrestVersion: "14.5"
+  graphql_public: {
+    Tables: {
+      [_ in never]: never
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      graphql: {
+        Args: {
+          extensions?: Json
+          operationName?: string
+          query?: string
+          variables?: Json
+        }
+        Returns: Json
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
   }
   public: {
     Tables: {
@@ -1061,13 +1081,19 @@ export type Database = {
       restaurants: {
         Row: {
           created_at: string
+          display_name: string | null
+          font: string | null
           id: string
           is_active: boolean
+          logo_url: string | null
           name: string
           phone_number: string | null
+          primary_color: string | null
+          secondary_color: string | null
           slug: string
           stripe_account_id: string | null
           stripe_onboarding_complete: boolean
+          tagline: string | null
           timezone: string
           updated_at: string
           voice_agent_greeting: string | null
@@ -1075,13 +1101,19 @@ export type Database = {
         }
         Insert: {
           created_at?: string
+          display_name?: string | null
+          font?: string | null
           id?: string
           is_active?: boolean
+          logo_url?: string | null
           name: string
           phone_number?: string | null
+          primary_color?: string | null
+          secondary_color?: string | null
           slug: string
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
+          tagline?: string | null
           timezone?: string
           updated_at?: string
           voice_agent_greeting?: string | null
@@ -1089,13 +1121,19 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          display_name?: string | null
+          font?: string | null
           id?: string
           is_active?: boolean
+          logo_url?: string | null
           name?: string
           phone_number?: string | null
+          primary_color?: string | null
+          secondary_color?: string | null
           slug?: string
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
+          tagline?: string | null
           timezone?: string
           updated_at?: string
           voice_agent_greeting?: string | null
@@ -1341,6 +1379,19 @@ export type Database = {
         }
         Returns: string
       }
+      get_restaurant_branding: {
+        Args: { p_order_id: string }
+        Returns: {
+          display_name: string
+          font: string
+          logo_url: string
+          name: string
+          primary_color: string
+          restaurant_id: string
+          secondary_color: string
+          tagline: string
+        }[]
+      }
       user_owned_restaurant_ids: { Args: never; Returns: string[] }
       user_restaurant_ids: { Args: never; Returns: string[] }
     }
@@ -1508,6 +1559,9 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
+  graphql_public: {
+    Enums: {},
+  },
   public: {
     Enums: {
       fulfillment_type: ["pickup", "delivery"],
@@ -1555,3 +1609,4 @@ export const Constants = {
     },
   },
 } as const
+

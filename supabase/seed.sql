@@ -154,6 +154,18 @@ VALUES
     true
   );
 
+-- Sui's Sushi gets demo branding so customer-facing pages
+-- (post-payment success / cancel) render with restaurant identity
+-- end-to-end. Rival Ramen intentionally keeps all branding fields null
+-- so the render-side fallback path (system font, neutral palette,
+-- restaurants.name as display) stays exercised.
+UPDATE restaurants
+SET primary_color   = '#8B0000',
+    secondary_color = '#F5C14A',
+    font            = 'Playfair Display',
+    tagline         = 'Fresh sushi, made to order.'
+WHERE id = '11111111-1111-1111-1111-111111111111';
+
 
 -- =====================================================================
 -- LOCATIONS
