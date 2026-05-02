@@ -1,13 +1,26 @@
 /**
  * Tiny HTTP helpers. Edge Functions accept POST JSON and respond with
- * JSON envelopes the agent consumes. CORS-free because Vapi talks to us
- * server-to-server, not from a browser.
+ * JSON envelopes the caller consumes.
+ *
+ * Most endpoints are called server-to-server (Vapi, Stripe webhooks) and
+ * don't need CORS. `admin_create_manual_order` is called from the admin
+ * SPA in a browser, which DOES need CORS preflight handling. We attach
+ * permissive CORS headers to every response — harmless on server-to-
+ * server callers, required for the browser case.
  */
+
+const corsHeaders: Record<string, string> = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'POST, OPTIONS',
+  'access-control-allow-headers':
+    'authorization, x-client-info, apikey, content-type',
+  'access-control-max-age': '86400',
+};
 
 export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...corsHeaders },
   });
 }
 
@@ -35,6 +48,18 @@ export function serverError(code: string, cause?: unknown): Response {
 
 export function notFound(message: string): Response {
   return jsonResponse({ status: 'not_found', message }, 404);
+}
+
+/**
+ * If the request is a CORS preflight (OPTIONS), return a 204 with the
+ * CORS headers so the browser allows the subsequent POST. Returns null
+ * otherwise so the caller proceeds with normal handling.
+ */
+export function handlePreflight(req: Request): Response | null {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+  return null;
 }
 
 export async function readJson<T>(req: Request): Promise<T> {

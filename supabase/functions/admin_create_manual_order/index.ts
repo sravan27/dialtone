@@ -35,7 +35,13 @@ import { z } from 'zod';
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
 import { optionalEnv, requireEnv } from '../_shared/env.ts';
-import { badRequest, jsonResponse, readJson, serverError } from '../_shared/http.ts';
+import {
+  badRequest,
+  handlePreflight,
+  jsonResponse,
+  readJson,
+  serverError,
+} from '../_shared/http.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { createCheckoutSession } from '../_shared/stripe.ts';
 import { dispatchSms } from '../_shared/sms.ts';
@@ -83,6 +89,8 @@ const RequestSchema = z.object({
 });
 
 Deno.serve(async (req) => {
+  const preflight = handlePreflight(req);
+  if (preflight) return preflight;
   try {
     const parsed = RequestSchema.safeParse(await readJson(req));
     if (!parsed.success) return badRequest('Invalid payload', parsed.error.flatten());
