@@ -257,14 +257,74 @@ With everything wired, run the full path:
 
 All items below must be checked before M8 is marked fully complete:
 
-- [ ] Cloud Supabase project provisioned; all 6 migrations applied; seed data present
-- [ ] All Edge Function secrets set (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TELNYX_API_KEY`, `TELNYX_FROM_NUMBER` and/or `TELNYX_MESSAGING_PROFILE_ID`)
-- [ ] GitHub Actions secrets set (6 values)
-- [ ] `deploy.yml` workflow ran green; admin + kitchen + Edge Functions all deployed
-- [ ] `admin.dialtone.menu` and `kitchen.dialtone.menu` load over HTTPS with valid TLS
-- [ ] Stripe webhook registered; `STRIPE_WEBHOOK_SECRET` updated and functions re-deployed
-- [ ] Stripe Connect platform account active; Sui's Sushi connected account wired
-- [ ] Telnyx DID provisioned (`+16296001047`); 10DLC brand + campaign submitted; messaging profile created and attached
-- [ ] Vapi assistant created; all tool webhooks pointing to cloud Edge Function URLs; phone number assigned
-- [ ] Full demo path executed end-to-end (voice → order → SMS → Stripe payment → kitchen board)
+- [x] Cloud Supabase project provisioned; all 6 migrations applied; seed data present (project `klzznfagrtormretqsgb`)
+- [x] All Edge Function secrets set (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TELNYX_API_KEY`, `TELNYX_FROM_NUMBER`)
+- [x] GitHub Actions secrets set (6 values)
+- [x] `deploy.yml` workflow ran green; admin + kitchen + Edge Functions all deployed
+- [x] `admin.dialtone.menu` and `kitchen.dialtone.menu` load over HTTPS with valid TLS
+- [x] Stripe webhook registered; `STRIPE_WEBHOOK_SECRET` set and functions re-deployed
+- [x] Stripe Connect platform account active; Sui's Sushi connected account wired (`<stripe-connected-account-id>`)
+- [x] Telnyx DID `+16296001047` provisioned and Active; 10DLC brand verified (`<telnyx-tcr-brand-id>`); campaign Active (`<telnyx-tcr-campaign-id>`); messaging profile created and attached
+- [ ] Vapi assistant created; all tool webhooks pointing to cloud Edge Function URLs; phone number assigned (deferred — see Path B note below)
+- [x] **Path A demo** executed end-to-end: admin order → Telnyx SMS → Stripe Checkout → webhook → kitchen Realtime board update → tap-advance flow
+- [ ] Full **voice** demo path (Vapi inbound call → order → SMS → kitchen) — deferred to Path B fast-follow
 - [ ] All three failure modes validated (abandoned, declined, replay)
+
+---
+
+## Lessons learned (May 2, 2026)
+
+Things that bit during the live deploy and aren't obvious from M7's local-stack experience. **Read this before doing the next live deploy** (e.g. when onboarding a second restaurant or spinning up a staging environment).
+
+### Stripe environment proliferation
+
+Modern Stripe has **three** parallel environments per account, each with its own API keys, webhooks, and event streams that do **not** cross-pollinate:
+
+1. **Live mode** — real money, accessed via `dashboard.stripe.com/dashboard`
+2. **Legacy test mode** — accessed via `dashboard.stripe.com/test/...` URLs
+3. **Sandboxes** — accessed via Workbench, isolated workspaces (each with its own keys)
+
+If your `STRIPE_SECRET_KEY` is from one env and your webhook is in another, events fire in the key's env and never reach the webhook — **silently**, with `pending_webhooks: 0` on the events. Symptom: payments succeed in Stripe Checkout but the order stays at `pending_payment` forever.
+
+**Resolution pattern that worked:** register the webhook **via Stripe Workbench Shell** instead of the dashboard UI. The Shell's CLI runs in whatever env you're currently viewing — guarantees env match. Run:
+
+```bash
+stripe webhook_endpoints create \
+  --url "https://<project-ref>.supabase.co/functions/v1/stripe_webhook" \
+  --enabled-events "checkout.session.completed" \
+  --enabled-events "checkout.session.expired" \
+  --enabled-events "payment_intent.payment_failed"
+```
+
+Stripe returns the new webhook with its signing secret in the response. That signing secret pairs with the keys in the same Workbench env.
+
+### CORS preflight on browser-called Edge Functions
+
+M6 designed `_shared/http.ts` for Vapi-only server-to-server traffic and explicitly omitted CORS handling. M7 added `admin_create_manual_order` which is called from the admin SPA — browsers send a CORS preflight OPTIONS that the function didn't answer, blocking the actual POST. Symptom: admin "Create & send SMS link" button never returns; Edge Function logs show no invocation.
+
+**Resolution:** added `corsHeaders` + `handlePreflight()` in `_shared/http.ts`; `admin_create_manual_order` calls `handlePreflight(req)` before any other logic. Future browser-callable Edge Functions need the same call.
+
+### Auth init bootstrap
+
+Both apps relied on `onAuthStateChange` firing `INITIAL_SESSION` on mount to flip the loading state. In some browser/SDK combinations a restored session never fires the event, leaving the spinner stuck forever after a refresh. Symptom: `admin.dialtone.menu` and `kitchen.dialtone.menu` showed "Loading..." indefinitely after a page refresh, despite all REST + WebSocket requests returning 200.
+
+**Resolution (PR #1):** bootstrap the session from `supabase.auth.getSession()` synchronously on mount; subscribe to `onAuthStateChange` for subsequent events but early-return on `INITIAL_SESSION` so we don't double-fire DB queries. Pattern lives in `apps/admin/src/lib/auth-context.tsx` and `apps/kitchen/src/app.tsx`.
+
+### Stripe Checkout success_url 404
+
+`admin_create_manual_order` builds `success_url = ${DIALTONE_PUBLIC_BASE_URL}/orders/${orderId}/paid`. Default `DIALTONE_PUBLIC_BASE_URL` is `https://dialtone.menu` — the **marketing site**, which has no `/orders/...` route. Symptom: customer pays successfully, then lands on the marketing site's 404 page. The order still flips to `paid` (webhook is independent), but the customer-facing experience is broken.
+
+**Open issue.** Two options for the fix:
+
+- Set `DIALTONE_PUBLIC_BASE_URL=https://admin.dialtone.menu` and add a `/orders/:id/paid` route to the admin app showing a "thank you" view. Simplest and uses an existing app.
+- Add a `/orders/:id/paid` route to the marketing site (sibling `dialtone_menu/` repo). Better customer UX but needs cross-repo coordination.
+
+Either way, set `DIALTONE_PUBLIC_BASE_URL` in cloud Supabase secrets and ship the matching route. **Do not ship to a real customer with the 404 redirect in place.**
+
+### Vapi voice integration deferred (Path B)
+
+`vapi_call_start` returns its own JSON shape `{ status, prompt, tools, first_message, context }` that does **not** match Vapi's expected `assistant-request` response format `{ assistant: {...} }`. Additionally, Vapi sends multiple lifecycle event types (`call-start`, `end-of-call-report`, `function-call`, `status-update`) to a single server URL — our function only handles `call-start`-shaped requests.
+
+The 60 integration tests pass against our own request/response shape, not Vapi's. **The Vapi/Telnyx voice path was never live-tested.**
+
+For the M8 demo, voice was deferred ("Path A": admin manual order flow proves the same end-to-end plumbing minus the voice front-end). Path B is real engineering work — rewrite `vapi_call_start` to return Vapi-compliant assistant-request responses, add `message.type` dispatch for end-of-call, update integration tests against Vapi's actual webhook contract. Estimated 4–6 hours of focused work.

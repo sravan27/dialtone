@@ -1,8 +1,8 @@
 # DialTone - Project Status
 
 **Project Start:** April 17, 2026
-**Last Update:** May 1, 2026
-**Current Status:** M8 code complete + SMS provider swapped from Twilio to Telnyx. Operational live-vendor validation pending (see `github/ISSUES/008-m8-end-to-end-demo.md`).
+**Last Update:** May 2, 2026
+**Current Status:** M8 **Path A demo proven end-to-end live** — admin manual order → Telnyx SMS → Stripe Checkout → webhook → kitchen Realtime board. Path B (Vapi voice integration) deferred — see lessons-learned in `developer/m8-live-demo-checklist.md`. Two known issues open: Stripe success_url returns 404 on the marketing site (set `DIALTONE_PUBLIC_BASE_URL` + add success route); Vapi response shape rewrite needed before voice can be wired live.
 **Milestones Complete:** 8 of 12
 **Test Suite:** 188 unit tests + 68 integration tests green (`pnpm ci:fast` passes; `pnpm ci:full` full-lane passes against live Supabase + functions stack)
 **Dependencies:** pnpm workspace installed and locked (`pnpm-lock.yaml` present)
@@ -30,16 +30,16 @@
 
 ## Current Focus
 
-M9 is next: Reservations — voice reservation booking (`check_availability`, `create_reservation`, `cancel_reservation`), anti-double-booking transactional lock, reservation management views in admin, confirmation + reminder SMS.
+**M8 fast-follows** (block voice and customer-facing pickup but not the demo):
 
-Pending operational steps from M8 (blocked on vendor accounts — see `github/ISSUES/008-m8-end-to-end-demo.md`):
-- Cloud Supabase project provisioned + migrations applied + Edge Function secrets set
-- Stripe Connect platform account + Telnyx 10DLC brand/campaign/messaging-profile + Vapi assistant wired to cloud URLs
-- Custom domains `admin.dialtone.menu` + `kitchen.dialtone.menu` bound in Cloudflare Workers dashboard
-- GitHub Actions secrets set; `workflow_dispatch` on `deploy.yml` triggered
+1. **Stripe success_url 404 fix.** `admin_create_manual_order` builds `success_url = ${DIALTONE_PUBLIC_BASE_URL}/orders/${orderId}/paid` and the default base is `https://dialtone.menu` (marketing site, no such route). Set `DIALTONE_PUBLIC_BASE_URL=https://admin.dialtone.menu` AND add a `/orders/:id/paid` route to the admin app (or add the route to the marketing site repo). Webhook fires regardless, so the order still flips to paid; only the customer-facing "thank you" page is broken.
+2. **Path B — Vapi voice integration.** `vapi_call_start` returns a custom JSON shape that doesn't match Vapi's `assistant-request` contract; lifecycle events (`call-start`, `end-of-call-report`, etc.) need `message.type` dispatch. Estimated 4–6 hours of focused work to rewrite the response shape, add the dispatch, and update integration tests against Vapi's actual webhook schema. Until done, voice path is not live.
+
+After fast-follows, M9 is next: Reservations — voice reservation booking (`check_availability`, `create_reservation`, `cancel_reservation`), anti-double-booking transactional lock, reservation management views in admin, confirmation + reminder SMS.
 
 ## Recently Completed
 
+- **M8 Path A demo proven live** (May 2, 2026). Cloud Supabase project `klzznfagrtormretqsgb` provisioned, migrations + seed applied. Both apps deployed at `admin.dialtone.menu` and `kitchen.dialtone.menu` with TLS. Stripe Connect platform active; Sui's Sushi connected account `<stripe-connected-account-id>`. Telnyx 10DLC: brand `<telnyx-tcr-brand-id>` verified, campaign `<telnyx-tcr-campaign-id>` Active, messaging profile created, DID `+16296001047` Active. Path A demo executed end-to-end: admin manual order → Telnyx SMS → Stripe Checkout (test mode) → `checkout.session.completed` webhook → order flipped to paid → Supabase Realtime push → kitchen tablet shows order in **New** column → tap-advance through statuses works. Two ship-blockers found and fixed in flight: (1) `_shared/http.ts` was missing CORS preflight handling for browser-callable Edge Functions, breaking `admin_create_manual_order` from the admin SPA — added `handlePreflight()` helper; (2) auth init in both apps relied solely on `onAuthStateChange` firing `INITIAL_SESSION`, leaving the spinner stuck forever on refresh in production conditions — bootstrap from `getSession()` first, then subscribe (PR #1). Two known follow-ups documented: Stripe success_url 404 on the marketing site, and Path B (Vapi response shape rewrite for live voice integration).
 - SMS provider swapped Twilio → Telnyx (May 1, 2026). New `_shared/telnyx.ts` (Bearer auth, JSON `POST /v2/messages`, `messaging_profile_id` preferred over `from`); `_shared/twilio.ts` removed. Env vars: `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID`, `TELNYX_FROM_NUMBER`, `TELNYX_MOCK_MODE`. Mock mode preserved (id prefix `TX_mock_`). Sui's Sushi seeded with the Telnyx DID `+16296001047`. `sms_messages.twilio_sid` / `twilio_status` columns kept under their historical names — provider-agnostic in meaning, no rename migration. `pnpm ci:fast` green.
 - M8 End-to-end demo (code half) delivered: `wrangler.toml` for admin + kitchen, `deploy.yml` workflow, `checkout.session.expired → failed` integration test, post-MVP backlog in `github/ISSUES/008-m8-end-to-end-demo.md`. `pnpm ci:fast` green (Apr 19, 2026).
 - M7 Stripe + SMS wiring delivered (Apr 19, 2026). Shared payment module (`packages/shared/src/payment/`) with Checkout Session builder + Stripe form-body encoder, Web Crypto–backed webhook signature verifier, and SMS body templates. Edge Function shared helpers (`_shared/stripe.ts`, `_shared/telnyx.ts` [originally `_shared/twilio.ts`, swapped May 1], `_shared/sms.ts`) with deterministic mock-mode when `STRIPE_SECRET_KEY` / `TELNYX_API_KEY` are unset. New Edge Functions: `stripe_webhook` (signature verification, idempotency via UNIQUE on `payment_events.stripe_event_id`, `checkout.session.completed` → `paid`, `payment_intent.payment_failed` → `failed`) and `admin_create_manual_order` (JWT-auth-gated; cash path calls `finalize_cash_order()` RPC at `status='paid'` + `payment_events(kind='cash_at_counter')`, card path calls `create_pending_card_order()` RPC then Stripe + SMS). `vapi_finalize_order` now creates a real Checkout Session and persists `stripe_payment_url`; `vapi_call_start` is idempotent on `vapi_call_id` (retries don't wipe carts); `vapi_call_end` dispatches the payment-link SMS on `order_placed`. Migration `0006_m7_payments.sql`: new `payment_method` + `payment_event_kind` enums, `orders.payment_method` / `orders.created_by_staff_id` / `orders.stripe_payment_url`, `payment_events.kind` + shape-check. Admin New Order page gained a payment-method radio; Admin Settings > Payments page stubs Stripe Connect onboarding (full UI in M11). 188 unit tests + 68 integration tests green.
