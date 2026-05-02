@@ -116,11 +116,10 @@ export function App() {
 
   useEffect(() => {
     // Bootstrap from getSession() so a restored session that fails to
-    // emit INITIAL_SESSION still flips authLoading off. Handler is
-    // idempotent — a redundant INITIAL_SESSION fire is harmless.
+    // emit INITIAL_SESSION still flips authLoading off. The listener
+    // skips INITIAL_SESSION to avoid duplicate DB queries (and a
+    // possible board → spinner → board flash from racing handlers).
     const handleSession = async (session: Session | null): Promise<void> => {
-      setAuthLoading(true);
-
       if (!session?.user) {
         clearAuthState();
         setAuthLoading(false);
@@ -138,7 +137,8 @@ export function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') return;
       void handleSession(session);
     });
 

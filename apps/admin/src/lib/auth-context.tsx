@@ -105,8 +105,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void handleSession(s);
     });
 
+    // Skip INITIAL_SESSION in the listener — getSession() above handles
+    // the initial state. Without this guard, both paths fire on mount
+    // and run loadRestaurantContext twice (3 DB queries × 2).
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, s) => {
+      (event, s) => {
+        if (event === 'INITIAL_SESSION') return;
         void handleSession(s);
       },
     );
