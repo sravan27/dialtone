@@ -1,0 +1,261 @@
+
+<style>
+.scenario-grid { display: flex; flex-direction: column; gap: 8px; padding: 1rem 0; }
+.scenario { background: var(--color-background-primary); border: 1px solid var(--color-border-tertiary); border-radius: var(--border-radius-lg); overflow: hidden; cursor: pointer; transition: border-color 0.15s; }
+.scenario:hover { border-color: var(--color-border-secondary); }
+.scenario.open { border-color: var(--color-border-primary); }
+.scenario-header { display: grid; grid-template-columns: 80px 160px 1fr 24px; gap: 12px; align-items: center; padding: 12px 16px; }
+.freq { font-size: 11px; font-weight: 500; padding: 3px 9px; border-radius: 100px; text-align: center; white-space: nowrap; }
+.freq-high   { background: var(--color-background-danger);  color: var(--color-text-danger); }
+.freq-med    { background: var(--color-background-warning); color: var(--color-text-warning); }
+.freq-low    { background: var(--color-background-info);    color: var(--color-text-info); }
+.intent-tag { font-size: 11px; font-weight: 500; padding: 3px 9px; border-radius: 100px; background: var(--color-background-secondary); color: var(--color-text-secondary); white-space: nowrap; }
+.scenario-title { font-size: 14px; font-weight: 500; color: var(--color-text-primary); }
+.chevron { width: 20px; height: 20px; border-radius: 50%; background: var(--color-background-secondary); display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: transform 0.2s; }
+.chevron::after { content: ''; width: 5px; height: 5px; border-right: 1.5px solid var(--color-text-secondary); border-bottom: 1.5px solid var(--color-text-secondary); transform: rotate(45deg) translateY(-2px); display: block; }
+.scenario.open .chevron { transform: rotate(180deg); }
+.scenario-body { display: none; padding: 0 16px 16px; border-top: 1px solid var(--color-border-tertiary); margin-top: 0; }
+.scenario.open .scenario-body { display: block; }
+.flow-steps { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.step { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; color: var(--color-text-primary); line-height: 1.5; }
+.step-num { width: 22px; height: 22px; border-radius: 50%; background: var(--color-background-secondary); color: var(--color-text-secondary); font-size: 11px; font-weight: 500; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px; }
+.step-num.ai { background: var(--color-background-info); color: var(--color-text-info); }
+.step-num.sys { background: var(--color-background-success); color: var(--color-text-success); }
+.step-num.warn { background: var(--color-background-warning); color: var(--color-text-warning); }
+.ai-says { font-style: italic; color: var(--color-text-secondary); font-size: 12px; margin-top: 3px; padding: 6px 10px; background: var(--color-background-secondary); border-radius: 6px; border-left: 2px solid var(--color-border-primary); }
+.implementation-note { margin-top: 10px; font-size: 12px; color: var(--color-text-secondary); padding: 8px 12px; background: var(--color-background-secondary); border-radius: 6px; }
+.implementation-note strong { color: var(--color-text-primary); font-weight: 500; }
+.section-label { font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-text-tertiary); padding: 12px 0 4px; }
+</style>
+
+<h2 class="sr-only">DialTone full call scenario library — common non-happy-path situations the AI must handle</h2>
+
+<div class="scenario-grid" id="grid"></div>
+
+<script>
+const scenarios = [
+  {
+    freq: "high", freqLabel: "Very common",
+    intent: "Hours / availability",
+    title: "What are your hours?",
+    steps: [
+      { type: "ai", text: "AI answers with hours from the restaurant profile in Supabase." },
+      { say: "We're open Tuesday through Sunday, 11am to 9pm. Kitchen closes at 8:30. Can I take an order for you?" },
+      { type: "sys", text: "If currently closed: AI states closed, gives next open time, offers to take a future order or end call gracefully." },
+      { say: "We're actually closed right now — we open tomorrow at 11am. Is there anything else I can help you with?" }
+    ],
+    note: "Implementation: inject hours from locations table into system prompt at call start. AI reads from context, no tool call needed."
+  },
+  {
+    freq: "high", freqLabel: "Very common",
+    intent: "Dietary / allergens",
+    title: "Is this dish gluten-free / vegetarian / nut-free?",
+    steps: [
+      { type: "ai", text: "AI checks the menu item's dietary flags from Supabase." },
+      { say: "The grilled salmon is gluten-free and dairy-free. It's prepared on a shared grill, so I can't guarantee zero cross-contact. Would you like to add it?" },
+      { type: "warn", text: "If allergen data is missing: AI does not guess. It escalates." },
+      { say: "I don't have detailed allergen information for that item. Let me connect you with someone who can answer that for certain." }
+    ],
+    note: "Implementation: dietary_flags (jsonb) and allergen_notes on menu_items table. AI must never hallucinate allergen safety — escalate if uncertain."
+  },
+  {
+    freq: "high", freqLabel: "Very common",
+    intent: "Item unavailable",
+    title: "Customer orders something that's sold out or 86'd",
+    steps: [
+      { type: "ai", text: "get_menu tool returns available:false for the item." },
+      { say: "Unfortunately we're out of the lobster bisque today. Can I suggest the clam chowder instead? It's also very popular." },
+      { type: "sys", text: "AI offers an alternative from the same category if available. Does not just say 'no'." }
+    ],
+    note: "Implementation: available boolean on menu_items. Items marked available:false are excluded from get_menu results. AI receives only available items."
+  },
+  {
+    freq: "high", freqLabel: "Very common",
+    intent: "Modifier / customisation",
+    title: "Can I substitute X for Y? Extra sauce? No onions?",
+    steps: [
+      { type: "ai", text: "AI checks modifier_groups for the item to see if the substitution is valid." },
+      { say: "Absolutely — I can do fries instead of coleslaw on the pulled pork sandwich. Anything else to change?" },
+      { type: "warn", text: "If substitution isn't in modifiers and restaurant allows free-text: capture as special_instructions." },
+      { say: "I've noted 'no onions, extra pickles' in the special instructions for the kitchen. Got it." }
+    ],
+    note: "Implementation: modifier_groups on menu_items for structured options. special_instructions (text) on order_items for free-text requests."
+  },
+  {
+    freq: "high", freqLabel: "Very common",
+    intent: "Price / total inquiry",
+    title: "How much is that? What's my total?",
+    steps: [
+      { type: "ai", text: "AI reads price from menu context or calculates running total from order items." },
+      { say: "The chicken tikka masala is $16.99. With your garlic naan that brings your total to $22.48 before tax." },
+      { type: "sys", text: "Tax is calculated and displayed at payment link — AI states subtotal, not final total." }
+    ],
+    note: "Implementation: prices stored in cents on menu_items. finalize_order calculates subtotal. Tax handled by Stripe at checkout."
+  },
+  {
+    freq: "med", freqLabel: "Common",
+    intent: "Delivery / pickup",
+    title: "Do you deliver? What's the delivery area?",
+    steps: [
+      { type: "ai", text: "AI checks delivery settings from restaurant profile." },
+      { say: "Yes, we deliver within 5 miles. Delivery is free on orders over $30, otherwise $4.99. What's your address?" },
+      { type: "warn", text: "If delivery not enabled: redirect to pickup or third-party apps." },
+      { say: "We don't offer direct delivery right now, but you can order through DoorDash or Uber Eats. For pickup orders I can help you right now." }
+    ],
+    note: "Implementation: delivery_enabled, delivery_radius_miles, delivery_fee_cents, min_delivery_order_cents on restaurants table."
+  },
+  {
+    freq: "med", freqLabel: "Common",
+    intent: "Wait time",
+    title: "How long will my order take?",
+    steps: [
+      { type: "ai", text: "AI uses current_wait_minutes from restaurant profile (updated by kitchen staff)." },
+      { say: "Pickup orders are running about 20 to 25 minutes right now. Would you like to place an order?" },
+      { type: "warn", text: "If wait time not set: give a default estimate and caveat it." },
+      { say: "Typical pickup time is 15 to 20 minutes, though it may vary. I'll confirm once your order is placed." }
+    ],
+    note: "Implementation: current_wait_minutes (nullable int) on restaurants table, updated by admin panel. AI injects at call start."
+  },
+  {
+    freq: "med", freqLabel: "Common",
+    intent: "Reservation",
+    title: "I'd like to make a reservation",
+    steps: [
+      { type: "warn", text: "v1.0: reservations not yet supported in DialTone. AI escalates." },
+      { say: "I can definitely help with that. Reservations are handled by our team directly — let me transfer you or I can take a message with your preferred date and party size." },
+      { type: "sys", text: "v1.1: full reservation flow with check_availability and create_reservation tools." }
+    ],
+    note: "Implementation: reservation schema already in Supabase. v1.1 adds four new tools and intent branch at call start."
+  },
+  {
+    freq: "med", freqLabel: "Common",
+    intent: "Menu inquiry",
+    title: "What do you recommend? What's popular?",
+    steps: [
+      { type: "ai", text: "AI reads featured or top-selling items from restaurant profile context." },
+      { say: "Our most popular dish is the spicy tuna roll — it's been a bestseller for years. The black cod miso is also amazing if you want something a little richer." },
+      { type: "sys", text: "AI draws from featured_items list or agent_knowledge_notes injected at call start." }
+    ],
+    note: "Implementation: featured boolean on menu_items, agent_knowledge_notes (text) on restaurants for staff-written talking points."
+  },
+  {
+    freq: "med", freqLabel: "Common",
+    intent: "Repeat / modify order",
+    title: "Actually, cancel that last item / add one more",
+    steps: [
+      { type: "ai", text: "Order is still in 'pending' status — modifications are allowed." },
+      { say: "No problem — I've removed the Caesar salad. Your order now has the burger and fries, totalling $18.49." },
+      { type: "warn", text: "If order already sent to kitchen (status: confirmed): AI cannot modify." },
+      { say: "Your order has already been sent to the kitchen, so I'm not able to change it at this point. If you need to update it please call us directly." }
+    ],
+    note: "Implementation: modifications allowed while status=pending. Once status=awaiting_payment or confirmed, changes require staff."
+  },
+  {
+    freq: "low", freqLabel: "Less common",
+    intent: "Catering / large order",
+    title: "I need to order for 30 people",
+    steps: [
+      { type: "warn", text: "Large orders above a configured threshold are escalated to staff." },
+      { say: "For orders that size I'd love to connect you with our catering team directly — they can put together something perfect and give you the best pricing. Can I get your name and number?" },
+      { type: "sys", text: "AI captures name and callback number, logs to Supabase, ends call." }
+    ],
+    note: "Implementation: large_order_threshold (int) on restaurants table. AI checks total item count or order value against threshold."
+  },
+  {
+    freq: "low", freqLabel: "Less common",
+    intent: "Complaint / issue",
+    title: "My last order was wrong / I want a refund",
+    steps: [
+      { type: "warn", text: "AI does not attempt to process refunds. Escalates immediately." },
+      { say: "I'm really sorry about that — that's not the experience we want for you. Let me get you to someone who can make this right. Can I put you on hold for just a moment?" },
+      { type: "sys", text: "Transfer to staff. If no staff available: capture name, order details, callback number." }
+    ],
+    note: "Implementation: escalation_keywords list in prompt. Any complaint language triggers immediate transfer, never an AI resolution attempt."
+  },
+  {
+    freq: "low", freqLabel: "Less common",
+    intent: "Language",
+    title: "Customer speaks Spanish / another language",
+    steps: [
+      { type: "ai", text: "AI detects non-English input. If restaurant has language support configured, responds in kind." },
+      { say: "¡Hola! ¿Puedo ayudarte con tu pedido hoy?" },
+      { type: "warn", text: "If language not supported: apologise and offer to transfer." },
+      { say: "I'm sorry, I'm not able to assist in that language today. Let me connect you with a team member who can help." }
+    ],
+    note: "Implementation: supported_languages array on restaurants table. Vapi supports multilingual — configure language detection per restaurant."
+  },
+  {
+    freq: "low", freqLabel: "Less common",
+    intent: "FAQ",
+    title: "Do you have parking? Is there a kids menu? WiFi password?",
+    steps: [
+      { type: "ai", text: "AI checks FAQ entries and amenity flags from restaurant profile." },
+      { say: "Yes, we have free parking in the lot behind the building. We do have a kids menu — the grilled cheese and chicken tenders are both popular. WiFi password is on the table cards." },
+      { type: "sys", text: "If question not in FAQ: AI says it doesn't have that information and offers to transfer." }
+    ],
+    note: "Implementation: faq (jsonb array) and amenities (jsonb) on restaurants table, injected into system prompt. agent_knowledge_notes for anything that doesn't fit structured fields."
+  },
+];
+
+const intentColors = {
+  "Hours / availability":    "background: #E1F5EE; color: #0F6E56;",
+  "Dietary / allergens":     "background: #FAEEDA; color: #854F0B;",
+  "Item unavailable":        "background: #FCEBEB; color: #A32D2D;",
+  "Modifier / customisation":"background: #EFF6FF; color: #185FA5;",
+  "Price / total inquiry":   "background: #F0FDF4; color: #3B6D11;",
+  "Delivery / pickup":       "background: #FAEEDA; color: #854F0B;",
+  "Wait time":               "background: #EFF6FF; color: #185FA5;",
+  "Reservation":             "background: #EEEDFE; color: #3C3489;",
+  "Menu inquiry":            "background: #E1F5EE; color: #0F6E56;",
+  "Repeat / modify order":   "background: #FAEEDA; color: #854F0B;",
+  "Catering / large order":  "background: #FCEBEB; color: #A32D2D;",
+  "Complaint / issue":       "background: #FCEBEB; color: #A32D2D;",
+  "Language":                "background: #EEEDFE; color: #3C3489;",
+  "FAQ":                     "background: #F0FDF4; color: #3B6D11;",
+};
+
+const grid = document.getElementById('grid');
+
+// Section headers
+const sections = [
+  { label: "Very common — happens on nearly every shift", from: 0, to: 5 },
+  { label: "Common — happens several times per week", from: 5, to: 10 },
+  { label: "Less common — but must be handled gracefully", from: 10, to: 14 },
+];
+
+sections.forEach(sec => {
+  const lbl = document.createElement('div');
+  lbl.className = 'section-label';
+  lbl.textContent = sec.label;
+  grid.appendChild(lbl);
+
+  scenarios.slice(sec.from, sec.to).forEach((s, i) => {
+    const idx = sec.from + i;
+    const el = document.createElement('div');
+    el.className = 'scenario';
+    el.innerHTML = `
+      <div class="scenario-header">
+        <span class="freq freq-${s.freq}">${s.freqLabel}</span>
+        <span class="intent-tag" style="${intentColors[s.intent] || ''}">${s.intent}</span>
+        <span class="scenario-title">${s.title}</span>
+        <div class="chevron"></div>
+      </div>
+      <div class="scenario-body">
+        <div class="flow-steps">
+          ${s.steps.map(step => {
+            if (step.say) {
+              return `<div class="ai-says">"${step.say}"</div>`;
+            }
+            const typeClass = step.type === 'ai' ? 'ai' : step.type === 'sys' ? 'sys' : step.type === 'warn' ? 'warn' : '';
+            const label = step.type === 'ai' ? 'AI' : step.type === 'sys' ? '→' : step.type === 'warn' ? '!' : '•';
+            return `<div class="step"><div class="step-num ${typeClass}">${label}</div><div>${step.text}</div></div>`;
+          }).join('')}
+        </div>
+        ${s.note ? `<div class="implementation-note"><strong>Implementation:</strong> ${s.note}</div>` : ''}
+      </div>
+    `;
+    el.addEventListener('click', () => el.classList.toggle('open'));
+    grid.appendChild(el);
+  });
+});
+</script>
