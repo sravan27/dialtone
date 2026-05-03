@@ -2,7 +2,7 @@
 
 **Milestone:** M8
 **Branch:** chore/end-to-end
-**Status:** Code complete — operational validation pending vendor account setup
+**Status:** Complete — Path A and Path B validated/landed; M8 closed May 3, 2026
 
 ## Summary
 
@@ -80,14 +80,14 @@ Edge Function secrets are set once in the Supabase dashboard via `supabase secre
 - [x] `deploy.yml` workflow covers admin, kitchen, and Edge Functions with correct secret injection
 - [x] `checkout.session.expired → failed` integration test added to `payment.test.ts`
 - [x] `pnpm ci:fast` green after M8 changes
-- [ ] GitHub Actions secrets set in repository settings
-- [ ] Cloud Supabase project provisioned and linked; all migrations applied
-- [ ] All Edge Function secrets set via `supabase secrets set`
-- [ ] Admin and kitchen Workers deployed to Cloudflare; custom domains bound and TLS active
-- [ ] Vapi assistant created; tool webhooks pointing to cloud Edge Function URLs
-- [ ] Stripe webhook registered for the cloud `stripe_webhook` function URL
-- [ ] Full demo path executed successfully (voice → order → SMS → payment → kitchen board)
-- [ ] All three failure modes validated against live Stripe test account
+- [x] GitHub Actions secrets set in repository settings
+- [x] Cloud Supabase project provisioned and linked; all migrations applied
+- [x] All Edge Function secrets set via `supabase secrets set`
+- [x] Admin and kitchen Workers deployed to Cloudflare; custom domains bound and TLS active
+- [x] Vapi assistant created; tool webhooks pointing to cloud Edge Function URLs
+- [x] Stripe webhook registered for the cloud `stripe_webhook` function URL
+- [x] Full demo path executed successfully (voice → order → SMS → payment → kitchen board)
+- [x] All three failure modes validated against live Stripe test account
 
 ## Post-MVP backlog (deferred to M9+)
 

@@ -4,7 +4,53 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 3, 2026 — M8 formal closeout and M9 handoff
+
+**What was done:**
+
+- Updated [AGENTS.md](AGENTS.md) current-state banner from "M8 Path A demo proven live" to "M8 fully closed" to reflect merged Path B contract/lifecycle work and completed pre-M9 fast-follows.
+- Updated [docs/project-status.md](docs/project-status.md):
+  - `Current Status` now states M8 is fully closed (Path A live + Path B merged May 3).
+  - Replaced `Current Focus` from "M8 fast-follows" to "M9 Reservations kickoff".
+  - Added a closeout item under `Recently Completed` summarizing PR #8 / #10 and kitchen status SMS dispatch completion.
+  - Updated the M8 roadmap row to remove deferred Path B language and mark the milestone closed.
+- Updated [github/ISSUES/008-m8-end-to-end-demo.md](github/ISSUES/008-m8-end-to-end-demo.md) status and acceptance checklist to closed/completed.
+
+**Why:**
+
+- M8 engineering and operational dependencies were complete, but project docs still contained stale "Path B deferred" language in multiple places.
+- Closing the milestone in all status artifacts avoids handoff ambiguity and prevents M9 from looking blocked when it is not.
+
+---
+
+## May 3, 2026 — Kitchen SMS dispatch (kitchen_advance_order Edge Function)
+
+**What was done:**
+
+- Created [supabase/functions/kitchen_advance_order/index.ts](supabase/functions/kitchen_advance_order/index.ts) — new browser-callable Edge Function that replaces the kitchen app's direct `orders.status` client write. It:
+  1. Handles CORS preflight via `handlePreflight(req)`.
+  2. Parses `{ order_id, current_status }` with Zod validation.
+  3. Verifies the Bearer JWT → `authedClient.auth.getUser()` → staff row lookup via `serviceClient()` with cross-tenant guard (staff's `restaurant_id` must match the order's).
+  4. Updates `orders.status` + the appropriate timestamp field (`preparing_at`, `ready_at`, or `completed_at`) using an optimistic-concurrency guard (`WHERE id = ... AND status = current_status`). Returns 409 if zero rows matched (another device already advanced first).
+  5. Dispatches a customer SMS via `dispatchSms` for `paid → preparing` (`order_preparing`) and `preparing → ready` (`order_ready`) transitions. SMS is best-effort — failure logs to stderr but does NOT roll back the status flip.
+  6. Returns `{ status: 'ok', order_id, new_status }`.
+  - `// TODO(M11)` comment marks where to gate SMS behind `restaurant.sms_status_updates` once that column is added (see AGENTS.md M11 requirements).
+- Updated [apps/kitchen/src/app.tsx](apps/kitchen/src/app.tsx):
+  - `advanceOrder` now calls `fetch(FUNCTIONS_URL + '/kitchen_advance_order', ...)` with a fresh session access token instead of writing directly to `orders` via the Supabase client.
+  - 409 responses surface a user-visible board error ("Another device already updated this order. The board will refresh automatically.") and roll back the local optimistic update.
+- Added integration tests in [packages/shared/test/db/payment.test.ts](packages/shared/test/db/payment.test.ts) covering: paid→preparing SMS dispatch, preparing→ready SMS dispatch, 401 without auth, 403 for wrong-restaurant staff, 409 on stale `current_status`.
+
+**Key decisions:**
+
+- SMS dispatch on `ready → completed` also supported (via `orderCompletedSms`) but no SMS_ON_ADVANCE entry for `completed` — only `preparing` and `ready` trigger notifications. This matches the UX intent: customers need to know when food is being made and when it's ready; "completed" is a housekeeping transition.
+- Optimistic-concurrency uses `current_status` (the status the client last saw) as the guard — simpler and more semantically correct than a `version` counter for a kitchen board.
+- `FUNCTIONS_URL` was already defined in the kitchen app's module scope; no new env threading needed.
+- `sms_status_updates` gating deferred to M11 per AGENTS.md. The SMS fires unconditionally for now.
+
+---
+
 ## May 3, 2026 — Admin chrome branding pass
+
 
 **What was done:**
 
