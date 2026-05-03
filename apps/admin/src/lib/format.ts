@@ -42,3 +42,61 @@ export function formatDate(iso: string): string {
     year: 'numeric',
   }).format(new Date(iso));
 }
+
+/**
+ * Formats an ISO 8601 timestamp in a specific IANA timezone.
+ * Used by reservation views so a host on vacation in another zone
+ * still sees local restaurant times.
+ */
+export function formatDateTimeInTz(iso: string, tz: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(new Date(iso));
+}
+
+/** Time-only formatter in a specific IANA timezone (e.g. "8:00 PM"). */
+export function formatTimeInTz(iso: string, tz: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(new Date(iso));
+}
+
+/**
+ * Returns a calendar-day group label for a reservation time.
+ * "Today", "Tomorrow", or weekday + date (e.g. "Friday, May 8").
+ *
+ * The day boundary is computed in the restaurant's IANA timezone so
+ * "today" matches the restaurant's wall-clock day rather than the
+ * viewer's local day.
+ */
+export function dayGroupLabel(iso: string, tz: string): string {
+  const target = new Date(iso);
+  const today = new Date();
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const targetDay = fmt.format(target);
+  const todayDay = fmt.format(today);
+  const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
+  const tomorrowDay = fmt.format(tomorrow);
+  if (targetDay === todayDay) return 'Today';
+  if (targetDay === tomorrowDay) return 'Tomorrow';
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  }).format(target);
+}

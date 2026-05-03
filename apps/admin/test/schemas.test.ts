@@ -7,6 +7,8 @@ import {
   ModifierOptionSchema,
   OperatingHoursRowSchema,
   ManualOrderSchema,
+  DiningTableSchema,
+  ReservationRulesSchema,
 } from '../src/lib/schemas';
 
 // ---------------------------------------------------------------------------
@@ -291,6 +293,88 @@ describe('ManualOrderSchema', () => {
       payment_method: 'invoice',
       items: [baseItem],
     });
+    expect(result.success).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// DiningTableSchema
+// ---------------------------------------------------------------------------
+describe('DiningTableSchema', () => {
+  it('accepts a valid table', () => {
+    const result = DiningTableSchema.safeParse({
+      label: 'Patio 7', capacity: 4, tags: ['patio'], is_active: true,
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects empty label', () => {
+    const result = DiningTableSchema.safeParse({
+      label: '', capacity: 4, tags: [], is_active: true,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects capacity below 1', () => {
+    const result = DiningTableSchema.safeParse({
+      label: 'T', capacity: 0, tags: [], is_active: true,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects more than 8 tags', () => {
+    const tags = Array.from({ length: 9 }, (_, i) => `t${i}`);
+    const result = DiningTableSchema.safeParse({
+      label: 'T', capacity: 2, tags, is_active: true,
+    });
+    expect(result.success).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ReservationRulesSchema
+// ---------------------------------------------------------------------------
+describe('ReservationRulesSchema', () => {
+  const valid = {
+    reservations_enabled: true,
+    max_party_size: 8,
+    min_lead_time_minutes: 60,
+    max_lead_time_days: 30,
+    default_duration_minutes: 90,
+    slot_interval_minutes: 30,
+    max_covers_enabled: false,
+    max_covers_per_slot: null,
+    reminder_hours_before: 2,
+  };
+
+  it('accepts a valid rules object', () => {
+    const result = ReservationRulesSchema.safeParse(valid);
+    expect(result.success).toBe(true);
+  });
+
+  it('requires max_covers_per_slot when max_covers_enabled is true', () => {
+    const result = ReservationRulesSchema.safeParse({
+      ...valid, max_covers_enabled: true, max_covers_per_slot: null,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('accepts a positive max_covers_per_slot when enabled', () => {
+    const result = ReservationRulesSchema.safeParse({
+      ...valid, max_covers_enabled: true, max_covers_per_slot: 24,
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects min_lead_time greater than max_lead_time window', () => {
+    const result = ReservationRulesSchema.safeParse({
+      ...valid, min_lead_time_minutes: 10080, max_lead_time_days: 1,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects reminder_hours_before above 48', () => {
+    const result = ReservationRulesSchema.safeParse({ ...valid, reminder_hours_before: 49 });
     expect(result.success).toBe(false);
   });
 });

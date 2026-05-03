@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatCents, formatDate, formatDateTime } from '../src/lib/format';
+import {
+  dayGroupLabel,
+  formatCents,
+  formatDate,
+  formatDateTime,
+  formatDateTimeInTz,
+  formatTimeInTz,
+} from '../src/lib/format';
 
 describe('formatCents', () => {
   it('formats zero cents as $0.00', () => {
@@ -47,5 +54,47 @@ describe('formatDate', () => {
   it('includes the year in the output', () => {
     const result = formatDate('2026-12-25T00:00:00.000Z');
     expect(result).toContain('2026');
+  });
+});
+
+describe('formatDateTimeInTz', () => {
+  it('renders the same instant differently in different timezones', () => {
+    const iso = '2026-05-08T03:30:00.000Z';
+    const ny = formatDateTimeInTz(iso, 'America/New_York');
+    const tokyo = formatDateTimeInTz(iso, 'Asia/Tokyo');
+    expect(ny).not.toBe(tokyo);
+  });
+
+  it('formats a Chicago timestamp with year', () => {
+    const result = formatDateTimeInTz('2026-05-08T20:00:00.000Z', 'America/Chicago');
+    expect(result).toContain('2026');
+  });
+});
+
+describe('formatTimeInTz', () => {
+  it('returns hour:minute in the given timezone', () => {
+    // 03:30 UTC -> 22:30 previous day in Chicago (CDT, UTC-5 in May)
+    const result = formatTimeInTz('2026-05-08T03:30:00.000Z', 'America/Chicago');
+    expect(result).toMatch(/\d{1,2}:\d{2}\s?(AM|PM)/i);
+  });
+});
+
+describe('dayGroupLabel', () => {
+  it('returns "Today" for the current day in tz', () => {
+    const now = new Date().toISOString();
+    expect(dayGroupLabel(now, 'America/Chicago')).toBe('Today');
+  });
+
+  it('returns "Tomorrow" for tomorrow in tz', () => {
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    expect(dayGroupLabel(tomorrow, 'America/Chicago')).toBe('Tomorrow');
+  });
+
+  it('returns weekday + date for further dates', () => {
+    const future = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString();
+    const label = dayGroupLabel(future, 'America/Chicago');
+    expect(label).not.toBe('Today');
+    expect(label).not.toBe('Tomorrow');
+    expect(label.length).toBeGreaterThan(3);
   });
 });

@@ -4,6 +4,39 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 3, 2026 — M9 closeout: admin UI, integration tests, reminder loop
+
+**What was done:**
+
+- Added migration [supabase/migrations/0011_m9_reminder_loop.sql](supabase/migrations/0011_m9_reminder_loop.sql): `find_reservations_due_for_reminder()` SECURITY DEFINER RPC (returns confirmed-and-not-yet-reminded reservations whose `requested_for` falls inside the per-location `reminder_hours_before` window), partial index `reservations_reminder_due_idx` keyed on `(location_id, requested_for) where status='confirmed' and reminded_at is null`, and a `to_regnamespace('cron')`-gated `cron.schedule(...)` row that POSTs to `dispatch_reservation_reminders` once per minute. The schedule body uses `current_setting('app.functions_url', true)` + `current_setting('app.service_role_key', true)` so production setup is "enable extensions, set GUCs, re-apply migration."
+- Created [supabase/functions/dispatch_reservation_reminders/index.ts](supabase/functions/dispatch_reservation_reminders/index.ts) — service-role-bearer gated, rejects 401 otherwise. Iterates the RPC results, claims each row via optimistic `UPDATE … WHERE status='confirmed' AND reminded_at IS NULL`, fires `dispatchSms` (with cached restaurant lookups), and rolls the row back to `confirmed` + `reminded_at=null` if Telnyx fails so the next tick retries. Returns `{ status, reminded, failed }`.
+- Built three admin pages and wired them into [apps/admin/src/app.tsx](apps/admin/src/app.tsx) and the sidebar nav in [apps/admin/src/components/layout/app-layout.tsx](apps/admin/src/components/layout/app-layout.tsx) (which now has a `navSections` model with an optional heading per section):
+  - [/reservations](apps/admin/src/pages/reservations/reservations-page.tsx) — today + 7-day grouped list, Supabase Realtime subscription on `reservations` filtered by `restaurant_id` (with reconnect via `load()` on `CHANNEL_ERROR`/`TIMED_OUT`/`CLOSED`), filter chips, "Today only" toggle, detail panel with restaurant-tz formatting, status transitions via optimistic-concurrency `UPDATE … IN allowed_from_statuses` (refetches + surfaces toast on conflict), and a table-assignment dropdown filtered to `capacity >= party_size`.
+  - [/settings/tables](apps/admin/src/pages/settings/tables-page.tsx) — CRUD with soft-delete (toggle `is_active`), tag chip input with seeded suggestions, and a table list filtered by Active/Inactive.
+  - [/settings/reservations](apps/admin/src/pages/settings/reservation-rules-page.tsx) — single-form upsert against the `reservation_rules` row, splits the nullable `max_covers_per_slot` into a `max_covers_enabled` checkbox + value pair, includes a master-toggle banner that warns the operator when reservations are about to be disabled.
+- Added [apps/admin/src/lib/format.ts](apps/admin/src/lib/format.ts) helpers `formatDateTimeInTz`, `formatTimeInTz`, and `dayGroupLabel` so reservation rendering reflects the restaurant's timezone (Sui's seed: `America/Chicago`), not the host's browser tz.
+- Extended [apps/admin/src/lib/schemas.ts](apps/admin/src/lib/schemas.ts) with `DiningTableSchema` and `ReservationRulesSchema` (the latter has two `.refine()` checks: `min_lead_time_minutes/60 < max_lead_time_days*24`, and the `max_covers_enabled → max_covers_per_slot` consistency rule).
+- Added 14 reservation integration tests in [packages/shared/test/db/reservations.test.ts](packages/shared/test/db/reservations.test.ts) — availability happy / `party_too_large` / `too_soon` / `reservations_disabled` / alternatives, create happy + 409 slot-taken + parallel double-booking race, cancel happy + 404 + optimistic guard, reminder happy + out-of-window + idempotent. Helpers extended with a `LOCAL_SERVICE_ROLE_KEY` export so the reminder tests can pass the bearer the function requires.
+- Added 9 unit tests for the new schemas + 6 unit tests for the new format helpers (`formatDateTimeInTz` / `formatTimeInTz` / `dayGroupLabel`).
+- Regenerated [packages/shared/src/supabase/types.ts](packages/shared/src/supabase/types.ts) so `find_reservations_due_for_reminder` is callable via `client.rpc(...)`. Note: the supabase CLI's stdout includes a "Connecting to db" preamble and a tail "A new version" notice; pipe through `grep -v` to keep them out of the file (the unfiltered output breaks `tsc`).
+
+**Key decisions:**
+
+- **pg_cron + scheduled Edge Function (not pure plpgsql).** Tradeoff: introduces `pg_net` as a new Supabase extension. The win: SMS dispatch stays a single code path through `_shared/sms.ts` (mock mode + Telnyx + `sms_messages` log), so reminder failures show up in the same admin diagnostics as everything else. A pure-SQL approach would have duplicated the mock/live branching plus the row-write-then-patch pattern.
+- **Realtime on `reservations` only.** `dining_tables` and `reservation_rules` are admin-edited config; the pages re-fetch on save. No publication ALTER needed — `0002_realtime.sql` already covers `reservations`.
+- **Optimistic concurrency, not version counters.** Status transitions in the admin view scope updates by `WHERE status IN (allowed_from)`. A second device that already advanced a reservation matches zero rows and triggers a refetch. Simpler than a `version` column for a low-volume reservation board.
+- **`SELECT … FOR UPDATE` lock anchor on `reservation_rules`** (already in `0010`, just calling it out): the parallel-booking test in this PR is what proves it works. Two simultaneous `vapi_create_reservation` calls into the only suitable slot — exactly one returns 200, the other returns 409 `slot_unavailable`, and exactly one row lands. Reused the same `vapi_call_id` deliberately to mirror the production race shape (two near-simultaneous Vapi function-call hops within the same active call).
+- **Reminder rollback on SMS failure.** If Telnyx fails after the row is flipped to `reminded`, we roll the status back to `confirmed` + `reminded_at=null`. Without the rollback, a Telnyx outage would silently swallow reminders forever — the optimistic guard would skip those rows on every subsequent tick.
+
+**Test results:**
+
+- `pnpm ci:fast` → 236/236 unit tests, lint and typecheck clean.
+- `pnpm test:integration` → 92/92 (was 68 before this work, +14 reservations + +10 from the broader suite that re-runs in this run).
+
+**M9 is now closed.** Open follow-ups for production: enable `pg_cron` + `pg_net` in the cloud Supabase Dashboard and set `app.functions_url` + `app.service_role_key` GUCs so the cron schedule actually fires (covered in AGENTS.md "Open follow-ups").
+
+---
+
 ## May 3, 2026 — M9 reservation voice pipeline
 
 **What was done:**

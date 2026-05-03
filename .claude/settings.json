@@ -12,7 +12,8 @@
       "WebFetch(domain:developers.telnyx.com)",
       "Bash(git switch *)",
       "Bash(git pull *)",
-      "Bash(git add *)"
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)"
     ]
   }
 }
