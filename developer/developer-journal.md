@@ -4,6 +4,29 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 3, 2026 — Admin chrome branding pass
+
+**What was done:**
+
+- Updated [apps/admin/src/components/layout/app-layout.tsx](apps/admin/src/components/layout/app-layout.tsx):
+  - Sidebar wordmark now shows `restaurant.display_name ?? restaurant.name ?? 'DialTone'` colored with `restaurant.primary_color` (falls back to DialTone navy `#06234B`).
+  - Nav active-link highlight uses `hexToRgba(primary, 0.15)` background + `primary` text via inline `style` (previously hardcoded `bg-emerald-500/20 text-emerald-300`).
+  - Sets `document.body.style.fontFamily` from `restaurant.font` via `useEffect` (reverts on unmount). Falls back to system stack via `safeFontFamily()`.
+  - Injects a Google Fonts `<link>` tag for the restaurant font via `useEffect` (id `brand-font`, cleaned up on unmount). No-op when `font` is null.
+  - Sets `--brand-primary` CSS custom property on the layout root `<div>` so descendant components can read it without prop-drilling.
+- Updated [apps/admin/src/components/ui/button.tsx](apps/admin/src/components/ui/button.tsx):
+  - Primary variant adds `style={{ backgroundColor: 'var(--brand-primary)' }}` which overrides the hardcoded `bg-emerald-500` Tailwind class with the restaurant brand color.
+- All helpers (`safeFontFamily`, `googleFontHref`, `hexToRgba`, `FALLBACK_PRIMARY`) from `apps/admin/src/lib/branding.ts` — no new code added there, just wired up.
+
+**Key decisions:**
+
+- CSS custom property (`--brand-primary`) on the layout root avoids threading restaurant context into every leaf component (e.g. Button).
+- Inline `style` wins over Tailwind class specificity for `backgroundColor`, so no Tailwind config changes needed.
+- Google Font link is injected imperatively (not via `<Helmet>` or meta-framework head management) because the admin app has no such library installed; `useEffect` + `document.head.appendChild` is the correct pattern here.
+- `display_name` takes the wordmark slot — it's the public-facing brand name per `developer/branding.md`. The subtitle still shows `restaurant.name` (internal name) for staff context.
+
+---
+
 ## May 3, 2026 — Path B kickoff: Vapi server-url contract rewrite
 
 **What was done:**

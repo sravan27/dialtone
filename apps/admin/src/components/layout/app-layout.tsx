@@ -1,7 +1,9 @@
+import { useEffect } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { cn } from '@dialtone/shared';
 import { useAuth } from '../../lib/auth-context';
 import { canManageHours, canManageMenu } from '../../lib/role';
+import { FALLBACK_PRIMARY, googleFontHref, hexToRgba, safeFontFamily } from '../../lib/branding';
 import { Button } from '../ui/button';
 import { Spinner } from '../ui/spinner';
 
@@ -17,6 +19,31 @@ interface NavItem {
 export function AppLayout() {
   const { restaurant, staffRole, signOut, loading } = useAuth();
   const navigate = useNavigate();
+
+  const primary = restaurant?.primary_color ?? FALLBACK_PRIMARY;
+  const displayName = restaurant?.display_name ?? restaurant?.name ?? 'DialTone';
+  const fontFamily = safeFontFamily(restaurant?.font);
+  const googleHref = googleFontHref(restaurant?.font);
+
+  // Apply restaurant font to document body
+  useEffect(() => {
+    const prev = document.body.style.fontFamily;
+    document.body.style.fontFamily = fontFamily;
+    return () => { document.body.style.fontFamily = prev; };
+  }, [fontFamily]);
+
+  // Inject Google Fonts stylesheet when a custom font is set
+  useEffect(() => {
+    if (!googleHref) return;
+    const existing = document.getElementById('brand-font');
+    if (existing) existing.remove();
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = googleHref;
+    link.id = 'brand-font';
+    document.head.appendChild(link);
+    return () => { document.getElementById('brand-font')?.remove(); };
+  }, [googleHref]);
 
   if (loading) {
     return (
@@ -41,12 +68,17 @@ export function AppLayout() {
   };
 
   return (
-    <div className="flex min-h-screen bg-stone-950 text-stone-100">
+    <div
+      className="flex min-h-screen bg-stone-950 text-stone-100"
+      style={{ '--brand-primary': primary } as React.CSSProperties}
+    >
       {/* Sidebar */}
       <aside className="flex w-56 flex-col border-r border-white/10 bg-stone-900">
         {/* Logo / restaurant name */}
         <div className="border-b border-white/10 px-5 py-5">
-          <p className="text-xs uppercase tracking-widest text-emerald-400">DialTone</p>
+          <p className="text-xs uppercase tracking-widest" style={{ color: primary }}>
+            {displayName}
+          </p>
           <p className="mt-0.5 truncate text-sm font-semibold text-stone-100">
             {restaurant?.name ?? '—'}
           </p>
@@ -61,10 +93,13 @@ export function AppLayout() {
               className={({ isActive }) =>
                 cn(
                   'flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors',
-                  isActive
-                    ? 'bg-emerald-500/20 text-emerald-300'
-                    : 'text-stone-400 hover:bg-white/5 hover:text-stone-100',
+                  !isActive && 'text-stone-400 hover:bg-white/5 hover:text-stone-100',
                 )
+              }
+              style={({ isActive }) =>
+                isActive
+                  ? { backgroundColor: hexToRgba(primary, 0.15), color: primary }
+                  : undefined
               }
             >
               {label}

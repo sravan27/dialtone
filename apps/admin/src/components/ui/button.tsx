@@ -42,12 +42,23 @@ export function Button({
   className,
   children,
   disabled,
+  style: callerStyle,
   ...rest
 }: ButtonProps) {
+  // Apply brand color only when the button is interactive; fall back to
+  // emerald-500 (#10b981) when --brand-primary is not defined (e.g. sign-in
+  // page outside AppLayout). Gating on !(disabled || loading) lets the
+  // Tailwind disabled:bg-emerald-800 class show through when inactive.
+  const brandStyle =
+    variant === 'primary' && !(disabled || loading)
+      ? { backgroundColor: 'var(--brand-primary, #10b981)' }
+      : undefined;
+
   return (
     <button
       {...rest}
       disabled={disabled || loading}
+      style={{ ...brandStyle, ...callerStyle }}
       className={cn(
         'inline-flex items-center justify-center gap-2 rounded-lg font-medium',
         'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-stone-950',
