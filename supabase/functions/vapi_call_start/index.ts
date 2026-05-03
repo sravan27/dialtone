@@ -25,6 +25,27 @@ import {
 } from '../_shared/context.ts';
 import { toJson } from '../_shared/call-state.ts';
 
+interface VapiEnvelope {
+  message?: {
+    type?: string;
+    status?: string;
+    call?: Record<string, unknown>;
+    toolCallList?: Array<{
+      id?: string;
+      name?: string;
+      parameters?: Record<string, unknown>;
+    }>;
+    endedReason?: string;
+    timestamp?: string;
+    cost?: number;
+    artifact?: {
+      transcript?: string;
+      recording?: { stereoUrl?: string; monoUrl?: string; url?: string };
+      cost?: number;
+    };
+  };
+}
+
 const RequestSchema = z.object({
   call_id: z.string().min(1),
   caller_phone: z.string().min(1),
@@ -34,62 +55,139 @@ const RequestSchema = z.object({
 Deno.serve(async (req) => {
   try {
     const raw = await readJson(req);
+    const envelope = (raw ?? {}) as VapiEnvelope;
+    const messageType = envelope.message?.type;
+
+    // Legacy internal payload support (used by older tests and local probes).
     const parsed = RequestSchema.safeParse(raw);
-    if (!parsed.success) return badRequest('Invalid payload', parsed.error.flatten());
-
-    const { call_id, caller_phone, destination_phone } = parsed.data;
-    const client = serviceClient();
-
-    const restaurant = await lookupRestaurantByDestination(client, destination_phone);
-    if (!restaurant) return notFound(`No restaurant matches ${destination_phone}`);
-
-    const customer = await lookupCustomer(client, restaurant.restaurant_id, caller_phone);
-
-    // `now` is a UTC instant. `buildPromptContext` projects it into the
-    // restaurant's local wall clock using `restaurant.restaurant_timezone`
-    // — do not pre-shift it here.
-    const now = new Date();
-    const context = await buildPromptContext(client, {
-      restaurant,
-      customer,
-      caller_phone,
-      now,
-    });
-
-    const prompt = renderPrompt(context);
-    const tools = selectTools({
-      reservations_enabled: context.reservations_enabled,
-      knowledge_base_enabled: context.knowledge_base_enabled,
-    });
-    const firstMessage = renderGreeting(
-      context.tone,
-      context.reservations_enabled,
-      context.restaurant_name,
-      restaurant.voice_agent_greeting,
-    );
-
-    // Upsert with ignoreDuplicates: on a retry, this is a no-op; the
-    // existing voice_calls row (and its in-progress cart) stays intact.
-    const { error: insertErr } = await client
-      .from('voice_calls')
-      .upsert(
-        {
-          restaurant_id: restaurant.restaurant_id,
-          vapi_call_id: call_id,
-          customer_phone: caller_phone,
-          started_at: now.toISOString(),
-          raw_payload: toJson({
-            restaurant_id: restaurant.restaurant_id,
-            location_id: restaurant.location_id,
-            caller_phone,
-            cart: { items: [] },
-            tool_log: [{ tool: 'vapi_call_start', at: now.toISOString() }],
-          }),
-        },
-        { onConflict: 'vapi_call_id', ignoreDuplicates: true },
+    if (parsed.success) {
+      return await handleAssistantRequest(
+        parsed.data.call_id,
+        parsed.data.caller_phone,
+        parsed.data.destination_phone,
+        false,
       );
-    if (insertErr) throw insertErr;
+    }
 
+    if (!messageType) {
+      return badRequest('Invalid payload: expected legacy call payload or message.type');
+    }
+
+    if (messageType === 'assistant-request' || messageType === 'call-start') {
+      const call = envelope.message?.call ?? {};
+      const callId = firstString(call['id'], call['call_id']);
+      const callerPhone = firstString(
+        deepReadString(call, ['customer', 'number']),
+        deepReadString(envelope as Record<string, unknown>, ['customer', 'number']),
+        deepReadString(call, ['customer', 'phoneNumber']),
+      );
+      const destinationPhone = firstString(
+        deepReadString(call, ['phoneNumber', 'number']),
+        deepReadString(envelope as Record<string, unknown>, ['phoneNumber', 'number']),
+      );
+
+      if (!callId || !callerPhone || !destinationPhone) {
+        return badRequest('assistant-request is missing call.id, customer.number, or phoneNumber.number');
+      }
+
+      return await handleAssistantRequest(callId, callerPhone, destinationPhone, true);
+    }
+
+    if (messageType === 'tool-calls') {
+      return await handleToolCalls(envelope);
+    }
+
+    if (messageType === 'end-of-call-report') {
+      return await handleEndOfCallReport(envelope);
+    }
+
+    if (messageType === 'status-update' || messageType === 'hang') {
+      return jsonResponse({ received: true, ignored: messageType });
+    }
+
+    return jsonResponse({ received: true, ignored: messageType });
+  } catch (e) {
+    return serverError('call_start_failed', e);
+  }
+});
+
+function firstString(...values: Array<unknown>): string | null {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function deepReadString(obj: Record<string, unknown>, path: string[]): string | null {
+  let cur: unknown = obj;
+  for (const key of path) {
+    if (!cur || typeof cur !== 'object') return null;
+    cur = (cur as Record<string, unknown>)[key];
+  }
+  return typeof cur === 'string' && cur.trim().length > 0 ? cur : null;
+}
+
+async function handleAssistantRequest(
+  callId: string,
+  callerPhone: string,
+  destinationPhone: string,
+  vapiShape: boolean,
+): Promise<Response> {
+  const client = serviceClient();
+
+  const restaurant = await lookupRestaurantByDestination(client, destinationPhone);
+  if (!restaurant) return notFound(`No restaurant matches ${destinationPhone}`);
+
+  const customer = await lookupCustomer(client, restaurant.restaurant_id, callerPhone);
+
+  // `now` is a UTC instant. `buildPromptContext` projects it into the
+  // restaurant's local wall clock using `restaurant.restaurant_timezone`
+  // — do not pre-shift it here.
+  const now = new Date();
+  const context = await buildPromptContext(client, {
+    restaurant,
+    customer,
+    caller_phone: callerPhone,
+    now,
+  });
+
+  const prompt = renderPrompt(context);
+  const tools = selectTools({
+    reservations_enabled: context.reservations_enabled,
+    knowledge_base_enabled: context.knowledge_base_enabled,
+  });
+  const firstMessage = renderGreeting(
+    context.tone,
+    context.reservations_enabled,
+    context.restaurant_name,
+    restaurant.voice_agent_greeting,
+  );
+
+  // Upsert with ignoreDuplicates: on a retry, this is a no-op; the
+  // existing voice_calls row (and its in-progress cart) stays intact.
+  const { error: insertErr } = await client
+    .from('voice_calls')
+    .upsert(
+      {
+        restaurant_id: restaurant.restaurant_id,
+        vapi_call_id: callId,
+        customer_phone: callerPhone,
+        started_at: now.toISOString(),
+        raw_payload: toJson({
+          restaurant_id: restaurant.restaurant_id,
+          location_id: restaurant.location_id,
+          caller_phone: callerPhone,
+          cart: { items: [] },
+          tool_log: [{ tool: 'vapi_call_start', at: now.toISOString() }],
+        }),
+      },
+      { onConflict: 'vapi_call_id', ignoreDuplicates: true },
+    );
+  if (insertErr) throw insertErr;
+
+  if (!vapiShape) {
     return jsonResponse({
       status: 'ok',
       first_message: firstMessage,
@@ -102,7 +200,138 @@ Deno.serve(async (req) => {
         is_currently_open: context.is_currently_open,
       },
     });
-  } catch (e) {
-    return serverError('call_start_failed', e);
   }
-});
+
+  return jsonResponse({
+    assistant: {
+      firstMessage,
+      model: {
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        messages: [{ role: 'system', content: prompt }],
+        // Keep both keys during migration; Vapi model config has used
+        // `functions` and `tools` across docs/runtime revisions.
+        tools,
+        functions: tools,
+      },
+    },
+  });
+}
+
+async function invokeEdgeFunction(name: string, payload: unknown): Promise<unknown> {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !serviceRoleKey) {
+    throw new Error('SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY is required for Vapi dispatch');
+  }
+
+  const response = await fetch(`${supabaseUrl}/functions/v1/${name}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${serviceRoleKey}`,
+      apikey: serviceRoleKey,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  let json: unknown = null;
+  try {
+    json = await response.json();
+  } catch {
+    json = { status: 'invalid_json_response' };
+  }
+
+  if (!response.ok) {
+    return {
+      status: 'error',
+      function: name,
+      http_status: response.status,
+      detail: json,
+    };
+  }
+
+  return json;
+}
+
+async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
+  const call = envelope.message?.call ?? {};
+  const callId = firstString((call['id'] as string | undefined) ?? null);
+  if (!callId) return badRequest('tool-calls is missing call.id');
+
+  const toolCallList = envelope.message?.toolCallList ?? [];
+  const results = await Promise.all(
+    toolCallList.map(async (toolCall) => {
+      const name = firstString(toolCall.name) ?? 'unknown_tool';
+      const parameters = toolCall.parameters ?? {};
+
+      if (name === 'end_call') {
+        return {
+          name,
+          toolCallId: toolCall.id ?? null,
+          result: JSON.stringify({
+            status: 'ok',
+            message: 'end_call acknowledged; waiting for end-of-call-report event',
+            reason: parameters['reason'] ?? 'other',
+          }),
+        };
+      }
+
+      const functionName =
+        name === 'get_menu'
+          ? 'vapi_get_menu'
+          : name === 'add_item_to_order'
+            ? 'vapi_add_item'
+            : name === 'remove_last_item'
+              ? 'vapi_remove_last_item'
+              : name === 'finalize_order'
+                ? 'vapi_finalize_order'
+                : null;
+
+      const result = functionName
+        ? await invokeEdgeFunction(functionName, { call_id: callId, arguments: parameters })
+        : { status: 'validation_error', error: `unknown_tool:${name}` };
+
+      return {
+        name,
+        toolCallId: toolCall.id ?? null,
+        result: JSON.stringify(result),
+      };
+    }),
+  );
+
+  return jsonResponse({ results });
+}
+
+async function handleEndOfCallReport(envelope: VapiEnvelope): Promise<Response> {
+  const call = envelope.message?.call ?? {};
+  const callId = firstString(call['id'], call['call_id']);
+  if (!callId) return badRequest('end-of-call-report is missing call.id');
+
+  const payload = {
+    call_id: callId,
+    ended_reason: envelope.message?.endedReason,
+    ended_at: envelope.message?.timestamp,
+    duration_seconds:
+      typeof call['durationSeconds'] === 'number'
+        ? (call['durationSeconds'] as number)
+        : undefined,
+    transcript: envelope.message?.artifact?.transcript,
+    recording_url:
+      envelope.message?.artifact?.recording?.stereoUrl ??
+      envelope.message?.artifact?.recording?.monoUrl ??
+      envelope.message?.artifact?.recording?.url,
+    cost_cents:
+      typeof envelope.message?.cost === 'number'
+        ? Math.max(0, Math.round((envelope.message.cost as number) * 100))
+        : typeof envelope.message?.artifact?.cost === 'number'
+          ? Math.max(0, Math.round(envelope.message.artifact.cost * 100))
+          : undefined,
+  };
+
+  const result = await invokeEdgeFunction('vapi_call_end', payload);
+  if (typeof result === 'object' && result !== null && (result as { status?: string }).status === 'error') {
+    return jsonResponse(result, 500);
+  }
+  return jsonResponse({ received: true });
+}

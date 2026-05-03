@@ -47,14 +47,21 @@ async function startCall(
   destinationPhone = SUIS_DESTINATION,
 ): Promise<void> {
   const body = {
-    call_id: callId,
-    caller_phone: callerPhone,
-    destination_phone: destinationPhone,
+    message: {
+      type: 'assistant-request',
+      call: {
+        id: callId,
+        customer: { number: callerPhone },
+        phoneNumber: { number: destinationPhone },
+      },
+    },
   };
-  let last: { status: number; json: { status: string } } | null = null;
+  let last: { status: number; json: unknown } | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const { status, json } = await callFn<{ status: string }>('vapi_call_start', body);
-    if (status === 200 && json.status === 'ok') return;
+    const { status, json } = await callFn<{
+      assistant?: { firstMessage?: string; model?: { messages?: Array<{ content: string }> } };
+    }>('vapi_call_start', body);
+    if (status === 200 && json.assistant?.firstMessage) return;
     last = { status, json };
     if (status < 500) break;
     await new Promise((r) => setTimeout(r, 200));
@@ -97,38 +104,48 @@ describe('vapi_call_start', () => {
   const callId = uniqueCallId('start');
   afterEach(async () => cleanupCall(callId));
 
-  it('renders prompt + tools + first message for Sui\'s Sushi', async () => {
+  it('returns Vapi assistant-request response shape for Sui\'s Sushi', async () => {
     const { status, json } = await callFn<{
-      status: string;
-      first_message: string;
-      prompt: string;
-      tools: Array<{ name: string }>;
-      context: { restaurant_id: string; is_currently_open: boolean; reservations_enabled: boolean };
+      assistant: {
+        firstMessage: string;
+        model: {
+          messages: Array<{ role: string; content: string }>;
+          tools: Array<{ name: string }>;
+        };
+      };
     }>('vapi_call_start', {
-      call_id: callId,
-      caller_phone: '+15555550001',
-      destination_phone: SUIS_DESTINATION,
+      message: {
+        type: 'assistant-request',
+        call: {
+          id: callId,
+          customer: { number: '+15555550001' },
+          phoneNumber: { number: SUIS_DESTINATION },
+        },
+      },
     });
 
     expect(status).toBe(200);
-    expect(json.status).toBe('ok');
-    expect(json.first_message).toContain("Sui's Sushi");
-    expect(json.prompt).toContain("phone assistant for Sui's Sushi");
-    expect(json.tools.map((t) => t.name)).toEqual([
+    expect(json.assistant.firstMessage).toContain("Sui's Sushi");
+    expect(json.assistant.model.messages[0]?.content).toContain("phone assistant for Sui's Sushi");
+    expect(json.assistant.model.tools.map((t) => t.name)).toEqual([
       'get_menu',
       'add_item_to_order',
       'remove_last_item',
       'finalize_order',
       'end_call',
     ]);
-    expect(json.context.restaurant_id).toBe(SUIS_SUSHI_ID);
   });
 
   it('returns 404 for an unknown destination number', async () => {
     const { status, json } = await callFn<{ status: string }>('vapi_call_start', {
-      call_id: uniqueCallId('start-404'),
-      caller_phone: '+15555550099',
-      destination_phone: '+15550000000',
+      message: {
+        type: 'assistant-request',
+        call: {
+          id: uniqueCallId('start-404'),
+          customer: { number: '+15555550099' },
+          phoneNumber: { number: '+15550000000' },
+        },
+      },
     });
     expect(status).toBe(404);
     expect(json.status).toBe('not_found');
@@ -143,6 +160,71 @@ describe('vapi_call_start', () => {
       .single();
     expect(data?.restaurant_id).toBe(SUIS_SUSHI_ID);
     expect((data?.raw_payload as { location_id: string }).location_id).toBe(SUIS_SUSHI_LOCATION_ID);
+  });
+
+  it('dispatches tool-calls and returns per-tool results', async () => {
+    await startCall(callId);
+    const { status, json } = await callFn<{
+      results: Array<{ name: string; toolCallId: string; result: string }>;
+    }>('vapi_call_start', {
+      message: {
+        type: 'tool-calls',
+        call: { id: callId },
+        toolCallList: [
+          {
+            id: 'tc-1',
+            name: 'get_menu',
+            parameters: { category: 'Sushi Rolls' },
+          },
+        ],
+      },
+    });
+
+    expect(status).toBe(200);
+    expect(json.results).toHaveLength(1);
+    expect(json.results[0]?.name).toBe('get_menu');
+    expect(json.results[0]?.toolCallId).toBe('tc-1');
+    const parsedResult = JSON.parse(json.results[0]!.result) as {
+      status: string;
+      menu: { categories: Array<{ name: string }> };
+    };
+    expect(parsedResult.status).toBe('ok');
+    expect(parsedResult.menu.categories[0]?.name).toBe('Sushi Rolls');
+  });
+
+  it('dispatches end-of-call-report to vapi_call_end patching the call row', async () => {
+    await startCall(callId);
+    const endedAt = new Date().toISOString();
+
+    const { status, json } = await callFn<{ received: boolean }>('vapi_call_start', {
+      message: {
+        type: 'end-of-call-report',
+        endedReason: 'other',
+        timestamp: endedAt,
+        call: { id: callId, durationSeconds: 33 },
+        artifact: {
+          transcript: 'AI: hello User: hi',
+          recording: { stereoUrl: 'https://example.com/rec.mp3' },
+          cost: 0.12,
+        },
+      },
+    });
+
+    expect(status).toBe(200);
+    expect(json.received).toBe(true);
+
+    const { data } = await serviceClient
+      .from('voice_calls')
+      .select('ended_reason, duration_seconds, transcript, recording_url, cost_cents, ended_at')
+      .eq('vapi_call_id', callId)
+      .single();
+    expect(data?.ended_reason).toBe('other');
+    expect(data?.duration_seconds).toBe(33);
+    expect(data?.transcript).toContain('AI: hello');
+    expect(data?.recording_url).toBe('https://example.com/rec.mp3');
+    expect(data?.cost_cents).toBe(12);
+    expect(data?.ended_at).toBeTruthy();
+    expect(new Date(data!.ended_at!).toISOString()).toBe(new Date(endedAt).toISOString());
   });
 });
 

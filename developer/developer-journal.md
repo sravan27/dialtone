@@ -4,6 +4,42 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 3, 2026 — Path B kickoff: Vapi server-url contract rewrite
+
+**What was done:**
+
+- Reworked [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts) from a single call-start payload handler into a Vapi envelope dispatcher keyed on `message.type`.
+- Added `assistant-request` response support in Vapi's expected shape:
+  - Returns `{ assistant: { firstMessage, model: { messages, tools/functions } } }` instead of the old internal `{ status, prompt, tools, first_message, context }` shape.
+  - Kept legacy payload compatibility (`{ call_id, caller_phone, destination_phone }`) so local probes and older callers do not break during migration.
+- Added `tool-calls` dispatch in `vapi_call_start`:
+  - Maps Vapi tool names (`get_menu`, `add_item_to_order`, `remove_last_item`, `finalize_order`) to the existing Edge Functions (`vapi_get_menu`, `vapi_add_item`, `vapi_remove_last_item`, `vapi_finalize_order`).
+  - Returns Vapi `results[]` entries (`name`, `toolCallId`, stringified `result`) per tool call.
+- Added `end-of-call-report` dispatch in `vapi_call_start`:
+  - Translates Vapi report fields (`endedReason`, `artifact.transcript`, `artifact.recording`, `artifact.cost`) into the existing `vapi_call_end` payload and forwards server-side.
+  - Cost conversion is dollars -> integer cents via `Math.round(value * 100)`.
+- Added safe no-op handling for informational server-url events (`status-update`, `hang`) so unknown informational traffic is acked instead of failing.
+
+**Tests and validation:**
+
+- Updated [packages/shared/test/db/voice.test.ts](packages/shared/test/db/voice.test.ts) to assert the Vapi contract directly:
+  - `assistant-request` shape assertions (firstMessage + system prompt + tools list).
+  - `tool-calls` dispatch assertions (result envelope + parsed tool result).
+  - `end-of-call-report` dispatch assertion (call row patched via `vapi_call_end`).
+- `pnpm ci:fast` passed (220 unit tests).
+- Targeted integration run passed: `pnpm vitest run --config vitest.integration.config.ts packages/shared/test/db/voice.test.ts` (18/18).
+
+**Decisions and rationale:**
+
+- Reused existing function boundaries (`vapi_get_menu`, `vapi_add_item`, `vapi_remove_last_item`, `vapi_finalize_order`, `vapi_call_end`) instead of duplicating business logic inside `vapi_call_start`. This keeps tax/cart/order logic single-sourced and lowers regression risk.
+- Preserved the legacy payload branch to keep local operational tooling and older tests functional while migrating callers to the Vapi envelope.
+- Included both `model.tools` and `model.functions` in the transient assistant response to tolerate Vapi doc/runtime naming drift observed across revisions.
+
+**Follow-ups / known issues:**
+
+- Full-suite `pnpm test:integration` in this shell reported unrelated failures in `payment.test.ts` due local function serving state (`kitchen_advance_order` not found in the currently running functions runtime), not from the Path B contract changes.
+- Next Path B step is validating this rewrite against an actual Vapi call (not only local integration harness) and then promoting `status-update` handling from no-op to richer call-lifecycle metrics if needed.
+
 ## May 2, 2026 (later) — Branding schema + branded customer-facing pages; dialtone_menu reversal; doc refresh
 
 **What was done:**
