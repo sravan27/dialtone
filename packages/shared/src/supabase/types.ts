@@ -1427,6 +1427,7 @@ export type Database = {
       sms_direction: "outbound" | "inbound"
       sms_purpose:
         | "payment_link"
+        | "order_confirmed"
         | "order_preparing"
         | "order_ready"
         | "order_completed"
@@ -1598,6 +1599,7 @@ export const Constants = {
       sms_direction: ["outbound", "inbound"],
       sms_purpose: [
         "payment_link",
+        "order_confirmed",
         "order_preparing",
         "order_ready",
         "order_completed",

@@ -41,6 +41,10 @@ export function orderReadySms(input: { restaurant_name: string }): string {
   return `${input.restaurant_name}: your order is ready for pickup!`;
 }
 
+export function orderConfirmedSms(input: { restaurant_name: string }): string {
+  return `${input.restaurant_name}: payment received! We're working on your order and will text you when it's ready.`;
+}
+
 export function orderCompletedSms(input: { restaurant_name: string }): string {
   return `${input.restaurant_name}: thanks for ordering! See you next time.`;
 }

@@ -100,7 +100,7 @@ Replace `<your-project-ref>` with the value from the dashboard. Linking persists
 
 ## 4. Apply All Migrations
 
-The migration set lives in [supabase/migrations/](/home/scotton/dev/projects/dialtone/supabase/migrations) and currently contains (in application order):
+The migration set lives in [supabase/migrations/](../supabase/migrations) and currently contains (in application order):
 
 - `0001_initial.sql` — full schema from `developer/dialtone-schema.sql` (tables, enums, triggers, RLS, `pgvector` + `citext` + `pgcrypto` extensions)
 - `0002_realtime.sql` — adds `orders`, `order_items`, `order_item_modifiers`, `reservations` to `supabase_realtime`

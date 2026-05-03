@@ -15,6 +15,9 @@ import {
 } from './lib/board';
 import { supabase } from './lib/supabase';
 
+const FUNCTIONS_URL =
+  `${(import.meta.env['VITE_SUPABASE_URL'] as string | undefined) ?? 'http://127.0.0.1:54321'}/functions/v1`;
+
 // Session type inferred from the supabase client to avoid taking a
 // direct @supabase/supabase-js dependency in this app.
 type Session = Awaited<ReturnType<typeof supabase.auth.getSession>>['data']['session'];
@@ -492,7 +495,7 @@ function KitchenBoard({
     }
 
     const now = new Date().toISOString();
-    const { nextStatus, optimisticOrder, updates } = createOptimisticAdvance(order, now);
+    const { nextStatus, optimisticOrder } = createOptimisticAdvance(order, now);
     const clearedSelection = nextStatus === 'completed' && selectedOrderIdRef.current === order.id;
 
     setMutatingIds((current) => [...current, order.id]);
@@ -503,13 +506,39 @@ function KitchenBoard({
       setSelectedOrderId(null);
     }
 
-    const { error } = await supabase.from('orders').update(updates).eq('id', order.id);
+    // Use the Edge Function so the status flip and customer SMS happen
+    // atomically on the server rather than a bare client-side write.
+    const { data: session } = await supabase.auth.getSession();
+    const accessToken = session.session?.access_token;
+
+    let advanceError: string | null = null;
+    try {
+      const response = await fetch(`${FUNCTIONS_URL}/kitchen_advance_order`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: JSON.stringify({ order_id: order.id, current_status: order.status }),
+      });
+      if (!response.ok) {
+        // 409 means another device already advanced this order (optimistic-
+        // concurrency guard in kitchen_advance_order). Roll back the local
+        // optimistic update; Realtime will push the authoritative state shortly.
+        advanceError =
+          response.status === 409
+            ? 'Another device already updated this order. The board will refresh automatically.'
+            : 'Could not update the order state. The board has been rolled back.';
+      }
+    } catch {
+      advanceError = 'Could not update the order state. Check your connection.';
+    }
 
     setMutatingIds((current) => current.filter((candidate) => candidate !== order.id));
 
-    if (error) {
-      console.error('Failed to advance kitchen order', error);
-      setBoardError('Could not update the order state. The board has been rolled back.');
+    if (advanceError) {
+      console.error('Failed to advance kitchen order', advanceError);
+      setBoardError(advanceError);
       setOrders((current) => upsertKitchenOrder(current, order));
 
       if (clearedSelection) {

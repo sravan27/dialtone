@@ -1,0 +1,162 @@
+/**
+ * kitchen_advance_order — authenticated kitchen endpoint to advance an
+ * order's status and dispatch the corresponding customer SMS.
+ *
+ * Status progression:
+ *   paid -> preparing  -> dispatchSms(order_preparing)
+ *   preparing -> ready -> dispatchSms(order_ready)
+ *   ready -> completed -> dispatchSms(order_completed)  [optional, see below]
+ *
+ * Auth: caller must be an active staff member of the same restaurant
+ * as the target order. We verify the JWT via the anon client then
+ * switch to service_role for writes.
+ *
+ * Optimistic-concurrency guard: the update is scoped to the expected
+ * `current_status` passed by the caller. If the order has already
+ * advanced (e.g. a race between two tablets), the UPDATE matches zero
+ * rows — we return 409 so the client can re-read and reconcile.
+ *
+ * SMS dispatch failure is non-fatal: the status flip is already
+ * persisted. We log the error and return success so the kitchen board
+ * is never stuck on a transient SMS outage.
+ */
+
+import { createClient } from '@supabase/supabase-js';
+import { z } from 'zod';
+
+import type { Database } from '../../../packages/shared/src/supabase/types.ts';
+import {
+  orderCompletedSms,
+  orderPreparingSms,
+  orderReadySms,
+} from '../../../packages/shared/src/payment/index.ts';
+import { requireEnv } from '../_shared/env.ts';
+import {
+  badRequest,
+  handlePreflight,
+  jsonResponse,
+  readJson,
+  serverError,
+} from '../_shared/http.ts';
+import { serviceClient } from '../_shared/supabase.ts';
+import { dispatchSms } from '../_shared/sms.ts';
+
+type OrderStatus = Database['public']['Enums']['order_status'];
+type SmsPurpose = Database['public']['Enums']['sms_purpose'];
+
+const VALID_TRANSITIONS: Record<string, { next: OrderStatus; smsPurpose: SmsPurpose }> = {
+  paid: { next: 'preparing', smsPurpose: 'order_preparing' },
+  preparing: { next: 'ready', smsPurpose: 'order_ready' },
+  ready: { next: 'completed', smsPurpose: 'order_completed' },
+};
+
+const RequestSchema = z.object({
+  order_id: z.string().uuid(),
+  current_status: z.enum(['paid', 'preparing', 'ready']),
+});
+
+Deno.serve(async (req) => {
+  const preflight = handlePreflight(req);
+  if (preflight) return preflight;
+
+  try {
+    const parsed = RequestSchema.safeParse(await readJson(req));
+    if (!parsed.success) return badRequest('Invalid payload', parsed.error.flatten());
+    const body = parsed.data;
+
+    const authHeader = req.headers.get('authorization');
+    if (!authHeader) return jsonResponse({ status: 'unauthorized' }, 401);
+
+    const authedClient = createClient<Database>(
+      requireEnv('SUPABASE_URL'),
+      requireEnv('SUPABASE_ANON_KEY'),
+      {
+        global: { headers: { Authorization: authHeader } },
+        auth: { persistSession: false },
+      },
+    );
+
+    const { data: userRes, error: userErr } = await authedClient.auth.getUser();
+    if (userErr || !userRes.user) return jsonResponse({ status: 'unauthorized' }, 401);
+
+    const service = serviceClient();
+
+    // Look up the order first to verify restaurant ownership.
+    const { data: order, error: orderErr } = await service
+      .from('orders')
+      .select('id, status, restaurant_id, customer_phone, restaurants(name)')
+      .eq('id', body.order_id)
+      .single();
+    if (orderErr) throw orderErr;
+    if (!order) return jsonResponse({ status: 'not_found', message: 'order_not_found' }, 404);
+
+    // Verify the caller is active staff for this order's restaurant.
+    const { data: staffRow, error: staffErr } = await service
+      .from('staff')
+      .select('id')
+      .eq('user_id', userRes.user.id)
+      .eq('restaurant_id', order.restaurant_id)
+      .eq('is_active', true)
+      .maybeSingle();
+    if (staffErr) throw staffErr;
+    if (!staffRow) return jsonResponse({ status: 'forbidden' }, 403);
+
+    const transition = VALID_TRANSITIONS[body.current_status];
+    if (!transition) {
+      return badRequest('invalid_transition', { current_status: body.current_status });
+    }
+
+    const now = new Date().toISOString();
+    const timestampField =
+      transition.next === 'preparing' ? 'preparing_at'
+      : transition.next === 'ready' ? 'ready_at'
+      : 'completed_at';
+
+    const { data: updated, error: updateErr } = await service
+      .from('orders')
+      .update({ status: transition.next, [timestampField]: now })
+      .eq('id', body.order_id)
+      .eq('status', body.current_status)   // optimistic-concurrency guard
+      .select('id, status')
+      .maybeSingle();
+
+    if (updateErr) throw updateErr;
+
+    if (!updated) {
+      // Zero rows matched — order already advanced or wrong current_status.
+      return jsonResponse(
+        { status: 'conflict', message: 'order_already_advanced' },
+        409,
+      );
+    }
+
+    // Dispatch SMS — non-fatal on failure.
+    const restaurantName =
+      (order.restaurants as { name: string } | null)?.name ?? 'Your restaurant';
+    try {
+      if (order.customer_phone) {
+        let body_text: string;
+        if (transition.smsPurpose === 'order_preparing') {
+          body_text = orderPreparingSms({ restaurant_name: restaurantName });
+        } else if (transition.smsPurpose === 'order_ready') {
+          body_text = orderReadySms({ restaurant_name: restaurantName });
+        } else {
+          body_text = orderCompletedSms({ restaurant_name: restaurantName });
+        }
+        await dispatchSms(service, {
+          restaurant_id: order.restaurant_id,
+          to: order.customer_phone,
+          body: body_text,
+          purpose: transition.smsPurpose,
+          order_id: order.id,
+        });
+      }
+    } catch (smsErr) {
+      console.error('[kitchen_advance_order] SMS dispatch failed (non-fatal)', smsErr);
+    }
+
+    return jsonResponse({ status: 'ok', order_id: updated.id, new_status: updated.status });
+  } catch (e) {
+    return serverError('kitchen_advance_order_failed', e);
+  }
+});

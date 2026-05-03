@@ -8,7 +8,7 @@
  *      duplicate deliveries (Stripe retries on any non-2xx) are
  *      swallowed by the constraint — that's the idempotency boundary.
  *   4. Dispatch on `event.type`:
- *        checkout.session.completed  -> orders.status = 'paid'
+ *        checkout.session.completed  -> orders.status = 'paid' + confirmation SMS
  *        payment_intent.payment_failed -> orders.status = 'failed'
  *        checkout.session.expired    -> orders.status = 'failed'
  *      Other events are acknowledged without side effect.
@@ -26,9 +26,11 @@ import { verifyStripeSignature } from '../../../packages/shared/src/payment/inde
 import type {
   StripeWebhookEvent,
 } from '../../../packages/shared/src/payment/index.ts';
+import { orderConfirmedSms } from '../../../packages/shared/src/payment/index.ts';
 import { optionalEnv } from '../_shared/env.ts';
 import { jsonResponse, serverError } from '../_shared/http.ts';
 import { serviceClient } from '../_shared/supabase.ts';
+import { dispatchSms } from '../_shared/sms.ts';
 
 const HANDLED_EVENT_TYPES = new Set([
   'checkout.session.completed',
@@ -123,7 +125,10 @@ Deno.serve(async (req) => {
     }
 
     if (event.type === 'checkout.session.completed') {
-      const { error } = await client
+      // Return the updated row so we can confirm a row was actually changed.
+      // Supabase resolves with error:null and data:[] when zero rows match,
+      // so we must inspect data rather than relying on the absence of an error.
+      const { data: updatedRows, error } = await client
         .from('orders')
         .update({
           status: 'paid',
@@ -134,8 +139,36 @@ Deno.serve(async (req) => {
         })
         .eq('id', orderId)
         // Guard against re-applying if the order is already past pending_payment.
-        .eq('status', 'pending_payment');
+        .eq('status', 'pending_payment')
+        .select('id')
+        .maybeSingle();
       if (error) throw error;
+
+      // Only dispatch confirmation SMS when this event actually flipped the
+      // status. updatedRows is null when zero rows matched (order already paid
+      // or further along), preventing a duplicate SMS on Stripe retries.
+      if (updatedRows) {
+        try {
+          const { data: orderRow } = await client
+            .from('orders')
+            .select('customer_phone, restaurant_id, restaurants(name)')
+            .eq('id', orderId)
+            .single();
+          if (orderRow?.customer_phone) {
+            const restaurantName =
+              (orderRow.restaurants as { name: string } | null)?.name ?? 'Your restaurant';
+            await dispatchSms(client, {
+              restaurant_id: orderRow.restaurant_id,
+              to: orderRow.customer_phone,
+              body: orderConfirmedSms({ restaurant_name: restaurantName }),
+              purpose: 'order_confirmed',
+              order_id: orderId,
+            });
+          }
+        } catch (smsErr) {
+          console.error('[stripe_webhook] order_confirmed SMS failed (non-fatal)', smsErr);
+        }
+      }
     } else if (
       event.type === 'payment_intent.payment_failed' ||
       event.type === 'checkout.session.expired'

@@ -509,3 +509,233 @@ describe('vapi_call_start — idempotency', () => {
     expect(cart?.items).toHaveLength(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// stripe_webhook — order_confirmed SMS
+// ---------------------------------------------------------------------------
+
+describe('stripe_webhook — order_confirmed SMS on checkout.session.completed', () => {
+  const createdOrderIds: string[] = [];
+  const createdEventIds: string[] = [];
+  afterEach(async () => {
+    if (createdEventIds.length > 0) {
+      await serviceClient.from('payment_events').delete().in('stripe_event_id', createdEventIds);
+      createdEventIds.length = 0;
+    }
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  it('dispatches an order_confirmed SMS when checkout.session.completed is received', async () => {
+    // Create a pending card order to have a valid order_id + customer_phone.
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json: orderJson } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550020',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    expect(orderJson.status).toBe('ok');
+    createdOrderIds.push(orderJson.order_id);
+
+    const eventId = uniqueId('evt-confirmed-sms');
+    createdEventIds.push(eventId);
+
+    const { status, json } = await callFn<{ status: string; handled: boolean }>(
+      'stripe_webhook',
+      {
+        id: eventId,
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: `cs_test_${orderJson.order_id}`,
+            amount_total: 1101,
+            payment_intent: `pi_test_${orderJson.order_id}`,
+            metadata: { order_id: orderJson.order_id, restaurant_id: SUIS_SUSHI_ID },
+          },
+        },
+        created: Math.floor(Date.now() / 1000),
+        livemode: false,
+      },
+    );
+    expect(status).toBe(200);
+    expect(json.handled).toBe(true);
+
+    // One payment_link SMS (from admin_create_manual_order) + one order_confirmed.
+    const { data: smsRows } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, direction')
+      .eq('order_id', orderJson.order_id)
+      .order('created_at');
+    expect(smsRows).toHaveLength(2);
+    expect(smsRows![0].purpose).toBe('payment_link');
+    expect(smsRows![1].purpose).toBe('order_confirmed');
+    expect(smsRows![1].direction).toBe('outbound');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// kitchen_advance_order
+// ---------------------------------------------------------------------------
+
+describe('kitchen_advance_order', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  /** Create a paid order (cash, bypasses Stripe) to use as the board starting point. */
+  async function createPaidOrder(customerPhone = '+14155550030'): Promise<string> {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: customerPhone,
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    if (json.status !== 'ok') throw new Error(`setup failed: ${JSON.stringify(json)}`);
+    createdOrderIds.push(json.order_id);
+    return json.order_id;
+  }
+
+  it('advances paid -> preparing, sets preparing_at, dispatches SMS, returns ok', async () => {
+    const orderId = await createPaidOrder('+14155550031');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{ status: string; new_status: string }>(
+      'kitchen_advance_order',
+      { order_id: orderId, current_status: 'paid' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.new_status).toBe('preparing');
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, preparing_at')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('preparing');
+    expect(order?.preparing_at).toBeTruthy();
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose')
+      .eq('order_id', orderId);
+    expect(sms?.some((r) => r.purpose === 'order_preparing')).toBe(true);
+  });
+
+  it('advances preparing -> ready, sets ready_at, dispatches SMS', async () => {
+    const orderId = await createPaidOrder('+14155550032');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    await callFn('kitchen_advance_order', { order_id: orderId, current_status: 'paid' }, `Bearer ${accessToken}`);
+    const { status, json } = await callFn<{ status: string; new_status: string }>(
+      'kitchen_advance_order',
+      { order_id: orderId, current_status: 'preparing' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(200);
+    expect(json.new_status).toBe('ready');
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose')
+      .eq('order_id', orderId);
+    expect(sms?.some((r) => r.purpose === 'order_ready')).toBe(true);
+  });
+
+  it('advances ready -> completed, sets completed_at', async () => {
+    const orderId = await createPaidOrder('+14155550033');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    await callFn('kitchen_advance_order', { order_id: orderId, current_status: 'paid' }, `Bearer ${accessToken}`);
+    await callFn('kitchen_advance_order', { order_id: orderId, current_status: 'preparing' }, `Bearer ${accessToken}`);
+    const { status, json } = await callFn<{ status: string; new_status: string }>(
+      'kitchen_advance_order',
+      { order_id: orderId, current_status: 'ready' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(200);
+    expect(json.new_status).toBe('completed');
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, completed_at')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('completed');
+    expect(order?.completed_at).toBeTruthy();
+  });
+
+  it('returns 409 on stale current_status (optimistic-concurrency guard)', async () => {
+    const orderId = await createPaidOrder('+14155550034');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    // Advance to preparing first.
+    await callFn('kitchen_advance_order', { order_id: orderId, current_status: 'paid' }, `Bearer ${accessToken}`);
+
+    // Attempt to advance using the old current_status — simulates a stale tap.
+    const { status, json } = await callFn<{ status: string }>(
+      'kitchen_advance_order',
+      { order_id: orderId, current_status: 'paid' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(409);
+    expect(json.status).toBe('conflict');
+  });
+
+  it('returns 401 without an Authorization header', async () => {
+    const orderId = await createPaidOrder('+14155550035');
+    const { status } = await callFn('kitchen_advance_order', { order_id: orderId, current_status: 'paid' });
+    expect(status).toBe(401);
+  });
+
+  it("returns 403 for staff from a different restaurant", async () => {
+    const orderId = await createPaidOrder('+14155550036');
+    const accessToken = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'kitchen_advance_order',
+      { order_id: orderId, current_status: 'paid' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+  });
+});
