@@ -8,3 +8,8 @@ coverage/
 .turbo/
 .pnpm-store/
 developer/porkbun-twofactor
+
+# Local debugging scratch — generated during sessions, never commit
+developer/stripe-events.txt
+developer/stripe-test-cards.png
+developer/scratch/
