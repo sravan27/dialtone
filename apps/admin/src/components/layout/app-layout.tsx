@@ -12,6 +12,11 @@ interface NavItem {
   label: string;
 }
 
+interface NavSection {
+  heading?: string;
+  items: NavItem[];
+}
+
 /**
  * Root shell for authenticated admin pages.
  * Renders a fixed left sidebar with role-aware navigation and a main content area.
@@ -53,12 +58,29 @@ export function AppLayout() {
     );
   }
 
-  const navItems: NavItem[] = [
-    { to: '/orders', label: 'Orders' },
-    ...(staffRole && canManageMenu(staffRole) ? [{ to: '/menu', label: 'Menu' }] : []),
-    ...(staffRole && canManageHours(staffRole) ? [{ to: '/hours', label: 'Hours' }] : []),
-    ...(staffRole && canManageMenu(staffRole)
-      ? [{ to: '/settings/payments', label: 'Payments' }]
+  const canManage = staffRole ? canManageMenu(staffRole) : false;
+  const canHours = staffRole ? canManageHours(staffRole) : false;
+
+  const navSections: NavSection[] = [
+    {
+      items: [
+        { to: '/orders', label: 'Orders' },
+        { to: '/reservations', label: 'Reservations' },
+        ...(canManage ? [{ to: '/menu', label: 'Menu' }] : []),
+        ...(canHours ? [{ to: '/hours', label: 'Hours' }] : []),
+      ],
+    },
+    ...(canManage
+      ? [
+          {
+            heading: 'Settings',
+            items: [
+              { to: '/settings/payments', label: 'Payments' },
+              { to: '/settings/tables', label: 'Tables' },
+              { to: '/settings/reservations', label: 'Reservation rules' },
+            ],
+          },
+        ]
       : []),
   ];
 
@@ -85,25 +107,34 @@ export function AppLayout() {
         </div>
 
         {/* Nav links */}
-        <nav className="flex-1 space-y-0.5 px-2 py-3">
-          {navItems.map(({ to, label }) => (
-            <NavLink
-              key={to}
-              to={to}
-              className={({ isActive }) =>
-                cn(
-                  'flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors',
-                  !isActive && 'text-stone-400 hover:bg-white/5 hover:text-stone-100',
-                )
-              }
-              style={({ isActive }) =>
-                isActive
-                  ? { backgroundColor: hexToRgba(primary, 0.15), color: primary }
-                  : undefined
-              }
-            >
-              {label}
-            </NavLink>
+        <nav className="flex-1 space-y-3 px-2 py-3">
+          {navSections.map((section, idx) => (
+            <div key={section.heading ?? idx} className="space-y-0.5">
+              {section.heading && (
+                <p className="px-3 pt-2 text-[10px] font-semibold uppercase tracking-widest text-stone-500">
+                  {section.heading}
+                </p>
+              )}
+              {section.items.map(({ to, label }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  className={({ isActive }) =>
+                    cn(
+                      'flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                      !isActive && 'text-stone-400 hover:bg-white/5 hover:text-stone-100',
+                    )
+                  }
+                  style={({ isActive }) =>
+                    isActive
+                      ? { backgroundColor: hexToRgba(primary, 0.15), color: primary }
+                      : undefined
+                  }
+                >
+                  {label}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
 

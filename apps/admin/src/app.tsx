@@ -10,6 +10,9 @@ import { OrdersPage } from './pages/orders/orders-page';
 import { NewOrderPage } from './pages/orders/new-order-page';
 import { OrderResultPage } from './pages/orders/order-result-page';
 import { PaymentsSettingsPage } from './pages/settings/payments-page';
+import { TablesPage } from './pages/settings/tables-page';
+import { ReservationRulesPage } from './pages/settings/reservation-rules-page';
+import { ReservationsPage } from './pages/reservations/reservations-page';
 
 /**
  * Redirects unauthenticated users to /sign-in.
@@ -109,11 +112,28 @@ function AppRoutes() {
         />
         <Route path="/orders" element={<OrdersPage />} />
         <Route path="/orders/new" element={<NewOrderPage />} />
+        <Route path="/reservations" element={<ReservationsPage />} />
         <Route
           path="/settings/payments"
           element={
             <ManagerRoute>
               <PaymentsSettingsPage />
+            </ManagerRoute>
+          }
+        />
+        <Route
+          path="/settings/tables"
+          element={
+            <ManagerRoute>
+              <TablesPage />
+            </ManagerRoute>
+          }
+        />
+        <Route
+          path="/settings/reservations"
+          element={
+            <ManagerRoute>
+              <ReservationRulesPage />
             </ManagerRoute>
           }
         />

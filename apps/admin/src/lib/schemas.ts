@@ -136,3 +136,57 @@ export const ManualOrderSchema = z.object({
 });
 
 export type ManualOrderValues = z.infer<typeof ManualOrderSchema>;
+
+// ---------------------------------------------------------------------------
+// Reservations — settings forms
+// ---------------------------------------------------------------------------
+
+/** Create / edit dining table. */
+export const DiningTableSchema = z.object({
+  label: z.string().min(1, 'Label is required').max(100),
+  capacity: z.number().int().min(1, 'Capacity must be at least 1').max(20),
+  tags: z.array(z.string().min(1).max(40)).max(8),
+  is_active: z.boolean(),
+});
+
+export type DiningTableValues = z.infer<typeof DiningTableSchema>;
+
+/**
+ * Reservation rules form.
+ *
+ * Note: `reminder_hours_before` is in HOURS to match the DB column unit;
+ * the voice agent reads this value via prompt context.
+ *
+ * `max_covers_per_slot` is nullable — the form models it as the pair
+ * `max_covers_enabled` (boolean) + `max_covers_per_slot` (number) so the
+ * UI can render a checkbox + numeric input; on save, the boolean gates
+ * which value gets persisted (the number when enabled, otherwise null).
+ */
+export const ReservationRulesSchema = z
+  .object({
+    reservations_enabled: z.boolean(),
+    max_party_size: z.number().int().min(1).max(50),
+    min_lead_time_minutes: z.number().int().min(0).max(10080),
+    max_lead_time_days: z.number().int().min(1).max(365),
+    default_duration_minutes: z.number().int().min(15).max(480),
+    slot_interval_minutes: z.number().int().min(5).max(120),
+    max_covers_enabled: z.boolean(),
+    max_covers_per_slot: z.number().int().min(1).max(1000).nullable(),
+    reminder_hours_before: z.number().int().min(0).max(48),
+  })
+  .refine(
+    (d) => d.min_lead_time_minutes / 60 < d.max_lead_time_days * 24,
+    {
+      message: 'Min lead time must be less than max lead time',
+      path: ['min_lead_time_minutes'],
+    },
+  )
+  .refine(
+    (d) => !d.max_covers_enabled || (d.max_covers_per_slot != null && d.max_covers_per_slot >= 1),
+    {
+      message: 'Set a cover cap or disable the limit',
+      path: ['max_covers_per_slot'],
+    },
+  );
+
+export type ReservationRulesValues = z.infer<typeof ReservationRulesSchema>;

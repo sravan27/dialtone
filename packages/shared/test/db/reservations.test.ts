@@ -1,0 +1,624 @@
+/**
+ * M9 reservation voice-path integration suite.
+ *
+ * Exercises the four reservation Edge Functions against the live local
+ * Supabase stack (vapi_check_availability, vapi_create_reservation,
+ * vapi_cancel_reservation, dispatch_reservation_reminders) plus the
+ * underlying `check_reservation_availability` and `vapi_create_reservation`
+ * SQL RPCs.
+ *
+ * Prerequisites (mirror voice.test.ts):
+ *   pnpm supabase start
+ *   pnpm supabase functions serve --no-verify-jwt   (or stack-served)
+ *
+ * Vitest runs these serially (maxForks: 1) so Promise.all races don't
+ * collide with other suites.
+ */
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  LOCAL_SERVICE_ROLE_KEY,
+  SUIS_SUSHI_ID,
+  SUIS_SUSHI_LOCATION_ID,
+  serviceClient,
+} from './helpers';
+
+const FUNCTIONS_BASE = process.env['SUPABASE_FUNCTIONS_URL'] ?? 'http://127.0.0.1:54321/functions/v1';
+const SUIS_DESTINATION = '+16296001047';
+const RESTAURANT_TZ = 'America/Chicago';
+
+function uniqueCallId(tag: string): string {
+  return `test-res-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function uniquePhone(): string {
+  // Random valid-format US E.164 in the +1555... reserved range.
+  const tail = Math.floor(Math.random() * 9_000_000) + 1_000_000;
+  return `+1555${tail.toString().padStart(7, '0')}`;
+}
+
+async function callFn<T = unknown>(
+  name: string,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): Promise<{ status: number; json: T }> {
+  const res = await fetch(`${FUNCTIONS_BASE}/${name}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(extraHeaders ?? {}) },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json()) as T;
+  return { status: res.status, json };
+}
+
+async function startCall(callId: string, callerPhone: string): Promise<void> {
+  const body = {
+    message: {
+      type: 'assistant-request',
+      call: {
+        id: callId,
+        customer: { number: callerPhone },
+        phoneNumber: { number: SUIS_DESTINATION },
+      },
+    },
+  };
+  const { status, json } = await callFn<{ assistant?: { firstMessage?: string } }>('vapi_call_start', body);
+  if (status !== 200 || !json.assistant?.firstMessage) {
+    throw new Error(`call_start failed: ${status} ${JSON.stringify(json)}`);
+  }
+}
+
+async function cleanupCallAndReservations(callId: string, callerPhone?: string): Promise<void> {
+  if (callerPhone) {
+    await serviceClient
+      .from('reservations')
+      .delete()
+      .eq('customer_phone', callerPhone);
+  }
+  await serviceClient.from('voice_calls').delete().eq('vapi_call_id', callId);
+}
+
+/**
+ * Returns a YYYY-MM-DD / HH:MM pair in restaurant tz that is `hoursFromNow`
+ * hours in the future. Uses Intl.DateTimeFormat to mirror what the agent
+ * would speak based on a clock displayed in restaurant local time.
+ */
+function localDateTimeFromNow(hoursFromNow: number): { date: string; time: string; iso: string } {
+  const ts = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: RESTAURANT_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  const parts = Object.fromEntries(fmt.formatToParts(ts).map((p) => [p.type, p.value]));
+  return {
+    date: `${parts['year']}-${parts['month']}-${parts['day']}`,
+    time: `${parts['hour']}:${parts['minute']}`,
+    iso: ts.toISOString(),
+  };
+}
+
+interface RulesSnapshot {
+  reservations_enabled: boolean;
+  max_party_size: number;
+  min_lead_time_minutes: number;
+  max_lead_time_days: number;
+  default_duration_minutes: number;
+  max_covers_per_slot: number | null;
+  reminder_hours_before: number;
+}
+
+async function snapshotRules(): Promise<RulesSnapshot> {
+  const { data, error } = await serviceClient
+    .from('reservation_rules')
+    .select('reservations_enabled, max_party_size, min_lead_time_minutes, max_lead_time_days, default_duration_minutes, max_covers_per_slot, reminder_hours_before')
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+    .single();
+  if (error || !data) throw error ?? new Error('rules row missing');
+  return data;
+}
+
+async function restoreRules(snap: RulesSnapshot): Promise<void> {
+  await serviceClient
+    .from('reservation_rules')
+    .update(snap)
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+}
+
+let functionsAvailable = false;
+
+beforeAll(async () => {
+  try {
+    const res = await fetch(`${FUNCTIONS_BASE}/vapi_check_availability`, { method: 'POST', body: '{}' });
+    functionsAvailable = res.status !== 0;
+  } catch {
+    functionsAvailable = false;
+  }
+  if (!functionsAvailable) {
+    throw new Error(
+      `Edge Functions not reachable at ${FUNCTIONS_BASE}. Run \`pnpm supabase functions serve\` (or ensure the local stack is up) in a separate shell.`,
+    );
+  }
+});
+
+// ===========================================================================
+// vapi_check_availability
+// ===========================================================================
+
+describe('vapi_check_availability', () => {
+  const callerPhone = uniquePhone();
+  const callId = uniqueCallId('avail');
+
+  beforeAll(async () => startCall(callId, callerPhone));
+  afterAll(async () => cleanupCallAndReservations(callId, callerPhone));
+
+  it('returns available=true for a future open slot with seats', async () => {
+    const slot = localDateTimeFromNow(4);
+    const { status, json } = await callFn<{
+      available: boolean;
+    }>('vapi_check_availability', {
+      call_id: callId,
+      arguments: { date: slot.date, time: slot.time, party_size: 2 },
+    });
+    expect(status).toBe(200);
+    expect(json.available).toBe(true);
+  });
+
+  it('rejects party larger than max_party_size', async () => {
+    const slot = localDateTimeFromNow(4);
+    const { json } = await callFn<{ available: boolean; reason?: string; max_party_size?: number }>(
+      'vapi_check_availability',
+      {
+        call_id: callId,
+        arguments: { date: slot.date, time: slot.time, party_size: 99 },
+      },
+    );
+    expect(json.available).toBe(false);
+    expect(json.reason).toBe('party_too_large');
+    expect(json.max_party_size).toBe(8);
+  });
+
+  it('rejects request inside the lead-time window', async () => {
+    // Seed lead time is 60 minutes — pick 15 minutes from now.
+    const slot = localDateTimeFromNow(0.25);
+    const { json } = await callFn<{ available: boolean; reason?: string }>('vapi_check_availability', {
+      call_id: callId,
+      arguments: { date: slot.date, time: slot.time, party_size: 2 },
+    });
+    expect(json.available).toBe(false);
+    expect(json.reason).toBe('too_soon');
+  });
+
+  it('returns reservations_disabled when the master toggle is off', async () => {
+    const snap = await snapshotRules();
+    try {
+      await serviceClient
+        .from('reservation_rules')
+        .update({ reservations_enabled: false })
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+      const slot = localDateTimeFromNow(4);
+      const { json } = await callFn<{ available: boolean; reason?: string }>('vapi_check_availability', {
+        call_id: callId,
+        arguments: { date: slot.date, time: slot.time, party_size: 2 },
+      });
+      expect(json.available).toBe(false);
+      expect(json.reason).toBe('reservations_disabled');
+    } finally {
+      await restoreRules(snap);
+    }
+  });
+
+  it('returns alternative slots when the requested time is unavailable', async () => {
+    // Deactivate every dining table except one with capacity >= 2 so a single
+    // confirmed reservation occupies the only suitable seat.
+    const { data: tablesAll } = await serviceClient
+      .from('dining_tables')
+      .select('id, capacity, tags, is_active')
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+    const keep = tablesAll!.find((t) => t.capacity >= 2 && t.is_active && t.tags.length === 0)!;
+    const others = tablesAll!.filter((t) => t.id !== keep.id);
+    try {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: false })
+        .in('id', others.map((t) => t.id));
+
+      const slot = localDateTimeFromNow(5);
+      const occupierPhone = uniquePhone();
+      // Block the slot itself.
+      const { error: insErr } = await serviceClient
+        .from('reservations')
+        .insert({
+          restaurant_id: SUIS_SUSHI_ID,
+          location_id: SUIS_SUSHI_LOCATION_ID,
+          customer_phone: occupierPhone,
+          customer_name: 'Slot blocker',
+          party_size: 2,
+          requested_for: slot.iso,
+          duration_minutes: 90,
+          status: 'confirmed',
+        });
+      expect(insErr).toBeNull();
+
+      const { json } = await callFn<{ available: boolean; alternatives?: string[] }>(
+        'vapi_check_availability',
+        {
+          call_id: callId,
+          arguments: { date: slot.date, time: slot.time, party_size: 2 },
+        },
+      );
+      expect(json.available).toBe(false);
+      expect(Array.isArray(json.alternatives)).toBe(true);
+      expect(json.alternatives!.length).toBeGreaterThan(0);
+      expect(json.alternatives!.length).toBeLessThanOrEqual(3);
+      for (const t of json.alternatives!) {
+        expect(t).toMatch(/^\d{2}:\d{2}$/);
+      }
+
+      await serviceClient.from('reservations').delete().eq('customer_phone', occupierPhone);
+    } finally {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: true })
+        .in('id', others.map((t) => t.id));
+    }
+  });
+});
+
+// ===========================================================================
+// vapi_create_reservation
+// ===========================================================================
+
+describe('vapi_create_reservation', () => {
+  let callerPhone: string;
+  let callId: string;
+
+  beforeEach(async () => {
+    callerPhone = uniquePhone();
+    callId = uniqueCallId('create');
+    await startCall(callId, callerPhone);
+  });
+
+  afterEach(async () => cleanupCallAndReservations(callId, callerPhone));
+
+  it('creates a confirmed reservation and dispatches a confirmation SMS', async () => {
+    const slot = localDateTimeFromNow(6);
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id: string;
+      requested_for_display: string;
+    }>('vapi_create_reservation', {
+      call_id: callId,
+      arguments: {
+        date: slot.date,
+        time: slot.time,
+        party_size: 2,
+        customer_name: 'Test Caller',
+      },
+    });
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.reservation_id).toMatch(/^[0-9a-f-]{36}$/);
+
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .select('status, customer_phone, customer_name, party_size, vapi_call_id, duration_minutes')
+      .eq('id', json.reservation_id)
+      .single();
+    expect(row?.status).toBe('confirmed');
+    expect(row?.customer_phone).toBe(callerPhone);
+    expect(row?.customer_name).toBe('Test Caller');
+    expect(row?.party_size).toBe(2);
+    expect(row?.vapi_call_id).toBe(callId);
+    expect(row?.duration_minutes).toBe(90);
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, to_number, body')
+      .eq('to_number', callerPhone)
+      .eq('purpose', 'reservation_confirmation')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+    expect(sms?.body).toContain('reservation confirmed');
+  });
+
+  it('returns 409 slot_unavailable when the slot is taken between availability and create', async () => {
+    // Squeeze tables to 1 then occupy it.
+    const { data: tablesAll } = await serviceClient
+      .from('dining_tables')
+      .select('id, capacity, tags, is_active')
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+    const keep = tablesAll!.find((t) => t.capacity >= 2 && t.is_active && t.tags.length === 0)!;
+    const others = tablesAll!.filter((t) => t.id !== keep.id);
+    const occupierPhone = uniquePhone();
+    const slot = localDateTimeFromNow(6);
+    try {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: false })
+        .in('id', others.map((t) => t.id));
+
+      await serviceClient.from('reservations').insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        customer_phone: occupierPhone,
+        customer_name: 'Squatter',
+        party_size: 2,
+        requested_for: slot.iso,
+        duration_minutes: 90,
+        status: 'confirmed',
+      });
+
+      const { status, json } = await callFn<{ status: string; error?: string }>(
+        'vapi_create_reservation',
+        {
+          call_id: callId,
+          arguments: {
+            date: slot.date,
+            time: slot.time,
+            party_size: 2,
+            customer_name: 'Late Caller',
+          },
+        },
+      );
+      expect(status).toBe(409);
+      expect(json.error).toBe('slot_unavailable');
+    } finally {
+      await serviceClient.from('reservations').delete().eq('customer_phone', occupierPhone);
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: true })
+        .in('id', others.map((t) => t.id));
+    }
+  });
+
+  it('serializes concurrent bookings into the same slot — exactly one wins', async () => {
+    // Squeeze to 1 suitable table.
+    const { data: tablesAll } = await serviceClient
+      .from('dining_tables')
+      .select('id, capacity, tags, is_active')
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+    const keep = tablesAll!.find((t) => t.capacity >= 2 && t.is_active && t.tags.length === 0)!;
+    const others = tablesAll!.filter((t) => t.id !== keep.id);
+
+    try {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: false })
+        .in('id', others.map((t) => t.id));
+
+      const slot = localDateTimeFromNow(7);
+      const args = {
+        call_id: callId,
+        arguments: {
+          date: slot.date,
+          time: slot.time,
+          party_size: 2,
+          customer_name: 'Race Caller',
+        },
+      };
+
+      const [a, b] = await Promise.all([
+        callFn<{ status: string; error?: string }>('vapi_create_reservation', args),
+        callFn<{ status: string; error?: string }>('vapi_create_reservation', args),
+      ]);
+
+      const successes = [a, b].filter((r) => r.status === 200);
+      const conflicts = [a, b].filter((r) => r.status === 409);
+      expect(successes).toHaveLength(1);
+      expect(conflicts).toHaveLength(1);
+      expect(conflicts[0]!.json.error).toBe('slot_unavailable');
+
+      const { count } = await serviceClient
+        .from('reservations')
+        .select('id', { count: 'exact', head: true })
+        .eq('customer_phone', callerPhone)
+        .eq('vapi_call_id', callId);
+      expect(count).toBe(1);
+    } finally {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: true })
+        .in('id', others.map((t) => t.id));
+    }
+  });
+});
+
+// ===========================================================================
+// vapi_cancel_reservation
+// ===========================================================================
+
+describe('vapi_cancel_reservation', () => {
+  let callerPhone: string;
+  let callId: string;
+
+  beforeEach(async () => {
+    callerPhone = uniquePhone();
+    callId = uniqueCallId('cancel');
+    await startCall(callId, callerPhone);
+  });
+
+  afterEach(async () => cleanupCallAndReservations(callId, callerPhone));
+
+  it('cancels the nearest upcoming reservation', async () => {
+    const slot = localDateTimeFromNow(8);
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        customer_phone: callerPhone,
+        customer_name: 'Canceller',
+        party_size: 2,
+        requested_for: slot.iso,
+        duration_minutes: 90,
+        status: 'confirmed',
+      })
+      .select('id')
+      .single();
+
+    const { status, json } = await callFn<{ status: string; party_size: number; cancelled_for: string }>(
+      'vapi_cancel_reservation',
+      { call_id: callId, arguments: { confirmation_details: 'today' } },
+    );
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.party_size).toBe(2);
+
+    const { data: after } = await serviceClient
+      .from('reservations')
+      .select('status, cancelled_at')
+      .eq('id', row!.id)
+      .single();
+    expect(after?.status).toBe('cancelled');
+    expect(after?.cancelled_at).toBeTruthy();
+  });
+
+  it('returns 404 when the caller has no upcoming reservation', async () => {
+    const { status, json } = await callFn<{ status: string; error?: string }>(
+      'vapi_cancel_reservation',
+      { call_id: callId, arguments: { confirmation_details: 'tomorrow' } },
+    );
+    expect(status).toBe(404);
+    expect(json.error).toBe('no_upcoming_reservation');
+  });
+
+  it('skips a reservation already advanced to seated (optimistic guard)', async () => {
+    const slot = localDateTimeFromNow(2);
+    await serviceClient.from('reservations').insert({
+      restaurant_id: SUIS_SUSHI_ID,
+      location_id: SUIS_SUSHI_LOCATION_ID,
+      customer_phone: callerPhone,
+      customer_name: 'Seated Already',
+      party_size: 2,
+      requested_for: slot.iso,
+      duration_minutes: 90,
+      status: 'seated',
+      seated_at: new Date().toISOString(),
+    });
+
+    const { status, json } = await callFn<{ status: string; error?: string }>(
+      'vapi_cancel_reservation',
+      { call_id: callId, arguments: { confirmation_details: 'now' } },
+    );
+    expect(status).toBe(404);
+    expect(json.error).toBe('no_upcoming_reservation');
+  });
+});
+
+// ===========================================================================
+// dispatch_reservation_reminders
+// ===========================================================================
+
+describe('dispatch_reservation_reminders', () => {
+  let callerPhone: string;
+
+  beforeEach(() => { callerPhone = uniquePhone(); });
+
+  afterEach(async () => {
+    await serviceClient.from('reservations').delete().eq('customer_phone', callerPhone);
+  });
+
+  async function invoke(): Promise<{ status: number; json: { reminded?: number; failed?: number } }> {
+    return callFn<{ reminded?: number; failed?: number }>(
+      'dispatch_reservation_reminders',
+      {},
+      { authorization: `Bearer ${LOCAL_SERVICE_ROLE_KEY}` },
+    );
+  }
+
+  it('rejects requests without service-role bearer', async () => {
+    const { status } = await callFn('dispatch_reservation_reminders', {});
+    expect(status).toBe(401);
+  });
+
+  it('reminds confirmed rows inside the window and is idempotent', async () => {
+    // Reminder window is 2 hours by default (seed). Place reservation 1 hour out.
+    const slot = localDateTimeFromNow(1);
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        customer_phone: callerPhone,
+        customer_name: 'Reminder Test',
+        party_size: 2,
+        requested_for: slot.iso,
+        duration_minutes: 90,
+        status: 'confirmed',
+      })
+      .select('id')
+      .single();
+
+    const { status, json } = await invoke();
+    expect(status).toBe(200);
+    expect(json.reminded).toBeGreaterThanOrEqual(1);
+
+    const { data: after } = await serviceClient
+      .from('reservations')
+      .select('status, reminded_at')
+      .eq('id', row!.id)
+      .single();
+    expect(after?.status).toBe('reminded');
+    expect(after?.reminded_at).toBeTruthy();
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, body')
+      .eq('to_number', callerPhone)
+      .eq('purpose', 'reservation_reminder')
+      .limit(1)
+      .single();
+    expect(sms?.body).toContain('Reminder from');
+
+    // Second call: row is already 'reminded', so this row no longer
+    // counts in the reminded total.
+    const { json: second } = await invoke();
+    // Other reservations created by other tests may bump this to >=0,
+    // but our row should not be re-counted: verify by status untouched.
+    expect(second.failed).toBe(0);
+    const { data: stillReminded } = await serviceClient
+      .from('reservations')
+      .select('status')
+      .eq('id', row!.id)
+      .single();
+    expect(stillReminded?.status).toBe('reminded');
+  });
+
+  it('skips rows outside the reminder window', async () => {
+    // Reservation 5 hours away — past the 2-hour window.
+    const slot = localDateTimeFromNow(5);
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        customer_phone: callerPhone,
+        customer_name: 'Out of Window',
+        party_size: 2,
+        requested_for: slot.iso,
+        duration_minutes: 90,
+        status: 'confirmed',
+      })
+      .select('id')
+      .single();
+
+    const { status } = await invoke();
+    expect(status).toBe(200);
+
+    const { data: after } = await serviceClient
+      .from('reservations')
+      .select('status, reminded_at')
+      .eq('id', row!.id)
+      .single();
+    expect(after?.status).toBe('confirmed');
+    expect(after?.reminded_at).toBeNull();
+  });
+});

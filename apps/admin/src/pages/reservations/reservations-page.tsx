@@ -1,0 +1,410 @@
+/**
+ * Reservations management view.
+ *
+ * Shows the next 7 days of reservations, grouped by local calendar day.
+ * Subscribes to Supabase Realtime so voice bookings, voice cancels, and
+ * other operators' status changes appear without a manual refresh.
+ *
+ * Status transitions go through optimistic-concurrency UPDATEs (scoped
+ * by `status IN (allowed_from)`) so a host that just-clicked-cancel
+ * doesn't overwrite a competing seat from another device.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Database } from '@dialtone/shared';
+import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../lib/auth-context';
+import { dayGroupLabel, formatTimeInTz } from '../../lib/format';
+import { Button } from '../../components/ui/button';
+import { Spinner } from '../../components/ui/spinner';
+
+type Reservation = Database['public']['Tables']['reservations']['Row'];
+type DiningTable = Database['public']['Tables']['dining_tables']['Row'];
+type ReservationStatus = Database['public']['Enums']['reservation_status'];
+
+const FILTERS: { value: ReservationStatus | 'all'; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'confirmed', label: 'Confirmed' },
+  { value: 'reminded', label: 'Reminded' },
+  { value: 'seated', label: 'Seated' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'cancelled', label: 'Cancelled' },
+  { value: 'no_show', label: 'No-show' },
+];
+
+const STATUS_TONE: Record<ReservationStatus, string> = {
+  confirmed: 'bg-emerald-500/20 text-emerald-300',
+  reminded:  'bg-sky-500/20 text-sky-300',
+  seated:    'bg-amber-500/20 text-amber-300',
+  completed: 'bg-stone-500/20 text-stone-300',
+  cancelled: 'bg-red-500/20 text-red-300',
+  no_show:   'bg-red-500/20 text-red-300',
+};
+
+const ALLOWED_NEXT: Record<ReservationStatus, ReservationStatus[]> = {
+  confirmed: ['cancelled', 'seated', 'no_show'],
+  reminded:  ['cancelled', 'seated', 'no_show'],
+  seated:    ['completed'],
+  completed: [],
+  cancelled: [],
+  no_show:   [],
+};
+
+const ACTION_LABEL: Record<ReservationStatus, string> = {
+  confirmed: '',
+  reminded:  '',
+  seated:    'Seat',
+  completed: 'Mark completed',
+  cancelled: 'Cancel',
+  no_show:   'Mark no-show',
+};
+
+interface BoardError {
+  message: string;
+}
+
+export function ReservationsPage() {
+  const { restaurant, location } = useAuth();
+  const tz = restaurant?.timezone ?? 'UTC';
+  const [reservations, setReservations] = useState<Reservation[]>([]);
+  const [tables, setTables] = useState<DiningTable[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<ReservationStatus | 'all'>('all');
+  const [todayOnly, setTodayOnly] = useState(false);
+  const [selected, setSelected] = useState<Reservation | null>(null);
+  const [error, setError] = useState<BoardError | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!restaurant) return;
+    setLoading(true);
+    const startIso = new Date().toISOString();
+    const endIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const [{ data: rData }, { data: tData }] = await Promise.all([
+      supabase
+        .from('reservations')
+        .select('*')
+        .eq('restaurant_id', restaurant.id)
+        .gte('requested_for', startIso)
+        .lte('requested_for', endIso)
+        .order('requested_for', { ascending: true }),
+      supabase
+        .from('dining_tables')
+        .select('*')
+        .eq('restaurant_id', restaurant.id)
+        .eq('is_active', true)
+        .order('label', { ascending: true }),
+    ]);
+    setReservations(rData ?? []);
+    setTables(tData ?? []);
+    setLoading(false);
+  }, [restaurant]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  // Realtime subscription on this restaurant's reservations.
+  useEffect(() => {
+    if (!restaurant) return;
+    const channel = supabase
+      .channel(`admin-reservations-${restaurant.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'reservations',
+          filter: `restaurant_id=eq.${restaurant.id}`,
+        },
+        (payload) => {
+          setReservations((current) => {
+            if (payload.eventType === 'DELETE') {
+              const old = payload.old as Reservation;
+              return current.filter((r) => r.id !== old.id);
+            }
+            const incoming = payload.new as Reservation;
+            // Only keep rows in the 7-day window the page renders.
+            const startMs = Date.now();
+            const endMs = startMs + 7 * 24 * 60 * 60 * 1000;
+            const ts = new Date(incoming.requested_for).getTime();
+            if (ts < startMs || ts > endMs) {
+              return current.filter((r) => r.id !== incoming.id);
+            }
+            const idx = current.findIndex((r) => r.id === incoming.id);
+            if (idx === -1) {
+              return [...current, incoming].sort(
+                (a, b) => new Date(a.requested_for).getTime() - new Date(b.requested_for).getTime(),
+              );
+            }
+            const next = current.slice();
+            next[idx] = incoming;
+            return next;
+          });
+        },
+      )
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          void load();
+        }
+      });
+    return () => { void supabase.removeChannel(channel); };
+  }, [restaurant, load]);
+
+  // Optimistic-concurrency status transition.
+  const advance = async (r: Reservation, next: ReservationStatus) => {
+    setBusyId(r.id);
+    setError(null);
+    const allowedFrom = (Object.entries(ALLOWED_NEXT) as [ReservationStatus, ReservationStatus[]][])
+      .filter(([, allowed]) => allowed.includes(next))
+      .map(([from]) => from);
+    const now = new Date().toISOString();
+    const patch: Partial<Reservation> = { status: next };
+    if (next === 'cancelled') patch.cancelled_at = now;
+    if (next === 'seated') patch.seated_at = now;
+    if (next === 'completed') patch.completed_at = now;
+    const { data: updated, error: updErr } = await supabase
+      .from('reservations')
+      .update(patch)
+      .eq('id', r.id)
+      .in('status', allowedFrom)
+      .select('*')
+      .maybeSingle();
+    if (updErr) {
+      setError({ message: updErr.message });
+      setBusyId(null);
+      return;
+    }
+    if (!updated) {
+      setError({ message: 'Reservation already advanced from another device. Refreshing.' });
+      await load();
+      setBusyId(null);
+      return;
+    }
+    if (selected?.id === r.id) setSelected(updated);
+    setBusyId(null);
+  };
+
+  const assignTable = async (r: Reservation, tableId: string | null) => {
+    setBusyId(r.id);
+    setError(null);
+    const { data: updated, error: updErr } = await supabase
+      .from('reservations')
+      .update({ table_id: tableId })
+      .eq('id', r.id)
+      .select('*')
+      .maybeSingle();
+    if (updErr) {
+      setError({ message: updErr.message });
+    } else if (updated && selected?.id === r.id) {
+      setSelected(updated);
+    }
+    setBusyId(null);
+  };
+
+  // Filter + group
+  const filtered = useMemo(() => {
+    let xs = reservations;
+    if (filter !== 'all') xs = xs.filter((r) => r.status === filter);
+    if (todayOnly) {
+      const today = dayGroupLabel(new Date().toISOString(), tz);
+      xs = xs.filter((r) => dayGroupLabel(r.requested_for, tz) === today);
+    }
+    return xs;
+  }, [reservations, filter, todayOnly, tz]);
+
+  const grouped = useMemo(() => {
+    const out: { label: string; rows: Reservation[] }[] = [];
+    for (const r of filtered) {
+      const label = dayGroupLabel(r.requested_for, tz);
+      const last = out[out.length - 1];
+      if (last && last.label === label) {
+        last.rows.push(r);
+      } else {
+        out.push({ label, rows: [r] });
+      }
+    }
+    return out;
+  }, [filtered, tz]);
+
+  if (!restaurant?.id) {
+    return null;
+  }
+
+  if (!location) {
+    return (
+      <div className="p-8 text-sm text-stone-400">No primary location configured.</div>
+    );
+  }
+
+  const reservationsEnabledHint = reservations.length === 0 && !loading;
+
+  return (
+    <div className="flex h-full">
+      {/* Left: list */}
+      <div className="flex flex-1 flex-col overflow-hidden">
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center gap-3 border-b border-white/10 px-6 py-4">
+          <h1 className="mr-auto text-xl font-semibold text-stone-100">Reservations</h1>
+          <select
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as ReservationStatus | 'all')}
+            className="rounded-lg border border-white/10 bg-stone-900 px-3 py-1.5 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+          >
+            {FILTERS.map((f) => (
+              <option key={f.value} value={f.value}>{f.label}</option>
+            ))}
+          </select>
+          <label className="flex items-center gap-2 text-xs text-stone-400">
+            <input
+              type="checkbox"
+              checked={todayOnly}
+              onChange={(e) => setTodayOnly(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            Today only
+          </label>
+        </div>
+
+        {error && (
+          <div className="border-b border-red-500/30 bg-red-500/10 px-6 py-2 text-xs text-red-300">
+            {error.message}
+          </div>
+        )}
+
+        {/* List */}
+        <div className="flex-1 overflow-auto">
+          {loading ? (
+            <div className="flex h-full items-center justify-center">
+              <Spinner size="lg" />
+            </div>
+          ) : grouped.length === 0 ? (
+            <p className="px-6 py-12 text-sm text-stone-500">
+              {reservationsEnabledHint
+                ? 'No reservations in the next 7 days yet.'
+                : 'No reservations match the current filter.'}
+            </p>
+          ) : (
+            <div className="divide-y divide-white/5">
+              {grouped.map((g) => (
+                <div key={g.label}>
+                  <div className="sticky top-0 z-10 bg-stone-950/95 px-6 py-2 text-xs font-semibold uppercase tracking-wide text-stone-500">
+                    {g.label}
+                  </div>
+                  {g.rows.map((r) => (
+                    <button
+                      key={r.id}
+                      onClick={() => setSelected(r)}
+                      className={`flex w-full items-center gap-4 px-6 py-3 text-left transition-colors hover:bg-white/5 ${
+                        selected?.id === r.id ? 'bg-white/5' : ''
+                      }`}
+                    >
+                      <span className="w-20 shrink-0 text-sm font-medium text-stone-100">
+                        {formatTimeInTz(r.requested_for, tz)}
+                      </span>
+                      <span className="flex-1 truncate text-sm text-stone-200">
+                        {r.customer_name ?? r.customer_phone}
+                      </span>
+                      <span className="w-16 shrink-0 text-right text-sm text-stone-300">
+                        {r.party_size}{' '}
+                        <span className="text-xs text-stone-500">
+                          {r.party_size === 1 ? 'guest' : 'guests'}
+                        </span>
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${STATUS_TONE[r.status]}`}
+                      >
+                        {r.status.replace('_', ' ')}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Right: detail panel */}
+      {selected && (
+        <aside className="w-96 shrink-0 overflow-auto border-l border-white/10 bg-stone-900 p-6 space-y-5">
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-xs uppercase tracking-wide text-stone-500">Reservation</p>
+              <p className="font-mono text-xs text-stone-400">{selected.id.slice(0, 8)}…</p>
+            </div>
+            <button
+              onClick={() => setSelected(null)}
+              className="text-stone-500 hover:text-stone-300"
+              aria-label="Close"
+            >✕</button>
+          </div>
+
+          <div className="space-y-2 text-sm">
+            <Row label="Status">
+              <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_TONE[selected.status]}`}>
+                {selected.status.replace('_', ' ')}
+              </span>
+            </Row>
+            <Row label="When">{formatTimeInTz(selected.requested_for, tz)} · {dayGroupLabel(selected.requested_for, tz)}</Row>
+            <Row label="Party">{selected.party_size} {selected.party_size === 1 ? 'guest' : 'guests'}</Row>
+            <Row label="Duration">{selected.duration_minutes} min</Row>
+            <Row label="Customer">{selected.customer_name ?? '—'}</Row>
+            <Row label="Phone">{selected.customer_phone}</Row>
+            {selected.seating_preference && <Row label="Seating">{selected.seating_preference}</Row>}
+            {selected.special_requests && <Row label="Notes">{selected.special_requests}</Row>}
+          </div>
+
+          {/* Table assignment */}
+          {(selected.status === 'confirmed' || selected.status === 'reminded') && (
+            <div className="space-y-1.5">
+              <p className="text-xs uppercase tracking-wide text-stone-500">Assign table</p>
+              <select
+                value={selected.table_id ?? ''}
+                onChange={(e) => void assignTable(selected, e.target.value || null)}
+                disabled={busyId === selected.id}
+                className="w-full rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              >
+                <option value="">— Unassigned —</option>
+                {tables
+                  .filter((t) => t.capacity >= selected.party_size)
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label} (seats {t.capacity}{t.tags.length ? `, ${t.tags.join(', ')}` : ''})
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
+
+          {/* Status actions */}
+          {ALLOWED_NEXT[selected.status].length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs uppercase tracking-wide text-stone-500">Actions</p>
+              <div className="flex flex-wrap gap-2">
+                {ALLOWED_NEXT[selected.status].map((next) => (
+                  <Button
+                    key={next}
+                    size="sm"
+                    variant={next === 'cancelled' || next === 'no_show' ? 'danger' : 'primary'}
+                    loading={busyId === selected.id}
+                    onClick={() => void advance(selected, next)}
+                  >
+                    {ACTION_LABEL[next]}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+        </aside>
+      )}
+    </div>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex justify-between gap-4">
+      <span className="text-stone-500">{label}</span>
+      <span className="text-right text-stone-200">{children}</span>
+    </div>
+  );
+}

@@ -1391,6 +1391,20 @@ export type Database = {
         }
         Returns: string
       }
+      find_reservations_due_for_reminder: {
+        Args: never
+        Returns: {
+          customer_id: string
+          customer_name: string
+          customer_phone: string
+          duration_minutes: number
+          id: string
+          location_id: string
+          party_size: number
+          requested_for: string
+          restaurant_id: string
+        }[]
+      }
       get_restaurant_branding: {
         Args: { p_order_id: string }
         Returns: {
