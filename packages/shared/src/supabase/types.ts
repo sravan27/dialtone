@@ -999,6 +999,7 @@ export type Database = {
           requested_for: string
           restaurant_id: string
           seated_at: string | null
+          seating_preference: string | null
           special_requests: string | null
           status: Database["public"]["Enums"]["reservation_status"]
           table_id: string | null
@@ -1020,6 +1021,7 @@ export type Database = {
           requested_for: string
           restaurant_id: string
           seated_at?: string | null
+          seating_preference?: string | null
           special_requests?: string | null
           status?: Database["public"]["Enums"]["reservation_status"]
           table_id?: string | null
@@ -1041,6 +1043,7 @@ export type Database = {
           requested_for?: string
           restaurant_id?: string
           seated_at?: string | null
+          seating_preference?: string | null
           special_requests?: string | null
           status?: Database["public"]["Enums"]["reservation_status"]
           table_id?: string | null
@@ -1329,6 +1332,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      check_reservation_availability: {
+        Args: {
+          p_location_id: string
+          p_party_size: number
+          p_requested_for: string
+          p_seating_preference?: string
+        }
+        Returns: Json
+      }
       create_pending_card_order: {
         Args: {
           p_created_by_staff_id: string
@@ -1394,6 +1406,17 @@ export type Database = {
       }
       user_owned_restaurant_ids: { Args: never; Returns: string[] }
       user_restaurant_ids: { Args: never; Returns: string[] }
+      vapi_create_reservation: {
+        Args: {
+          p_customer_name: string
+          p_party_size: number
+          p_requested_for: string
+          p_seating_preference?: string
+          p_special_requests?: string
+          p_vapi_call_id: string
+        }
+        Returns: string
+      }
     }
     Enums: {
       fulfillment_type: "pickup" | "delivery"
@@ -1427,13 +1450,13 @@ export type Database = {
       sms_direction: "outbound" | "inbound"
       sms_purpose:
         | "payment_link"
-        | "order_confirmed"
         | "order_preparing"
         | "order_ready"
         | "order_completed"
         | "reservation_confirmation"
         | "reservation_reminder"
         | "other"
+        | "order_confirmed"
       staff_role: "owner" | "manager" | "staff"
     }
     CompositeTypes: {
@@ -1599,13 +1622,13 @@ export const Constants = {
       sms_direction: ["outbound", "inbound"],
       sms_purpose: [
         "payment_link",
-        "order_confirmed",
         "order_preparing",
         "order_ready",
         "order_completed",
         "reservation_confirmation",
         "reservation_reminder",
         "other",
+        "order_confirmed",
       ],
       staff_role: ["owner", "manager", "staff"],
     },

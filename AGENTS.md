@@ -4,7 +4,9 @@ Instructions for AI coding agents working in this repository.
 
 ## Current state
 
-**M8 fully closed** (May 3, 2026). Cloud Supabase project `klzznfagrtormretqsgb` provisioned; both apps deployed at `admin.dialtone.menu` + `kitchen.dialtone.menu`; Stripe (test mode) + Telnyx 10DLC + webhook + branded customer-facing post-payment pages all live and end-to-end-validated. Path B (Vapi voice integration) contract rewrite and lifecycle dispatch are merged (PR #8), and pre-M9 fast-follows (admin chrome branding, kitchen status SMS dispatch) are complete.
+**M9 in progress** (May 3, 2026). M8 fully closed — cloud Supabase project `klzznfagrtormretqsgb` provisioned; both apps deployed at `admin.dialtone.menu` + `kitchen.dialtone.menu`; Stripe (test mode) + Telnyx 10DLC + webhook + branded customer-facing post-payment pages all live and end-to-end-validated. Path B (Vapi voice integration) contract rewrite and lifecycle dispatch are merged (PR #8), and pre-M9 fast-follows (admin chrome branding, kitchen status SMS dispatch) are complete.
+
+M9 reservation voice pipeline is live on the local stack: migration `0010_m9_reservations.sql` adds `check_reservation_availability()` and `vapi_create_reservation()` RPCs; three new Edge Functions (`vapi_check_availability`, `vapi_create_reservation`, `vapi_cancel_reservation`) handle the voice tool calls; reservation tools are now gated behind `reservations_enabled` in `selectTools()`.
 
 PRs that landed today (May 2): #1 auth init bootstrap fix; #2 M8 lessons-learned docs; #3 restaurant branding schema (promoted M11 migration); #4 branded customer-facing `/orders/:id/{paid,cancel}` pages.
 
@@ -14,7 +16,7 @@ Key artifacts in the repo:
 
 - [docs/PRD-DialTone-2026-04-17.md](docs/PRD-DialTone-2026-04-17.md) — authoritative product scope for v1
 - [developer/](developer/) — schema, schema notes, Vapi prompt, tech-stack rationale, developer journal, testing plan, planned migrations (`planned-migrations/`)
-- [supabase/](supabase/) — local Supabase workspace (`config.toml`, `migrations/`, `seed.sql`, `functions/` — Vapi ordering Edge Functions)
+- [supabase/](supabase/) — local Supabase workspace (`config.toml`, `migrations/`, `seed.sql`, `functions/` — Vapi ordering + reservation Edge Functions)
 - [apps/admin/](apps/admin/) — admin dashboard (M4: auth, role-aware routing, menu CRUD, hours, manual orders, order history)
 - [apps/kitchen/](apps/kitchen/) — kitchen tablet (M5: realtime board, sound alerts, optimistic state transitions)
 - [packages/shared/](packages/shared/) — Supabase browser client factory, generated types, utility helpers, and the voice module (`src/voice/`) imported by Edge Functions via relative `.ts` paths

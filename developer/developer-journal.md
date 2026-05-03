@@ -4,6 +4,33 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 3, 2026 — M9 reservation voice pipeline
+
+**What was done:**
+
+- Added migration [supabase/migrations/0010_m9_reservations.sql](supabase/migrations/0010_m9_reservations.sql) with two SECURITY DEFINER SQL RPCs:
+  - `check_reservation_availability(location_id, requested_for, party_size, seating_preference?)` — validates lead-time rules, counts suitable tables, checks booking conflicts, and returns up to 3 alternative UTC time slots on conflict. Both `overlap_count < table_count` and optional `max_covers_per_slot` are enforced.
+  - `vapi_create_reservation(vapi_call_id, requested_for, party_size, customer_name, special_requests?)` — acquires `SELECT ... FOR UPDATE` on the `reservation_rules` row (serializes concurrent bookings for the same location), rechecks availability inside the lock, upserts the customer, inserts a `confirmed` reservation row with `table_id = null`. Both RPCs are granted only to `service_role`.
+- Created [supabase/functions/vapi_check_availability/index.ts](supabase/functions/vapi_check_availability/index.ts) — converts agent's local date+time strings to UTC (using `Intl.DateTimeFormat` offset trick, since Deno Temporal is not yet stable), calls the DB RPC, and converts UTC alternative times back to local before returning to the agent.
+- Created [supabase/functions/vapi_create_reservation/index.ts](supabase/functions/vapi_create_reservation/index.ts) — calls `vapi_create_reservation` RPC, dispatches a `reservation_confirmation` SMS via the existing `dispatchSms` helper. 409 returned on `slot_unavailable` or `reservations_disabled` so the agent can offer alternatives vs apologise.
+- Created [supabase/functions/vapi_cancel_reservation/index.ts](supabase/functions/vapi_cancel_reservation/index.ts) — finds the nearest upcoming `confirmed`/`reminded` reservation for the caller's phone; atomic cancel with optimistic-concurrency guard (`WHERE status IN ('confirmed','reminded')`).
+- Updated [packages/shared/src/voice/tools.ts](packages/shared/src/voice/tools.ts):
+  - Added `check_availability`, `create_reservation`, `cancel_reservation` tool schemas.
+  - `selectTools()` now actually gates reservation tools behind `reservations_enabled` (previously a no-op stub).
+  - Exported `RESERVATION_TOOLS` constant for test assertions.
+- Updated `handleToolCalls` in [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts) to route the three new tool names to the three new Edge Functions.
+- Regenerated [packages/shared/src/supabase/types.ts](packages/shared/src/supabase/types.ts) to include the new RPC signatures.
+- Updated [packages/shared/test/voice/prompt.test.ts](packages/shared/test/voice/prompt.test.ts): replaced the now-stale "reservation tools not yet exposed" assertion with correct M9 assertions — tools present when `reservations_enabled`, absent when not, `end_call` always last, `lookup_knowledge` still deferred to M10.
+
+**Key decisions:**
+
+- `SELECT ... FOR UPDATE` on `reservation_rules` (not on `reservations`) is the lock anchor. The rules row is a natural single-row-per-location sentinel; locking it serializes all concurrent booking attempts for the same location without a dedicated lock table.
+- Alternative slot generation walks ±30/60/90 min from the requested time, skipping cross-day or within-lead-time candidates. Results stay on the same calendar day (UTC) so the agent never suggests "tomorrow" when the caller asked about tonight.
+- Timezone conversion uses `Intl.DateTimeFormat` offset arithmetic instead of `Temporal` — Deno's Temporal API is not yet production-stable. The same pattern used in `hours.ts` for `isOpenNow`.
+- Confirmation SMS is best-effort — a Telnyx failure logs to stderr but does NOT roll back the booking. A booked-but-unconfirmed reservation is recoverable (staff can SMS manually); a failed insert is not.
+
+---
+
 ## May 3, 2026 — M8 formal closeout and M9 handoff
 
 **What was done:**

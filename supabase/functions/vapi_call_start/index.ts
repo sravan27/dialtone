@@ -286,7 +286,13 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
               ? 'vapi_remove_last_item'
               : name === 'finalize_order'
                 ? 'vapi_finalize_order'
-                : null;
+                : name === 'check_availability'
+                  ? 'vapi_check_availability'
+                  : name === 'create_reservation'
+                    ? 'vapi_create_reservation'
+                    : name === 'cancel_reservation'
+                      ? 'vapi_cancel_reservation'
+                      : null;
 
       const result = functionName
         ? await invokeEdgeFunction(functionName, { call_id: callId, arguments: parameters })

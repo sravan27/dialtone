@@ -118,7 +118,7 @@ describe('renderGreeting', () => {
 });
 
 describe('selectTools', () => {
-  it('returns ordering + end_call tools regardless of flags (M6 scope)', () => {
+  it('returns ordering + end_call tools when reservations disabled', () => {
     const names = selectTools({ reservations_enabled: false, knowledge_base_enabled: false }).map(
       (t) => t.name,
     );
@@ -131,12 +131,21 @@ describe('selectTools', () => {
     ]);
   });
 
-  it('does not yet expose reservation/kb tool endpoints (deferred to M9/M10)', () => {
+  it('includes reservation tools when reservations_enabled (M9)', () => {
+    const names = selectTools({ reservations_enabled: true, knowledge_base_enabled: false }).map(
+      (t) => t.name,
+    );
+    expect(names).toContain('check_availability');
+    expect(names).toContain('create_reservation');
+    expect(names).toContain('cancel_reservation');
+    // end_call must still be last
+    expect(names[names.length - 1]).toBe('end_call');
+  });
+
+  it('does not expose knowledge tool (deferred to M10)', () => {
     const names = selectTools({ reservations_enabled: true, knowledge_base_enabled: true }).map(
       (t) => t.name,
     );
-    expect(names).not.toContain('check_availability');
-    expect(names).not.toContain('create_reservation');
     expect(names).not.toContain('lookup_knowledge');
   });
 });

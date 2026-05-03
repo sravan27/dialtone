@@ -124,23 +124,98 @@ const endCall: ToolSchema = {
   },
 };
 
+// ---- M9: Reservation tools ----
+
+const checkAvailability: ToolSchema = {
+  name: 'check_availability',
+  description:
+    'Check whether a table is available for the requested date, time, and party size. Returns { available: true } or { available: false, alternatives: ["HH:MM", ...] } with up to 3 nearby time suggestions.',
+  parameters: {
+    type: 'object',
+    properties: {
+      date: {
+        type: 'string',
+        description: "ISO date string in the restaurant's local time zone, e.g. '2026-05-10'.",
+      },
+      time: {
+        type: 'string',
+        description: "24-hour time string in the restaurant's local time zone, e.g. '20:00'.",
+      },
+      party_size: { type: 'integer', minimum: 1 },
+      seating_preference: {
+        type: 'string',
+        description:
+          "Optional seating preference tag, e.g. 'patio', 'booth', 'bar'. Filters tables by tags. Omit if no preference.",
+      },
+    },
+    required: ['date', 'time', 'party_size'],
+  },
+};
+
+const createReservation: ToolSchema = {
+  name: 'create_reservation',
+  description:
+    'Book a confirmed reservation. Call only after the customer has confirmed the date, time, party size, and name. Writes the booking and sends a confirmation SMS.',
+  parameters: {
+    type: 'object',
+    properties: {
+      date: {
+        type: 'string',
+        description: "ISO date string in the restaurant's local time zone, e.g. '2026-05-10'.",
+      },
+      time: {
+        type: 'string',
+        description: "24-hour time string in the restaurant's local time zone, e.g. '20:00'.",
+      },
+      party_size: { type: 'integer', minimum: 1 },
+      customer_name: { type: 'string', description: 'Name for the reservation.' },
+      seating_preference: {
+        type: 'string',
+        description:
+          "Optional seating section preference the caller requested (e.g. 'patio', 'booth', 'bar'). Pass only if the caller specified a preference during check_availability.",
+      },
+      special_requests: {
+        type: 'string',
+        description: "Optional free-text special requests (e.g. 'high chair needed').",
+      },
+    },
+    required: ['date', 'time', 'party_size', 'customer_name'],
+  },
+};
+
+const cancelReservation: ToolSchema = {
+  name: 'cancel_reservation',
+  description:
+    'Cancel an existing reservation for this caller. Looks up by caller phone plus the provided details.',
+  parameters: {
+    type: 'object',
+    properties: {
+      confirmation_details: {
+        type: 'string',
+        description:
+          "Customer name or reservation date/time that identifies the booking to cancel, e.g. 'John Smith on Friday at 7pm'.",
+      },
+    },
+    required: ['confirmation_details'],
+  },
+};
+
 export interface ToolAvailabilityFlags {
   reservations_enabled: boolean;
   knowledge_base_enabled: boolean;
 }
 
 /**
- * The tool list actually handed to Vapi at call start. Reservation and
- * knowledge tools are gated here so the model literally cannot invoke
- * what the M6 build doesn't implement.
- *
- * `flags` is currently unused (M6 always returns the ordering tools) but
- * the signature is stable — M9/M10 plug reservation/KB tools in behind
- * the existing booleans without a caller-side change.
+ * The tool list handed to Vapi at call start. Reservation tools are gated
+ * behind `reservations_enabled`; knowledge tools arrive in M10.
  */
 export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
-  void flags;
-  return [getMenu, addItemToOrder, removeLastItem, finalizeOrder, endCall];
+  const tools: ToolSchema[] = [getMenu, addItemToOrder, removeLastItem, finalizeOrder];
+  if (flags.reservations_enabled) {
+    tools.push(checkAvailability, createReservation, cancelReservation);
+  }
+  tools.push(endCall);
+  return tools;
 }
 
 export const ORDERING_TOOLS: readonly ToolSchema[] = [
@@ -149,4 +224,10 @@ export const ORDERING_TOOLS: readonly ToolSchema[] = [
   removeLastItem,
   finalizeOrder,
   endCall,
+];
+
+export const RESERVATION_TOOLS: readonly ToolSchema[] = [
+  checkAvailability,
+  createReservation,
+  cancelReservation,
 ];

@@ -2,7 +2,7 @@
 
 Multi-tenant SaaS platform that gives restaurants an AI-powered phone ordering and reservation system. A caller reaches the restaurant's number, an AI voice agent takes their food order or books a reservation, and the result flows to the right place: paid orders appear on a real-time kitchen display, reservations land on the host's list with an SMS confirmation.
 
-**Status:** M1–M8 complete. Path A demo proven live (admin manual order → Telnyx SMS → Stripe Checkout → webhook → kitchen Realtime → branded customer-facing post-payment page) on cloud Supabase project `klzznfagrtormretqsgb`. Path B (Vapi voice integration) is deferred — see [AGENTS.md](AGENTS.md) "Open follow-ups". Next milestone: M9 — Reservations.
+**Status:** M1–M8 complete + M9 in progress. Path A demo proven live; Path B (Vapi voice contract) merged May 3. M9 reservation voice pipeline live on local stack — RPCs, three Edge Functions, and tool-schema gating all in place. Admin UI (reservations view + tables/rules config) is the remaining M9 work. See [AGENTS.md](AGENTS.md) for full current state.
 
 See [docs/project-status.md](docs/project-status.md) for milestone-by-milestone tracking and [developer/developer-journal.md](developer/developer-journal.md) for the chronological narrative.
 
@@ -23,8 +23,8 @@ See [docs/project-status.md](docs/project-status.md) for milestone-by-milestone 
 | [developer/branding.md](developer/branding.md) | Per-restaurant branding system (schema, RPC, render-time fallback rules) |
 | [developer/m8-live-demo-checklist.md](developer/m8-live-demo-checklist.md) | M8 operational runbook + lessons learned (Stripe envs, CORS, auth init) |
 | [developer/planned-migrations/](developer/planned-migrations/) | Migrations designed but not yet applied — currently empty |
-| [supabase/migrations/](supabase/migrations/) | Applied migrations — schema, realtime publication, RLS fixes, `tax_rate_bps`, `finalize_voice_order`, M7 payments, M8 branding + branding-RPC |
-| [supabase/functions/](supabase/functions/) | Edge Functions: Vapi voice path (`vapi_call_start` etc.), `stripe_webhook`, `admin_create_manual_order`, plus `_shared/` helpers (CORS preflight, Telnyx SMS, Stripe Checkout, env, logged SMS dispatch) |
+| [supabase/migrations/](supabase/migrations/) | Applied migrations — schema, realtime publication, RLS fixes, `tax_rate_bps`, `finalize_voice_order`, M7 payments, M8 branding + branding-RPC, M9 reservation RPCs (`0010`) |
+| [supabase/functions/](supabase/functions/) | Edge Functions: Vapi voice path (`vapi_call_start`, ordering tools, M9 reservation tools), `stripe_webhook`, `admin_create_manual_order`, `kitchen_advance_order`, plus `_shared/` helpers (CORS preflight, Telnyx SMS, Stripe Checkout, env, logged SMS dispatch) |
 | [packages/shared/src/voice/](packages/shared/src/voice/) | Shared voice module — prompt renderer, cart math, modifier validation, menu normalization, tz-aware hours helpers, readback generator |
 | [packages/shared/src/payment/](packages/shared/src/payment/) | Stripe Checkout builder, Web Crypto webhook signature verifier, SMS body templates |
 | [apps/admin/](apps/admin/) | Admin dashboard — auth, menu CRUD, hours, manual orders, order history, customer-facing `/orders/:id/{paid,cancel}` post-payment pages |

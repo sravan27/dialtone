@@ -132,6 +132,9 @@ describe('vapi_call_start', () => {
       'add_item_to_order',
       'remove_last_item',
       'finalize_order',
+      'check_availability',
+      'create_reservation',
+      'cancel_reservation',
       'end_call',
     ]);
   });
