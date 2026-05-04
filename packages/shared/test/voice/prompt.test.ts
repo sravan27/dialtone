@@ -142,8 +142,19 @@ describe('selectTools', () => {
     expect(names[names.length - 1]).toBe('end_call');
   });
 
-  it('does not expose knowledge tool (deferred to M10)', () => {
+  it('exposes lookup_knowledge when knowledge_base_enabled (M10)', () => {
     const names = selectTools({ reservations_enabled: true, knowledge_base_enabled: true }).map(
+      (t) => t.name,
+    );
+    expect(names).toContain('lookup_knowledge');
+    // Order must be: ordering, reservations, knowledge, end_call
+    expect(names[names.length - 1]).toBe('end_call');
+    expect(names.indexOf('lookup_knowledge')).toBeGreaterThan(names.indexOf('cancel_reservation'));
+    expect(names.indexOf('lookup_knowledge')).toBeLessThan(names.indexOf('end_call'));
+  });
+
+  it('does not expose lookup_knowledge when knowledge_base_enabled is false', () => {
+    const names = selectTools({ reservations_enabled: true, knowledge_base_enabled: false }).map(
       (t) => t.name,
     );
     expect(names).not.toContain('lookup_knowledge');

@@ -78,6 +78,7 @@ export function AppLayout() {
               { to: '/settings/payments', label: 'Payments' },
               { to: '/settings/tables', label: 'Tables' },
               { to: '/settings/reservations', label: 'Reservation rules' },
+              { to: '/settings/knowledge', label: 'Knowledge base' },
             ],
           },
         ]

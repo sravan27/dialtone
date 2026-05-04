@@ -135,6 +135,7 @@ describe('vapi_call_start', () => {
       'check_availability',
       'create_reservation',
       'cancel_reservation',
+      'lookup_knowledge',
       'end_call',
     ]);
   });

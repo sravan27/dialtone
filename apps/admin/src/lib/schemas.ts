@@ -190,3 +190,29 @@ export const ReservationRulesSchema = z
   );
 
 export type ReservationRulesValues = z.infer<typeof ReservationRulesSchema>;
+
+// ---------------------------------------------------------------------------
+// Knowledge Base
+// ---------------------------------------------------------------------------
+
+/** Categories must match the `knowledge_source_category` Postgres enum. */
+export const KNOWLEDGE_CATEGORIES = [
+  'faq',
+  'dietary',
+  'catering',
+  'parking',
+  'location',
+  'menu_detail',
+  'about',
+  'other',
+] as const;
+
+/** Create / edit knowledge source. */
+export const KnowledgeSourceSchema = z.object({
+  title: z.string().min(1, 'Title is required').max(200),
+  category: z.enum(KNOWLEDGE_CATEGORIES),
+  body: z.string().min(1, 'Body cannot be empty').max(20000),
+  is_active: z.boolean(),
+});
+
+export type KnowledgeSourceValues = z.infer<typeof KnowledgeSourceSchema>;

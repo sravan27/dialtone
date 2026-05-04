@@ -292,7 +292,9 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
                     ? 'vapi_create_reservation'
                     : name === 'cancel_reservation'
                       ? 'vapi_cancel_reservation'
-                      : null;
+                      : name === 'lookup_knowledge'
+                        ? 'vapi_lookup_knowledge'
+                        : null;
 
       const result = functionName
         ? await invokeEdgeFunction(functionName, { call_id: callId, arguments: parameters })

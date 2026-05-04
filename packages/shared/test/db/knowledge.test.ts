@@ -1,0 +1,505 @@
+/**
+ * M10 Knowledge Base integration suite — exercises the reindex pipeline
+ * and the lookup retrieval (with category-aware threshold enforcement)
+ * against the live local Supabase stack and Edge Functions.
+ *
+ * Prerequisites (same as voice.test.ts):
+ *   pnpm supabase start
+ *   pnpm supabase functions serve --no-verify-jwt   (second shell)
+ *
+ * The seed inserts knowledge sources with `index_status='pending'`. The
+ * `beforeAll` hook here reindexes them through the Edge Function so the
+ * tests exercise the real pipeline end-to-end. Mock embeddings via
+ * mockEmbed in `embedding.ts` — no OpenAI key required.
+ */
+
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+
+import { SUIS_SUSHI_ID, anonClient, serviceClient } from './helpers';
+
+const FUNCTIONS_BASE =
+  process.env['SUPABASE_FUNCTIONS_URL'] ?? 'http://127.0.0.1:54321/functions/v1';
+
+const SUIS_DESTINATION = '+16296001047';
+
+// Seeded source IDs — fixed UUIDs in seed.sql.
+const SUIS_DIETARY_SOURCE = 'd1000000-0000-0000-0000-000000000001';
+const SUIS_PARKING_SOURCE = 'd1000000-0000-0000-0000-000000000002';
+const SUIS_KIDS_FAQ_SOURCE = 'd1000000-0000-0000-0000-000000000003';
+const SUIS_CATERING_SOURCE = 'd1000000-0000-0000-0000-000000000004';
+const SUIS_PAYMENT_FAQ_SOURCE = 'd1000000-0000-0000-0000-000000000005';
+const SUIS_HOURS_FAQ_SOURCE = 'd1000000-0000-0000-0000-000000000006';
+const RIVAL_PARKING_SOURCE = 'd2000000-0000-0000-0000-000000000001';
+
+const SUIS_SOURCES = [
+  SUIS_DIETARY_SOURCE,
+  SUIS_PARKING_SOURCE,
+  SUIS_KIDS_FAQ_SOURCE,
+  SUIS_CATERING_SOURCE,
+  SUIS_PAYMENT_FAQ_SOURCE,
+  SUIS_HOURS_FAQ_SOURCE,
+];
+
+async function callFn<T = unknown>(
+  name: string,
+  body: unknown,
+  authHeader?: string,
+): Promise<{ status: number; json: T }> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (authHeader) headers['authorization'] = authHeader;
+  const res = await fetch(`${FUNCTIONS_BASE}/${name}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json()) as T;
+  return { status: res.status, json };
+}
+
+async function accessTokenFor(email: string): Promise<string> {
+  const { data, error } = await anonClient.auth.signInWithPassword({
+    email,
+    password: 'DevPassword1!',
+  });
+  if (error ?? !data.session) {
+    throw new Error(`accessTokenFor(${email}) failed: ${error?.message ?? 'no session'}`);
+  }
+  return data.session.access_token;
+}
+
+async function reindex(sourceId: string, token: string): Promise<void> {
+  const res = await callFn<{ status: string }>(
+    'knowledge_reindex',
+    { source_id: sourceId },
+    `Bearer ${token}`,
+  );
+  if (res.status !== 200 || res.json.status !== 'ok') {
+    throw new Error(`reindex(${sourceId}) failed: ${JSON.stringify(res)}`);
+  }
+}
+
+function uniqueCallId(tag: string): string {
+  return `test-kb-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+async function startCall(callId: string, callerPhone = '+15555550000'): Promise<void> {
+  const res = await callFn<{ assistant?: { firstMessage?: string } }>('vapi_call_start', {
+    message: {
+      type: 'assistant-request',
+      call: {
+        id: callId,
+        customer: { number: callerPhone },
+        phoneNumber: { number: SUIS_DESTINATION },
+      },
+    },
+  });
+  if (res.status !== 200 || !res.json.assistant?.firstMessage) {
+    throw new Error(`call_start failed: ${res.status} ${JSON.stringify(res.json)}`);
+  }
+}
+
+async function cleanupCall(callId: string): Promise<void> {
+  await serviceClient.from('voice_calls').delete().eq('vapi_call_id', callId);
+}
+
+let suisToken = '';
+let rivalToken = '';
+
+beforeAll(async () => {
+  // Probe edge functions are reachable.
+  try {
+    const res = await fetch(`${FUNCTIONS_BASE}/knowledge_reindex`, { method: 'POST', body: '{}' });
+    if (res.status === 0) throw new Error('functions unreachable');
+  } catch {
+    throw new Error(
+      `Edge Functions not reachable at ${FUNCTIONS_BASE}. Run \`pnpm supabase functions serve\` in a separate shell.`,
+    );
+  }
+
+  // Sign in two staff users — one per restaurant — and reindex the seeded sources.
+  suisToken = await accessTokenFor('owner@suissushi.test');
+  rivalToken = await accessTokenFor('owner@rivalramen.test');
+
+  for (const id of SUIS_SOURCES) {
+    await reindex(id, suisToken);
+  }
+  await reindex(RIVAL_PARKING_SOURCE, rivalToken);
+});
+
+afterAll(async () => {
+  // Reset any seeded sources that integration tests deactivated mid-run
+  // so a subsequent test run is deterministic. The seed will fully
+  // recreate them via db reset, but in same-shell repeat runs the row
+  // state survives.
+  for (const id of [...SUIS_SOURCES, RIVAL_PARKING_SOURCE]) {
+    await serviceClient
+      .from('knowledge_sources')
+      .update({ is_active: true, index_status: 'ready' })
+      .eq('id', id);
+  }
+});
+
+// ===========================================================================
+// Reindex pipeline
+// ===========================================================================
+
+describe('knowledge_reindex', () => {
+  it('produces chunks and flips index_status=ready', async () => {
+    // Already reindexed in beforeAll; just assert state.
+    const { data } = await serviceClient
+      .from('knowledge_sources')
+      .select('index_status, indexed_at')
+      .eq('id', SUIS_DIETARY_SOURCE)
+      .single();
+    expect(data?.index_status).toBe('ready');
+    expect(data?.indexed_at).toBeTruthy();
+
+    const { count } = await serviceClient
+      .from('knowledge_chunks')
+      .select('id', { count: 'exact', head: true })
+      .eq('source_id', SUIS_DIETARY_SOURCE);
+    expect(count).toBeGreaterThanOrEqual(1);
+  });
+
+  it('replaces chunks atomically when the body changes', async () => {
+    const { data: before } = await serviceClient
+      .from('knowledge_chunks')
+      .select('id, content')
+      .eq('source_id', SUIS_HOURS_FAQ_SOURCE);
+
+    const newBody =
+      'We accept reservations for any party size up to eight people. Walk-ins are welcome at the bar. Our wifi password is `dialtone`.';
+    await serviceClient
+      .from('knowledge_sources')
+      .update({ body: newBody })
+      .eq('id', SUIS_HOURS_FAQ_SOURCE);
+
+    await reindex(SUIS_HOURS_FAQ_SOURCE, suisToken);
+
+    const { data: after } = await serviceClient
+      .from('knowledge_chunks')
+      .select('id, content')
+      .eq('source_id', SUIS_HOURS_FAQ_SOURCE);
+
+    // No prior chunk id should remain — atomic replace.
+    const beforeIds = new Set(before?.map((r) => r.id));
+    const afterIds = new Set(after?.map((r) => r.id));
+    for (const id of beforeIds) {
+      expect(afterIds.has(id)).toBe(false);
+    }
+    expect(after?.[0]?.content).toContain('reservations');
+  });
+
+  it('sets index_status=error on empty body', async () => {
+    // Use a throwaway source so we don't break later tests.
+    const { data: row } = await serviceClient
+      .from('knowledge_sources')
+      .insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        title: 'empty-test',
+        category: 'other',
+        body: '   ',
+        is_active: true,
+      })
+      .select('id')
+      .single();
+    const id = row!.id;
+
+    const res = await callFn<{ status: string }>(
+      'knowledge_reindex',
+      { source_id: id },
+      `Bearer ${suisToken}`,
+    );
+    expect(res.status).toBe(400);
+    expect(res.json.status).toBe('validation_error');
+
+    const { data: after } = await serviceClient
+      .from('knowledge_sources')
+      .select('index_status, index_error')
+      .eq('id', id)
+      .single();
+    expect(after?.index_status).toBe('error');
+    expect(after?.index_error).toBeTruthy();
+
+    await serviceClient.from('knowledge_sources').delete().eq('id', id);
+  });
+
+  it('returns 401 without auth', async () => {
+    const res = await callFn('knowledge_reindex', { source_id: SUIS_DIETARY_SOURCE });
+    expect(res.status).toBe(401);
+  });
+
+  it('returns 403 when staff is not assigned to the source restaurant', async () => {
+    const res = await callFn(
+      'knowledge_reindex',
+      { source_id: SUIS_DIETARY_SOURCE },
+      `Bearer ${rivalToken}`,
+    );
+    expect(res.status).toBe(403);
+  });
+});
+
+// ===========================================================================
+// Lookup retrieval — runs through vapi_lookup_knowledge
+// ===========================================================================
+
+describe('vapi_lookup_knowledge', () => {
+  let callId: string;
+
+  beforeAll(async () => {
+    callId = uniqueCallId('lookup');
+    await startCall(callId);
+  });
+
+  afterAll(async () => cleanupCall(callId));
+
+  it('returns the dietary chunk for a gluten-free question with shared-grill caveat', async () => {
+    const res = await callFn<{
+      status: string;
+      results: { source_title: string; content: string; similarity: number }[];
+      top_similarity: number;
+      debug: { threshold: number; category_used: string };
+    }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'is the salmon gluten free' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.results.length).toBeGreaterThan(0);
+    const top = res.json.results[0]!;
+    expect(top.source_title).toBe('Allergens & dietary');
+    expect(top.content).toContain('shared grill');
+    expect(top.similarity).toBeGreaterThanOrEqual(res.json.debug.threshold);
+  });
+
+  it('does NOT answer an off-topic question with the dietary chunk', async () => {
+    // Load-bearing safety test. Even though dietary is in the KB, an
+    // unrelated question must NOT trigger that chunk above the dietary
+    // threshold.
+    const res = await callFn<{
+      results: unknown[];
+      top_similarity: number;
+      debug: { threshold: number; category_used: string };
+    }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'how late are you open on saturday' },
+    });
+    // If anything matches it'd be FAQ-category at most; dietary at 0.78 should not clear.
+    if (res.json.results.length > 0) {
+      // any returned chunk must NOT be dietary content
+      for (const r of res.json.results as { source_title: string }[]) {
+        expect(r.source_title).not.toBe('Allergens & dietary');
+      }
+    }
+  });
+
+  it('matches a parking question to the parking source', async () => {
+    const res = await callFn<{
+      results: { source_title: string }[];
+      debug: { threshold: number; category_used: string };
+    }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'where do I park near the restaurant' },
+    });
+    expect(res.json.results[0]?.source_title).toBe('Parking & directions');
+    expect(res.json.debug.category_used).toBe('parking');
+    expect(res.json.debug.threshold).toBeGreaterThan(0);
+  });
+
+  it('honors category_hint to narrow retrieval', async () => {
+    const res = await callFn<{
+      results: { source_title: string }[];
+      debug: { category_used: string; threshold: number };
+    }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'parking', category_hint: 'parking' },
+    });
+    expect(res.json.debug.category_used).toBe('parking');
+    for (const r of res.json.results) {
+      expect(r.source_title).toBe('Parking & directions');
+    }
+  });
+
+  it('matches a kids-menu question to the kids-menu FAQ source', async () => {
+    const res = await callFn<{
+      results: { source_title: string }[];
+      debug: { category_used: string };
+    }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'do you have a kids menu' },
+    });
+    expect(res.json.results[0]?.source_title).toBe('Kids menu');
+  });
+
+  it('matches a large-party question to catering', async () => {
+    const res = await callFn<{
+      results: { source_title: string }[];
+    }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'I need to order food for a large party of 30 people' },
+    });
+    expect(res.json.results[0]?.source_title).toBe('Catering & large parties');
+  });
+
+  it('returns empty results below the threshold (top_similarity reported anyway)', async () => {
+    // Question with no related chunk in the KB. mockEmbed produces low
+    // cosine on disjoint vocabulary.
+    const res = await callFn<{
+      results: unknown[];
+      top_similarity: number;
+      debug: { threshold: number };
+    }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'spacecraft trajectory hyperbolic geometry' },
+    });
+    expect(res.json.results).toHaveLength(0);
+    expect(typeof res.json.top_similarity).toBe('number');
+    expect(res.json.top_similarity).toBeLessThan(res.json.debug.threshold);
+  });
+
+  it('appends a tool_log entry to voice_calls.raw_payload', async () => {
+    await callFn('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'wifi password please' },
+    });
+    const { data } = await serviceClient
+      .from('voice_calls')
+      .select('raw_payload')
+      .eq('vapi_call_id', callId)
+      .single();
+    const log = (data?.raw_payload as { tool_log?: { tool: string }[] }).tool_log ?? [];
+    expect(log.some((e) => e.tool === 'lookup_knowledge')).toBe(true);
+  });
+});
+
+// ===========================================================================
+// Cross-tenant scoping
+// ===========================================================================
+
+describe('cross-tenant scoping', () => {
+  it('does not leak Sui sources into Rival Ramen retrieval', async () => {
+    const rivalDestination = '+15551110200';
+    const callId = uniqueCallId('rival');
+    try {
+      await callFn('vapi_call_start', {
+        message: {
+          type: 'assistant-request',
+          call: {
+            id: callId,
+            customer: { number: '+15555550111' },
+            phoneNumber: { number: rivalDestination },
+          },
+        },
+      });
+
+      const res = await callFn<{
+        results: { source_title: string }[];
+        debug: { raw_candidates: number };
+      }>('vapi_lookup_knowledge', {
+        call_id: callId,
+        arguments: { question: 'where do I park' },
+      });
+
+      // Only the Rival parking source should be reachable.
+      for (const r of res.json.results) {
+        expect(r.source_title).not.toBe('Parking & directions'); // Sui's title
+      }
+      // The single Rival source should be the only candidate available.
+      expect(res.json.debug.raw_candidates).toBeLessThanOrEqual(1);
+    } finally {
+      await cleanupCall(callId);
+    }
+  });
+});
+
+// ===========================================================================
+// Inactive / non-ready sources are filtered out
+// ===========================================================================
+
+describe('source filtering', () => {
+  let callId: string;
+
+  beforeAll(async () => {
+    callId = uniqueCallId('filter');
+    await startCall(callId);
+  });
+
+  afterAll(async () => cleanupCall(callId));
+
+  afterEach(async () => {
+    // Restore everything we toggled.
+    await serviceClient
+      .from('knowledge_sources')
+      .update({ is_active: true, index_status: 'ready' })
+      .in('id', SUIS_SOURCES);
+  });
+
+  it('skips inactive sources', async () => {
+    await serviceClient
+      .from('knowledge_sources')
+      .update({ is_active: false })
+      .eq('id', SUIS_PARKING_SOURCE);
+
+    const res = await callFn<{
+      results: { source_title: string }[];
+    }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'where can I park' },
+    });
+    for (const r of res.json.results) {
+      expect(r.source_title).not.toBe('Parking & directions');
+    }
+  });
+
+  it('skips sources whose index_status is not ready', async () => {
+    await serviceClient
+      .from('knowledge_sources')
+      .update({ index_status: 'pending' })
+      .eq('id', SUIS_PARKING_SOURCE);
+
+    const res = await callFn<{
+      results: { source_title: string }[];
+    }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'where can I park' },
+    });
+    for (const r of res.json.results) {
+      expect(r.source_title).not.toBe('Parking & directions');
+    }
+  });
+});
+
+// ===========================================================================
+// Tool list integration
+// ===========================================================================
+
+describe('vapi_call_start tool list includes lookup_knowledge', () => {
+  const callId = uniqueCallId('tools');
+
+  afterAll(async () => cleanupCall(callId));
+
+  it('is wired into the dispatcher', async () => {
+    const res = await callFn<{
+      results: Array<{ name: string; result: string }>;
+    }>('vapi_call_start', {
+      message: {
+        type: 'tool-calls',
+        call: { id: callId },
+        toolCallList: [
+          {
+            id: 'tc-kb-1',
+            name: 'lookup_knowledge',
+            parameters: { question: 'where do I park' },
+          },
+        ],
+      },
+    });
+    // First we need a call row; vapi_call_start tool-calls path requires it.
+    // If the dispatcher attempts a routed call before any voice_calls
+    // row exists, the function call returns a not_found response inside
+    // the result envelope. Probe by asserting the tool name dispatched
+    // back.
+    expect(res.status).toBe(200);
+    const first = res.json.results[0]!;
+    expect(first.name).toBe('lookup_knowledge');
+  });
+});

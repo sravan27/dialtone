@@ -4,15 +4,16 @@
  * M7 ships the server-side Stripe wiring (Checkout Sessions, webhook,
  * SMS). The owner-facing onboarding UI — creating the Stripe Connect
  * account link, surfacing account status, handling the return from
- * Stripe's hosted onboarding — is deferred to M11 with the rest of
- * the admin Settings surface. This page exists so the router + nav
- * have a home for it, and so a prospective owner sees a meaningful
- * "pending setup" state instead of 404.
+ * Stripe's hosted onboarding — is deferred to M12 with the rest of
+ * the admin Settings surface (was M11 before the May 3, 2026 roadmap
+ * reshuffle). This page exists so the router + nav have a home for it,
+ * and so a prospective owner sees a meaningful "pending setup" state
+ * instead of 404.
  *
  * Status rendering reads from `restaurants.stripe_account_id` +
  * `stripe_onboarding_complete` which are already in the schema. The
  * real Connect flow will swap this placeholder for a wired button
- * that calls a `stripe_connect_start` Edge Function (M11).
+ * that calls a `stripe_connect_start` Edge Function (M12).
  */
 
 import { useEffect, useState } from 'react';
@@ -90,7 +91,7 @@ export function PaymentsSettingsPage() {
                 'Until you connect a Stripe account, card orders run in mock mode (no real money moves).'}
             </p>
             <p className="text-xs text-stone-500">
-              The onboarding button lands in M11 alongside the rest of the admin Settings surface.
+              The onboarding button lands in M12 alongside the rest of the admin Settings surface.
               Until then, Stripe Connect accounts must be linked by an operator out-of-band.
             </p>
           </div>
