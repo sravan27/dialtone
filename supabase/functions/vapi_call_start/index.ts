@@ -132,11 +132,19 @@ function deepReadString(obj: Record<string, unknown>, path: string[]): string | 
 /**
  * Map `restaurants.voice_agent_tone` enum → 11labs voice config for Vapi.
  *
+ * The `restaurants.voice_id` column overrides this map when set
+ * (per-restaurant custom voice). When `voice_id` is null, this map is
+ * the fallback per the documented tone presets.
+ *
  * ElevenLabs voice IDs are stable public values from 11labs's library.
- * Picked to fit DialTone's three documented tones:
- *   - warm_casual    → Rachel  (warm, conversational female)
- *   - polished       → Adam    (clear, professional male)
- *   - fast_efficient → Sarah   (energetic, brisk female)
+ * Verified against the premade English voices to avoid accidentally
+ * shipping a foreign-accent voice for US restaurant traffic:
+ *   - Rachel (21m00Tcm4TlvDq8ikWAM): premade en-US, warm conversational female
+ *   - Adam   (pNInz6obpgDQGcFmaJgB): premade en-US, deep professional male
+ *   - Domi   (AZnzlk1XvdvUeBnXmlld): premade en-US, energetic young female
+ *     (replaced an earlier "Sarah" ID — EXAVITQu4vr4xnSDxMaL — that
+ *      Greptile flagged as appearing in 11labs's German/foreign-accent
+ *      premade row, not the en-US row, on PR #17 review)
  *
  * Why this lives in code vs the Vapi UI:
  *   - Multi-tenant friendly: no per-restaurant Vapi assistant needed.
@@ -144,21 +152,33 @@ function deepReadString(obj: Record<string, unknown>, path: string[]): string | 
  *     rather than someone editing a Vapi UI dropdown silently.
  *   - Deterministic across deploys: every cloud project that runs
  *     this function speaks with the same voice for the same tone.
- *
- * If we ever need per-restaurant overrides beyond the tone enum,
- * extend `restaurants` with a nullable `voice_provider_id` column and
- * fall through to it here. Not worth doing speculatively.
  */
 function voiceForTone(tone: string): { provider: string; voiceId: string } {
   switch (tone) {
     case 'polished':
       return { provider: '11labs', voiceId: 'pNInz6obpgDQGcFmaJgB' }; // Adam
     case 'fast_efficient':
-      return { provider: '11labs', voiceId: 'EXAVITQu4vr4xnSDxMaL' }; // Sarah
+      return { provider: '11labs', voiceId: 'AZnzlk1XvdvUeBnXmlld' }; // Domi
     case 'warm_casual':
     default:
       return { provider: '11labs', voiceId: '21m00Tcm4TlvDq8ikWAM' }; // Rachel
   }
+}
+
+/**
+ * Resolve the per-call voice config. Per-restaurant `voice_id` wins
+ * when present; tone-driven fallback otherwise. Same provider (11labs)
+ * either way for v1 — see migration 0013_restaurant_voice_id.sql for
+ * the rationale on a single-provider design.
+ */
+function voiceForRestaurant(
+  voiceId: string | null,
+  tone: string,
+): { provider: string; voiceId: string } {
+  if (voiceId && voiceId.trim()) {
+    return { provider: '11labs', voiceId };
+  }
+  return voiceForTone(tone);
 }
 
 /**
@@ -261,7 +281,7 @@ async function handleAssistantRequest(
       // assistant is bound to the phone number. Earlier deploys had
       // a static "Friendly Support Agent" providing these defaults;
       // dynamic-only deployments must supply them in this response.
-      voice: voiceForTone(context.tone),
+      voice: voiceForRestaurant(restaurant.voice_id, context.tone),
       transcriber: TRANSCRIBER_CONFIG,
     },
   });

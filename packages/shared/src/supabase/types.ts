@@ -1101,6 +1101,7 @@ export type Database = {
           updated_at: string
           voice_agent_greeting: string | null
           voice_agent_tone: string
+          voice_id: string | null
         }
         Insert: {
           created_at?: string
@@ -1121,6 +1122,7 @@ export type Database = {
           updated_at?: string
           voice_agent_greeting?: string | null
           voice_agent_tone?: string
+          voice_id?: string | null
         }
         Update: {
           created_at?: string
@@ -1141,6 +1143,7 @@ export type Database = {
           updated_at?: string
           voice_agent_greeting?: string | null
           voice_agent_tone?: string
+          voice_id?: string | null
         }
         Relationships: []
       }
