@@ -201,6 +201,8 @@ If the kitchen has already started preparing, document the refund decision in `o
 
 ## Deployment + rollback
 
+> ⚠️ **Migration gap — manual `db push` required after merging a PR with a new migration.** The `deploy.yml` workflow ships admin + kitchen + Edge Functions but does **not** run `pnpm supabase db push --linked`. This bit M10 (PR #14): migration `0012_m10_knowledge_rpcs.sql` was merged + Edge Functions deployed, but the new `knowledge_replace_chunks` and `knowledge_lookup` RPCs never landed in cloud — so `vapi_lookup_knowledge` would have failed, and `knowledge_reindex` returned a generic 500 (the OpenAI embed succeeded, then the RPC call hit "function does not exist"). After merging any PR that adds a file under `supabase/migrations/`, run `pnpm supabase db push --linked` against the cloud project before declaring the deploy done. Verify with `select proname from pg_proc where proname = '<new-function-name>';` in Supabase SQL editor. Tracked as a follow-up in AGENTS.md to automate (with a manual-confirm gate) in M12 or M13.
+
 ### Standard deploy (push to main)
 
 The default flow: merge a PR to `main`, then GitHub Actions runs CI; on green, the `deploy.yml` workflow triggers automatically and deploys admin + kitchen + Edge Functions.
@@ -209,6 +211,7 @@ Verify success:
 - GitHub → Actions → most recent `Deploy` run → all three jobs green.
 - `https://admin.dialtone.menu` shows new build (hard refresh; check the bundle hash if needed).
 - Sentry → Releases — new release tagged with the commit SHA.
+- **If the merged PR contained a migration**, `pnpm supabase db push --linked` from a maintainer's machine. The deploy workflow does not do this.
 
 ### Manual deploy
 
