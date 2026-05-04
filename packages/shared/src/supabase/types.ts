@@ -1418,6 +1418,26 @@ export type Database = {
           tagline: string
         }[]
       }
+      knowledge_lookup: {
+        Args: {
+          p_category?: string
+          p_limit?: number
+          p_query_embedding: string
+          p_restaurant_id: string
+        }
+        Returns: {
+          chunk_id: string
+          content: string
+          similarity: number
+          source_category: string
+          source_id: string
+          source_title: string
+        }[]
+      }
+      knowledge_replace_chunks: {
+        Args: { p_chunks: Json; p_source_id: string }
+        Returns: number
+      }
       user_owned_restaurant_ids: { Args: never; Returns: string[] }
       user_restaurant_ids: { Args: never; Returns: string[] }
       vapi_create_reservation: {

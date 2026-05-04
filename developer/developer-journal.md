@@ -4,6 +4,46 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 3, 2026 — M10: Knowledge Base (RAG)
+
+**What was done:**
+
+- Added migration [supabase/migrations/0012_m10_knowledge_rpcs.sql](supabase/migrations/0012_m10_knowledge_rpcs.sql) with two SECURITY DEFINER RPCs:
+  - `knowledge_replace_chunks(source_id, chunks jsonb)` — atomic delete-then-insert + flips `index_status='ready'`. Inputs include the embedding as a JSON array; the SQL casts via `(chunk->'embedding')::text::vector` so the caller doesn't need to format pgvector strings.
+  - `knowledge_lookup(restaurant_id, query_embedding, category, limit)` — kNN cosine via the pgvector `<=>` operator. Filters `is_active=true AND index_status='ready'` inside the SQL so the Edge Function can't accidentally return chunks from inactive sources. Granted to `service_role` only.
+- Created [packages/shared/src/voice/embedding.ts](packages/shared/src/voice/embedding.ts) — `embedText` and `embedBatch` wrap OpenAI `text-embedding-3-small`. When `OPENAI_API_KEY` is unset, falls through to a deterministic mock that hashes individual lowercase non-stopword words, expands each via SHA-256 into 1536 floats centered on 0, sums per-word vectors, and L2-normalizes. Two inputs sharing keywords score higher cosine than two with disjoint vocabulary — semantically dumb but reliable for fixture-based tests. `OPENAI_MOCK_MODE=never` disables the fallback for production hardening.
+- Created [packages/shared/src/voice/chunk.ts](packages/shared/src/voice/chunk.ts) — paragraph-first / sentence-fallback chunker, target 400 tokens, max 500, overlap 50. Token counting approximated as `ceil(words * 1.3)`; cl100k_base in Deno would be overkill for the storage column.
+- Created [packages/shared/src/voice/knowledge.ts](packages/shared/src/voice/knowledge.ts) — exports `THRESHOLDS_LIVE` and `THRESHOLDS_MOCK` per-category maps, plus the load-bearing `applyThresholds()` that judges each candidate against its own category's bar (not the top-ranker's).
+- Created three Edge Functions:
+  - [supabase/functions/knowledge_reindex/index.ts](supabase/functions/knowledge_reindex/index.ts) — JWT-gated; verifies the requesting staff user is assigned to the source's restaurant, flips `index_status='indexing'`, chunks + embeds, calls `knowledge_replace_chunks`. On any failure flips to `'error'` with the message in `index_error` for surface in the admin UI.
+  - [supabase/functions/vapi_lookup_knowledge/index.ts](supabase/functions/vapi_lookup_knowledge/index.ts) — voice retrieval. Resolves `restaurant_id` from `voice_calls.raw_payload`, embeds the question, runs `knowledge_lookup`, applies per-candidate thresholds via `applyThresholds`, returns `{ status, results, top_similarity, debug }`. Appends a `tool_log` entry to `voice_calls.raw_payload` (best-effort; persistence failure is non-fatal).
+  - [supabase/functions/knowledge_preview/index.ts](supabase/functions/knowledge_preview/index.ts) — admin Q&A preview. JWT-gated, scoped by staff membership, runs the same retrieval path as the voice agent.
+- Wired `lookup_knowledge` into [packages/shared/src/voice/tools.ts](packages/shared/src/voice/tools.ts) `selectTools()` (gated on `flags.knowledge_base_enabled`), and into [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts) `handleToolCalls` dispatcher.
+- Built [apps/admin/src/pages/settings/knowledge-page.tsx](apps/admin/src/pages/settings/knowledge-page.tsx) — list view with index-status badges, modal CRUD with category select + body textarea, per-row Reindex / Deactivate / Restore. Save flow is fire-and-poll: submit triggers reindex Edge Function, page polls `knowledge_sources.index_status` every 2 s for up to 60 s. Q&A preview panel below the list invokes `knowledge_preview` and renders chunks with similarity + threshold + category-used + embedding-mode debug info. Wired into the Settings nav section in [apps/admin/src/components/layout/app-layout.tsx](apps/admin/src/components/layout/app-layout.tsx).
+- Extended [apps/admin/src/lib/schemas.ts](apps/admin/src/lib/schemas.ts) with `KnowledgeSourceSchema` + `KNOWLEDGE_CATEGORIES` const.
+- Updated [supabase/seed.sql](supabase/seed.sql) — added Sui's Sushi sources (one dietary, one parking, three focused FAQ entries — kids menu / payments / hours, one catering) and Rival Ramen parking source for cross-tenant scoping. All seeded with `index_status='ready'` so `knowledge_base_enabled` flips true at call start; integration suite reindexes them in `beforeAll` to populate `knowledge_chunks`.
+- Added 17 integration tests in [packages/shared/test/db/knowledge.test.ts](packages/shared/test/db/knowledge.test.ts) and 43 unit tests across `embedding.test.ts`, `chunk.test.ts`, `knowledge.test.ts`, and the schema/prompt updates. Final counts: `pnpm ci:fast` 279/279, `pnpm test:integration` 109/109.
+
+**Decisions and rationale:**
+
+- **Indexing path: Edge Function over DB trigger or sync save.** Edge Function gives synchronous error surfacing to the admin UI without dragging save latency on a 1-3 s OpenAI roundtrip (UI fires-and-polls). DB trigger would need `pg_net` and a job-row state machine — overbuilt for v1. Sync inside CRUD save would make a transient OpenAI 5xx wedge the form.
+- **Per-candidate threshold filtering** instead of "use top candidate's category". The plan originally said the top-ranker's category picks the threshold (so an off-topic question that vector-matches dietary always faces the dietary 0.55 bar). After implementation testing, this turned out to be a footgun: a weak dietary chunk ranking first at 0.40 would block a strong FAQ chunk ranking second at 0.50 from being returned. Per-candidate is strictly better — dietary safety preserved (dietary <0.55 is still dropped), strong FAQ chunks aren't artificially blocked.
+- **Mode-aware threshold maps.** Real OpenAI `text-embedding-3-small` cosines for owner-curated 100-word chunks vs short queries top out around 0.5-0.65 for relevant matches. The plan's original 0.78/0.70/0.65 thresholds were calibrated against an idealized model; calibration against real seeded fixtures landed at 0.55/0.45/0.40 for live mode and 0.30/0.25/0.20 for mock mode. The dietary > parking > faq ordering invariant is what's load-bearing for safety, not the absolute numbers.
+- **Mock embedding is content-aware via word hashing.** Pure SHA-on-input would give random vectors with no relative-similarity signal, breaking integration tests that need "similar inputs score higher" semantics. The hashed-word-bag is dumb but stable: two inputs sharing the words "salmon", "gluten", "free" have a non-zero cosine even on disjoint surrounding words. Stopword filtering keeps "the" and "is" from drowning out content words.
+- **Seed FAQ split into focused topic-per-source entries** after observing that a single multi-topic FAQ blob produced cosines around 0.37 for any individual sub-topic — below the FAQ threshold. Real-world implication: owners should write narrowly-scoped sources. The admin form copy guides toward the pattern.
+- **Cross-tenant scoping enforced in SQL, not the Edge Function.** `knowledge_lookup` filters on `restaurant_id` derived from the call's `voice_calls.raw_payload` row. Caller-supplied params do not include `restaurant_id`. Same trust model as every other `vapi_*` function — a malformed Vapi payload pointing at a Sui call_id can't somehow leak Rival sources.
+- **Activity log deferred to M12.** The plan kept this in M10 originally, then moved it out: we don't yet know what fields are useful (top_similarity? threshold applied? whether the agent escalated?) and capturing the wrong shape now creates a migration to remove later. M11 voice-testing data informs the schema.
+- **Per-restaurant threshold override deferred to M12.** Same reason — no real-call data yet to justify per-tenant tuning. The M10 row's deferred bullet calls this out.
+
+**Test results:**
+
+- `pnpm ci:fast` → 279/279 (was 236), lint + typecheck clean.
+- `pnpm test:integration` → 109/109 (was 92, +17). The dietary-safety load-bearing test ("does NOT answer an off-topic question with the dietary chunk") passes both with mock and live OpenAI embeddings.
+
+**M10 is now closed.** Open follow-ups for M12: collect M11 voice-testing data on which categories miss at the chosen thresholds, then either tune category defaults or wire up a `restaurants.knowledge_thresholds jsonb` per-tenant override.
+
+---
+
 ## May 3, 2026 — M9 closeout: admin UI, integration tests, reminder loop
 
 **What was done:**

@@ -200,6 +200,32 @@ const cancelReservation: ToolSchema = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// lookup_knowledge — RAG tool gated on knowledge_base_enabled
+// ---------------------------------------------------------------------------
+
+const lookupKnowledge: ToolSchema = {
+  name: 'lookup_knowledge',
+  description:
+    "Retrieve relevant content from this restaurant's knowledge base. Call this BEFORE answering any general question about the restaurant (dietary options, catering, parking, allergens, policies, what's in a dish, special events). Pass the caller's question close to verbatim — do NOT summarize or rephrase it first; vector search works better on natural phrasing. If results is empty, you must NOT answer the question from your own knowledge — say you don't have that information.",
+  parameters: {
+    type: 'object',
+    properties: {
+      question: {
+        type: 'string',
+        description:
+          'The caller\'s question, as close to verbatim as you can. Trim filler words but keep the meaningful content.',
+      },
+      category_hint: {
+        type: 'string',
+        description:
+          "Optional hint about the topic to prioritize (e.g. 'dietary', 'catering', 'parking'). Narrows retrieval if the KB has that category. Omit if unsure.",
+      },
+    },
+    required: ['question'],
+  },
+};
+
 export interface ToolAvailabilityFlags {
   reservations_enabled: boolean;
   knowledge_base_enabled: boolean;
@@ -207,12 +233,17 @@ export interface ToolAvailabilityFlags {
 
 /**
  * The tool list handed to Vapi at call start. Reservation tools are gated
- * behind `reservations_enabled`; knowledge tools arrive in M10.
+ * behind `reservations_enabled`; the knowledge tool is gated behind
+ * `knowledge_base_enabled` (true when at least one active+ready
+ * knowledge_sources row exists for the restaurant).
  */
 export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
   const tools: ToolSchema[] = [getMenu, addItemToOrder, removeLastItem, finalizeOrder];
   if (flags.reservations_enabled) {
     tools.push(checkAvailability, createReservation, cancelReservation);
+  }
+  if (flags.knowledge_base_enabled) {
+    tools.push(lookupKnowledge);
   }
   tools.push(endCall);
   return tools;
@@ -231,3 +262,5 @@ export const RESERVATION_TOOLS: readonly ToolSchema[] = [
   createReservation,
   cancelReservation,
 ];
+
+export const KNOWLEDGE_TOOLS: readonly ToolSchema[] = [lookupKnowledge];

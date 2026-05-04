@@ -1,0 +1,493 @@
+/**
+ * Settings > Knowledge base — owner-curated RAG sources.
+ *
+ * Each source is a short, topic-focused document (FAQ entry, dietary
+ * policy, parking notes, etc). The voice agent retrieves matching
+ * chunks via the `lookup_knowledge` tool when the caller asks a
+ * general question.
+ *
+ * CRUD pattern mirrors the tables-page: list view, modal form, soft
+ * delete via `is_active`. Save flow:
+ *   1. Insert/update the source row.
+ *   2. POST to knowledge_reindex Edge Function (fire-and-poll).
+ *   3. UI shows the row's index_status badge live; polls every 2s
+ *      until ready/error.
+ *
+ * The Q&A preview panel below the list calls knowledge_preview, which
+ * runs the same retrieval path the voice agent does (same threshold
+ * mechanics, same category-aware filtering) — useful for tuning copy.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import type { Database } from '@dialtone/shared';
+import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../lib/auth-context';
+import { formatDateTime } from '../../lib/format';
+import {
+  KnowledgeSourceSchema,
+  KNOWLEDGE_CATEGORIES,
+  type KnowledgeSourceValues,
+} from '../../lib/schemas';
+import { Button } from '../../components/ui/button';
+import { FieldError, Input, Label, Textarea } from '../../components/ui/input';
+import { Modal } from '../../components/ui/modal';
+import { Spinner } from '../../components/ui/spinner';
+
+type KnowledgeSource = Database['public']['Tables']['knowledge_sources']['Row'];
+type KnowledgeIndexStatus = Database['public']['Enums']['knowledge_index_status'];
+
+const FUNCTIONS_URL =
+  (import.meta.env['VITE_SUPABASE_FUNCTIONS_URL'] as string | undefined) ??
+  `${(import.meta.env['VITE_SUPABASE_URL'] as string | undefined) ?? 'http://127.0.0.1:54321'}/functions/v1`;
+
+const STATUS_TONE: Record<KnowledgeIndexStatus, string> = {
+  pending: 'bg-stone-500/20 text-stone-300',
+  indexing: 'bg-sky-500/20 text-sky-300',
+  ready: 'bg-emerald-500/20 text-emerald-300',
+  error: 'bg-red-500/20 text-red-300',
+};
+
+const CATEGORY_LABEL: Record<(typeof KNOWLEDGE_CATEGORIES)[number], string> = {
+  faq: 'FAQ',
+  dietary: 'Dietary',
+  catering: 'Catering',
+  parking: 'Parking',
+  location: 'Location',
+  menu_detail: 'Menu detail',
+  about: 'About',
+  other: 'Other',
+};
+
+interface SourceWithCount extends KnowledgeSource {
+  chunk_count: number;
+}
+
+export function KnowledgePage() {
+  const { restaurant } = useAuth();
+  const [rows, setRows] = useState<SourceWithCount[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showInactive, setShowInactive] = useState(false);
+  const [editing, setEditing] = useState<KnowledgeSource | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pollTimers = useRef<Record<string, ReturnType<typeof setInterval>>>({});
+
+  const fetchRows = useCallback(async () => {
+    if (!restaurant) return;
+    setLoading(true);
+    const { data: sources } = await supabase
+      .from('knowledge_sources')
+      .select('*')
+      .eq('restaurant_id', restaurant.id)
+      .order('updated_at', { ascending: false });
+
+    const ids = (sources ?? []).map((s) => s.id);
+    let counts: Record<string, number> = {};
+    if (ids.length > 0) {
+      const { data: chunks } = await supabase
+        .from('knowledge_chunks')
+        .select('source_id')
+        .in('source_id', ids);
+      counts = (chunks ?? []).reduce<Record<string, number>>((acc, c) => {
+        acc[c.source_id] = (acc[c.source_id] ?? 0) + 1;
+        return acc;
+      }, {});
+    }
+
+    setRows(
+      (sources ?? []).map((s) => ({
+        ...s,
+        chunk_count: counts[s.id] ?? 0,
+      })),
+    );
+    setLoading(false);
+  }, [restaurant]);
+
+  useEffect(() => { void fetchRows(); }, [fetchRows]);
+
+  // Cleanup any in-flight pollers on unmount.
+  useEffect(() => {
+    const timers = pollTimers.current;
+    return () => {
+      for (const t of Object.values(timers)) clearInterval(t);
+    };
+  }, []);
+
+  const visible = useMemo(
+    () => (showInactive ? rows : rows.filter((s) => s.is_active)),
+    [rows, showInactive],
+  );
+
+  const reindex = async (sourceId: string) => {
+    setError(null);
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (!token) {
+      setError('Not signed in.');
+      return;
+    }
+    // Optimistically flip to indexing locally.
+    setRows((prev) =>
+      prev.map((s) => (s.id === sourceId ? { ...s, index_status: 'indexing', index_error: null } : s)),
+    );
+
+    try {
+      const res = await fetch(`${FUNCTIONS_URL}/knowledge_reindex`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ source_id: sourceId }),
+      });
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => ({}))) as { message?: string };
+        setError(payload.message ?? `Reindex failed (${res.status})`);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+
+    // Poll until status leaves 'indexing'. Cap at 60s.
+    if (pollTimers.current[sourceId]) clearInterval(pollTimers.current[sourceId]);
+    let elapsed = 0;
+    pollTimers.current[sourceId] = setInterval(() => {
+      elapsed += 2;
+      void (async () => {
+        const { data } = await supabase
+          .from('knowledge_sources')
+          .select('id, index_status, index_error, indexed_at')
+          .eq('id', sourceId)
+          .maybeSingle();
+        if (!data) return;
+        if (data.index_status !== 'indexing' || elapsed >= 60) {
+          clearInterval(pollTimers.current[sourceId]);
+          delete pollTimers.current[sourceId];
+          await fetchRows();
+        }
+      })();
+    }, 2000);
+  };
+
+  const toggleActive = async (s: KnowledgeSource) => {
+    await supabase
+      .from('knowledge_sources')
+      .update({ is_active: !s.is_active })
+      .eq('id', s.id);
+    await fetchRows();
+  };
+
+  if (loading) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6 p-8">
+      <header className="flex items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-stone-100">Knowledge base</h1>
+          <p className="text-sm text-stone-400">
+            Owner-curated content the voice agent retrieves when callers ask general questions
+            (dietary, parking, catering, FAQ, etc).
+          </p>
+        </div>
+        <Button onClick={() => setCreating(true)}>+ New source</Button>
+      </header>
+
+      <label className="flex items-center gap-2 text-xs text-stone-400">
+        <input
+          type="checkbox"
+          checked={showInactive}
+          onChange={(e) => setShowInactive(e.target.checked)}
+          className="accent-emerald-500"
+        />
+        Show inactive
+      </label>
+
+      {error && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-300">
+          {error}
+        </div>
+      )}
+
+      {visible.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-white/10 bg-white/5 px-6 py-12 text-center text-sm text-stone-400">
+          No knowledge sources yet. Add a dietary policy, parking notes, or FAQ entry to enable the
+          voice agent's knowledge lookup tool.
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-white/10 bg-white/5">
+          <table className="w-full text-sm">
+            <thead className="bg-stone-950/60 text-left text-xs uppercase tracking-wide text-stone-500">
+              <tr>
+                <th className="px-5 py-3">Title</th>
+                <th className="px-5 py-3">Category</th>
+                <th className="px-5 py-3">Status</th>
+                <th className="px-5 py-3">Chunks</th>
+                <th className="px-5 py-3">Indexed</th>
+                <th className="px-5 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {visible.map((s) => (
+                <tr key={s.id} className={s.is_active ? '' : 'opacity-50'}>
+                  <td className="px-5 py-3 font-medium text-stone-100">{s.title}</td>
+                  <td className="px-5 py-3 text-stone-300">
+                    {CATEGORY_LABEL[s.category as keyof typeof CATEGORY_LABEL]}
+                  </td>
+                  <td className="px-5 py-3">
+                    <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_TONE[s.index_status]}`}>
+                      {s.index_status}
+                    </span>
+                    {s.index_status === 'error' && s.index_error && (
+                      <span className="ml-2 text-xs text-red-300">{s.index_error}</span>
+                    )}
+                  </td>
+                  <td className="px-5 py-3 text-stone-300">{s.chunk_count}</td>
+                  <td className="px-5 py-3 text-xs text-stone-500">
+                    {s.indexed_at ? formatDateTime(s.indexed_at) : '—'}
+                  </td>
+                  <td className="px-5 py-3 text-right">
+                    <div className="flex justify-end gap-1.5">
+                      <Button size="sm" variant="ghost" onClick={() => setEditing(s)}>Edit</Button>
+                      <Button size="sm" variant="ghost" onClick={() => void reindex(s.id)}>
+                        Reindex
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => void toggleActive(s)}>
+                        {s.is_active ? 'Deactivate' : 'Restore'}
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <PreviewPanel restaurantId={restaurant?.id ?? ''} />
+
+      {(creating || editing) && restaurant && (
+        <SourceModal
+          restaurantId={restaurant.id}
+          editing={editing}
+          onClose={() => { setCreating(false); setEditing(null); }}
+          onSaved={async (id) => {
+            await fetchRows();
+            // Auto-reindex after save so chunks reflect the new body.
+            await reindex(id);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+interface SourceModalProps {
+  restaurantId: string;
+  editing: KnowledgeSource | null;
+  onClose: () => void;
+  onSaved: (sourceId: string) => Promise<void>;
+}
+
+function SourceModal({ restaurantId, editing, onClose, onSaved }: SourceModalProps) {
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<KnowledgeSourceValues>({
+    resolver: zodResolver(KnowledgeSourceSchema),
+    defaultValues: editing
+      ? {
+          title: editing.title,
+          category: editing.category as KnowledgeSourceValues['category'],
+          body: editing.body,
+          is_active: editing.is_active,
+        }
+      : { title: '', category: 'faq', body: '', is_active: true },
+  });
+
+  const onSubmit = async (values: KnowledgeSourceValues) => {
+    setSubmitError(null);
+    if (editing) {
+      const { error } = await supabase
+        .from('knowledge_sources')
+        .update(values)
+        .eq('id', editing.id);
+      if (error) { setSubmitError(error.message); return; }
+      await onSaved(editing.id);
+    } else {
+      const { data, error } = await supabase
+        .from('knowledge_sources')
+        .insert({ ...values, restaurant_id: restaurantId })
+        .select('id')
+        .single();
+      if (error || !data) { setSubmitError(error?.message ?? 'Insert failed'); return; }
+      await onSaved(data.id);
+    }
+    onClose();
+  };
+
+  return (
+    <Modal
+      open
+      title={editing ? 'Edit source' : 'New knowledge source'}
+      onClose={onClose}
+      maxWidth="max-w-2xl"
+    >
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="kb-title">Title</Label>
+          <Input id="kb-title" {...register('title')} placeholder='e.g. "Allergens & dietary"' />
+          <FieldError message={errors.title?.message} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="kb-cat">Category</Label>
+          <select
+            id="kb-cat"
+            {...register('category')}
+            className="w-full rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+          >
+            {KNOWLEDGE_CATEGORIES.map((c) => (
+              <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>
+            ))}
+          </select>
+          <FieldError message={errors.category?.message} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="kb-body">Body</Label>
+          <Textarea
+            id="kb-body"
+            rows={10}
+            {...register('body')}
+            placeholder="Write a focused answer the voice agent can read out. One topic per source works best — long, multi-topic blobs score lower in retrieval."
+          />
+          <FieldError message={errors.body?.message} />
+        </div>
+        <label className="flex items-center gap-2 text-sm text-stone-300">
+          <input type="checkbox" {...register('is_active')} className="accent-emerald-500" />
+          Active
+        </label>
+        {submitError && <FieldError message={submitError} />}
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={isSubmitting}>Save & reindex</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+interface PreviewResult {
+  status: string;
+  results: { source_title: string; source_category: string; content: string; similarity: number }[];
+  top_similarity: number;
+  debug: { threshold: number; category_used: string; embedding_mode: string };
+}
+
+function PreviewPanel({ restaurantId }: { restaurantId: string }) {
+  const [question, setQuestion] = useState('');
+  const [categoryHint, setCategoryHint] = useState<string>('');
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<PreviewResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async () => {
+    if (!restaurantId || !question.trim()) return;
+    setRunning(true);
+    setError(null);
+    setResult(null);
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (!token) { setError('Not signed in.'); setRunning(false); return; }
+    try {
+      const res = await fetch(`${FUNCTIONS_URL}/knowledge_preview`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          restaurant_id: restaurantId,
+          question,
+          category_hint: categoryHint || undefined,
+        }),
+      });
+      if (!res.ok) {
+        setError(`Preview failed (${res.status})`);
+      } else {
+        setResult(await res.json() as PreviewResult);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setRunning(false);
+  };
+
+  return (
+    <section className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-5">
+      <h2 className="text-sm font-semibold text-stone-200">Test a question</h2>
+      <p className="text-xs text-stone-400">
+        Runs the same retrieval the voice agent uses. Type how a caller might phrase it.
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex-1 min-w-[220px] space-y-1.5">
+          <Label htmlFor="kb-q">Question</Label>
+          <Input
+            id="kb-q"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder='e.g. "is the salmon gluten free"'
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="kb-hint">Category hint (optional)</Label>
+          <select
+            id="kb-hint"
+            value={categoryHint}
+            onChange={(e) => setCategoryHint(e.target.value)}
+            className="rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+          >
+            <option value="">— Any —</option>
+            {KNOWLEDGE_CATEGORIES.map((c) => (
+              <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>
+            ))}
+          </select>
+        </div>
+        <Button onClick={() => void run()} loading={running} disabled={!question.trim()}>
+          Run lookup
+        </Button>
+      </div>
+
+      {error && (
+        <div className="rounded-md bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</div>
+      )}
+      {result && (
+        <div className="space-y-2">
+          <div className="text-xs text-stone-500">
+            top_similarity={result.top_similarity.toFixed(3)} · threshold={result.debug.threshold.toFixed(2)} ·
+            category={result.debug.category_used} · mode={result.debug.embedding_mode}
+          </div>
+          {result.results.length === 0 ? (
+            <div className="rounded-md bg-stone-500/10 px-3 py-2 text-xs text-stone-300">
+              No chunks cleared the threshold — the agent will say it doesn't have that information.
+            </div>
+          ) : (
+            <ul className="space-y-2">
+              {result.results.map((r, i) => (
+                <li key={i} className="rounded-lg border border-white/10 bg-stone-950/60 p-3 text-sm">
+                  <div className="flex items-center justify-between gap-2 text-xs text-stone-400">
+                    <span className="font-medium text-stone-200">{r.source_title}</span>
+                    <span>{r.source_category} · {r.similarity.toFixed(3)}</span>
+                  </div>
+                  <p className="mt-1 text-stone-300">{r.content}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

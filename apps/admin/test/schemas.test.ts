@@ -9,6 +9,7 @@ import {
   ManualOrderSchema,
   DiningTableSchema,
   ReservationRulesSchema,
+  KnowledgeSourceSchema,
 } from '../src/lib/schemas';
 
 // ---------------------------------------------------------------------------
@@ -376,5 +377,44 @@ describe('ReservationRulesSchema', () => {
   it('rejects reminder_hours_before above 48', () => {
     const result = ReservationRulesSchema.safeParse({ ...valid, reminder_hours_before: 49 });
     expect(result.success).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// KnowledgeSourceSchema
+// ---------------------------------------------------------------------------
+describe('KnowledgeSourceSchema', () => {
+  const valid = {
+    title: 'Allergens',
+    category: 'dietary' as const,
+    body: 'Salmon is gluten free. Cross-contact possible on shared grill.',
+    is_active: true,
+  };
+
+  it('accepts a valid source', () => {
+    const result = KnowledgeSourceSchema.safeParse(valid);
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects empty title', () => {
+    const result = KnowledgeSourceSchema.safeParse({ ...valid, title: '' });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects empty body', () => {
+    const result = KnowledgeSourceSchema.safeParse({ ...valid, body: '' });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects unknown category', () => {
+    const result = KnowledgeSourceSchema.safeParse({ ...valid, category: 'made_up' });
+    expect(result.success).toBe(false);
+  });
+
+  it('accepts every documented category', () => {
+    for (const cat of ['faq', 'dietary', 'catering', 'parking', 'location', 'menu_detail', 'about', 'other']) {
+      const result = KnowledgeSourceSchema.safeParse({ ...valid, category: cat });
+      expect(result.success).toBe(true);
+    }
   });
 });

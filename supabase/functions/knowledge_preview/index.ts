@@ -1,0 +1,129 @@
+/**
+ * knowledge_preview — admin-facing version of vapi_lookup_knowledge.
+ *
+ * The settings page lets an operator type a question and see exactly
+ * what `lookup_knowledge` would return on a real call. Same retrieval
+ * path, same threshold rules — but invoked without a voice_calls row,
+ * so we can't pull restaurant_id from the call. Instead the staff
+ * member's authenticated session establishes which restaurant they're
+ * scoped to.
+ *
+ * Auth: JWT-gated (admin SPA). Verifies the requesting user is active
+ * staff for `restaurant_id`. Enforces cross-tenant scoping at the
+ * staff-row level, matching admin_create_manual_order's pattern.
+ */
+
+import { createClient } from '@supabase/supabase-js';
+import { z } from 'zod';
+
+import type { Database } from '../../../packages/shared/src/supabase/types.ts';
+import {
+  MAX_RESULTS_TO_AGENT,
+  RAW_FETCH_K,
+  applyThresholds,
+} from '../../../packages/shared/src/voice/knowledge.ts';
+import { embedText } from '../../../packages/shared/src/voice/embedding.ts';
+import { requireEnv } from '../_shared/env.ts';
+import {
+  badRequest,
+  handlePreflight,
+  jsonResponse,
+  readJson,
+  serverError,
+} from '../_shared/http.ts';
+import { serviceClient } from '../_shared/supabase.ts';
+
+const RequestSchema = z.object({
+  restaurant_id: z.string().regex(/^[0-9a-f-]{36}$/i, 'Expected UUID-shaped string'),
+  question: z.string().min(1).max(1000),
+  category_hint: z.string().min(1).max(40).optional(),
+});
+
+interface KnowledgeRow {
+  chunk_id: string;
+  source_id: string;
+  source_title: string;
+  source_category: string;
+  content: string;
+  similarity: number;
+}
+
+Deno.serve(async (req) => {
+  const preflight = handlePreflight(req);
+  if (preflight) return preflight;
+
+  try {
+    const parsed = RequestSchema.safeParse(await readJson(req));
+    if (!parsed.success) return badRequest('Invalid payload', parsed.error.flatten());
+    const { restaurant_id, question, category_hint } = parsed.data;
+
+    const authHeader = req.headers.get('authorization');
+    if (!authHeader) return jsonResponse({ status: 'unauthorized' }, 401);
+
+    const authedClient = createClient<Database>(
+      requireEnv('SUPABASE_URL'),
+      requireEnv('SUPABASE_ANON_KEY'),
+      {
+        global: { headers: { Authorization: authHeader } },
+        auth: { persistSession: false },
+      },
+    );
+
+    const { data: userRes, error: userErr } = await authedClient.auth.getUser();
+    if (userErr || !userRes.user) return jsonResponse({ status: 'unauthorized' }, 401);
+
+    const service = serviceClient();
+
+    const { data: staffRow, error: staffErr } = await service
+      .from('staff')
+      .select('id')
+      .eq('user_id', userRes.user.id)
+      .eq('restaurant_id', restaurant_id)
+      .eq('is_active', true)
+      .maybeSingle();
+    if (staffErr) throw staffErr;
+    if (!staffRow) return jsonResponse({ status: 'forbidden' }, 403);
+
+    const { vector, mode } = await embedText(question);
+    const embeddingStr = `[${vector.join(',')}]`;
+
+    const { data: rawData, error: rawErr } = await service.rpc('knowledge_lookup', {
+      p_restaurant_id: restaurant_id,
+      p_query_embedding: embeddingStr,
+      p_limit: RAW_FETCH_K,
+    });
+    if (rawErr) throw rawErr;
+
+    const rows = (rawData ?? []) as KnowledgeRow[];
+    const { passed, effectiveThreshold, topSimilarity, categoryUsed } = applyThresholds(
+      rows,
+      category_hint ?? null,
+      mode,
+    );
+    const accepted = passed.slice(0, MAX_RESULTS_TO_AGENT);
+    const threshold = effectiveThreshold;
+
+    return jsonResponse({
+      status: 'ok',
+      results: accepted.map((r) => ({
+        source_title: r.source_title,
+        source_category: r.source_category,
+        content: r.content,
+        similarity: round4(r.similarity),
+      })),
+      top_similarity: round4(topSimilarity),
+      debug: {
+        threshold,
+        category_used: categoryUsed,
+        embedding_mode: mode,
+        raw_candidates: rows.length,
+      },
+    });
+  } catch (e) {
+    return serverError('knowledge_preview_failed', e);
+  }
+});
+
+function round4(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}

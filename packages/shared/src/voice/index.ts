@@ -6,3 +6,6 @@ export * from './cart.ts';
 export * from './prompt.ts';
 export * from './tools.ts';
 export * from './hours.ts';
+export * from './embedding.ts';
+export * from './chunk.ts';
+export * from './knowledge.ts';
