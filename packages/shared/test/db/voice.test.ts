@@ -127,7 +127,14 @@ describe('vapi_call_start', () => {
     expect(status).toBe(200);
     expect(json.assistant.firstMessage).toContain("Sui's Sushi");
     expect(json.assistant.model.messages[0]?.content).toContain("phone assistant for Sui's Sushi");
-    expect(json.assistant.model.tools.map((t) => t.name)).toEqual([
+    // Tools are now wrapped per Vapi's custom-tool spec:
+    //   { type: "function", function: { name, description, parameters }, server: {...} }
+    // so the name lives at `.function.name`, not the legacy flat `.name`.
+    expect(
+      json.assistant.model.tools.map(
+        (t) => (t as unknown as { function: { name: string } }).function.name,
+      ),
+    ).toEqual([
       'get_menu',
       'add_item_to_order',
       'remove_last_item',

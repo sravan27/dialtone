@@ -282,7 +282,9 @@ async function handleAssistantRequest(
   // dispatcher pattern instead of giving each tool its own URL (which
   // would force every Edge Function to handle Vapi's tool-call
   // envelope shape directly).
-  const dispatcherUrl = `${Deno.env.get('SUPABASE_URL')}/functions/v1/vapi_call_start`;
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  if (!supabaseUrl) throw new Error('SUPABASE_URL is required to build the dispatcher URL');
+  const dispatcherUrl = `${supabaseUrl}/functions/v1/vapi_call_start`;
   const wrappedTools = tools.map((t) => ({
     type: 'function' as const,
     function: { name: t.name, description: t.description, parameters: t.parameters },
