@@ -273,7 +273,7 @@ function headerHelp() {
   return `check-keys — validate DialTone secrets
 
 Usage:
-  node scripts/check-keys.mjs                   format check only
+  node scripts/check-keys.mjs                   format check only (reads supabase/.env.local)
   node scripts/check-keys.mjs --live            also ping vendor APIs
   node scripts/check-keys.mjs --env <path>      use a different env file
   node scripts/check-keys.mjs --json            machine-readable output
@@ -301,7 +301,11 @@ async function loadEnvFile(path) {
     return result;
   } catch (e) {
     if (e.code === 'ENOENT') {
-      // Not fatal — fall back to process.env. Note in output.
+      // Not fatal — fall back to process.env. Surface the fallback on
+      // stderr so an operator on a fresh machine doesn't think the env
+      // file was validated when it was actually absent. stderr keeps
+      // --json output (stdout) clean for machine consumption.
+      console.error(`  note: env file not found: ${path} — falling back to process.env only`);
       return {};
     }
     throw e;
@@ -401,10 +405,16 @@ async function supabaseUrlPing(url) {
   const target = hostReachableUrl(url);
   try {
     const res = await fetch(`${target}/rest/v1/`, { method: 'GET' });
-    // Anonymous request without apikey → 401 expected; what we want is "host reachable, Kong returned something"
-    if (res.status >= 200 && res.status < 600) {
+    // Anonymous request without apikey → 401 expected; what we want is
+    // "host reachable, Kong returned a sensible response". 5xx means
+    // Kong/PostgREST is unhealthy and must NOT pass — an operator
+    // checking before secret rotation needs the truth.
+    if (res.status >= 200 && res.status < 500) {
       const note = target !== url ? ` (rewrote ${url} → ${target} for host-side fetch)` : '';
       return { ok: true, detail: `reachable, status ${res.status}${note}` };
+    }
+    if (res.status >= 500) {
+      return { ok: false, detail: `server error ${res.status} — Supabase/Kong may be unhealthy` };
     }
     return { ok: false, detail: `unexpected status ${res.status}` };
   } catch (e) {
