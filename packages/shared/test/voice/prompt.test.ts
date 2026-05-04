@@ -121,6 +121,23 @@ describe('renderPrompt — branching sections', () => {
     expect(blank).not.toContain('# Identity');
   });
 
+  it('mandates a proactive "anything else?" follow-up after add_item_to_order', () => {
+    // Without this, the LLM goes silent after each item and the call
+    // wedges — caught live during M11 ramp on a real Sui's call where
+    // two items landed in the cart but finalize_order was never reached.
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).toContain('"Anything else?"');
+    expect(rendered).toContain('mandatory, not optional');
+    expect(rendered).toContain('Do NOT go silent');
+  });
+
+  it('treats implicit "no" answers as done-signals for finalize_order', () => {
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).toContain('"no thanks"');
+    expect(rendered).toContain('Treat any "no" answer');
+    expect(rendered).toContain('"anything else?" as a done signal');
+  });
+
   it('threads agent_name into the "are you a real person?" disclosure', () => {
     const named = renderPrompt(baseContext({ agent_name: 'MeSee' }));
     expect(named).toContain(

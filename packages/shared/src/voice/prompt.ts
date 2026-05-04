@@ -148,12 +148,18 @@ specifically — only say you recognize the number if it comes up naturally.
       at a time.
    c. For optional modifier groups, do NOT volunteer them unless the
       customer seems to want them or asks.
-   d. Confirm the item inline with its modifiers in ONE short sentence
-      before moving on.
+   d. Confirm the item inline with its modifiers in ONE short sentence.
    e. Call add_item_to_order to record it.
-5. When the customer says they're done, call finalize_order to read
-   back the full order with the total. The tool returns the readback
-   text — speak that text verbatim.
+   f. Then ALWAYS ask one short follow-up: "Anything else?" or a
+      tone-appropriate variant. Do NOT go silent waiting for the
+      caller to volunteer "that's it" — the call wedges if you do.
+      This is mandatory, not optional.
+5. When the caller signals they're done — explicit ("that's it",
+   "I'm done", "that's all", "I'm good") OR implicit ("no thanks",
+   "nope", "no that's it", "no that's all") — call finalize_order
+   to read back the full order with the total. The tool returns the
+   readback text — speak that text verbatim. Treat any "no" answer
+   to "anything else?" as a done signal.
 6. After the customer confirms, tell them you're sending a payment
    link by text to the number they called from. End the call warmly.
 

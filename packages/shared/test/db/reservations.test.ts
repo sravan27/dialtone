@@ -83,9 +83,17 @@ async function cleanupCallAndReservations(callId: string, callerPhone?: string):
  * Returns a YYYY-MM-DD / HH:MM pair in restaurant tz that is `hoursFromNow`
  * hours in the future. Uses Intl.DateTimeFormat to mirror what the agent
  * would speak based on a clock displayed in restaurant local time.
+ *
+ * The returned `iso` is rounded down to the minute so the three views
+ * (date, time, iso) are aligned — without this, callers that insert a
+ * row using `iso` and then query the same slot via `date`+`time` see a
+ * sub-minute drift that breaks edge-of-overlap arithmetic in the
+ * availability function.
  */
 function localDateTimeFromNow(hoursFromNow: number): { date: string; time: string; iso: string } {
-  const ts = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
+  // Round down to the minute first so iso/date/time agree to the minute.
+  const tsRaw = Date.now() + hoursFromNow * 60 * 60 * 1000;
+  const ts = new Date(Math.floor(tsRaw / 60_000) * 60_000);
   const fmt = new Intl.DateTimeFormat('en-CA', {
     timeZone: RESTAURANT_TZ,
     year: 'numeric',
@@ -102,6 +110,48 @@ function localDateTimeFromNow(hoursFromNow: number): { date: string; time: strin
     time: `${parts['hour']}:${parts['minute']}`,
     iso: ts.toISOString(),
   };
+}
+
+/**
+ * Returns a deterministic future slot at `hour:00` restaurant-local on
+ * the day after `localDateTimeFromNow(0)`. Used by tests that need a
+ * slot guaranteed to sit fully inside one UTC calendar day and inside
+ * operating hours regardless of wall-clock time at CI run.
+ *
+ * The DB function's alternatives walk constrains candidates to the
+ * same UTC day as the requested slot. When the requested slot lands
+ * close to the UTC midnight boundary in restaurant-local time, half
+ * the offset window gets skipped and the remaining candidates can all
+ * collide with the blocked slot — turning the test into a flake
+ * (observed PR #24, May 4, 2026).
+ */
+function tomorrowAtHour(hour: number): { date: string; time: string; iso: string } {
+  const today = localDateTimeFromNow(0);
+  const [y, m, d] = today.date.split('-').map(Number) as [number, number, number];
+  // JS Date in UTC; we're going to pin the wall clock via the same
+  // round-trip pattern localToUtc uses on the Edge side.
+  const tomorrow = new Date(Date.UTC(y, m - 1, d + 1));
+  const dateStr = `${tomorrow.getUTCFullYear()}-${String(tomorrow.getUTCMonth() + 1).padStart(2, '0')}-${String(tomorrow.getUTCDate()).padStart(2, '0')}`;
+  const time = `${String(hour).padStart(2, '0')}:00`;
+
+  // Mirror localToUtc to compute iso. Naive then offset-adjust.
+  const naive = new Date(`${dateStr}T${time}:00`);
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: RESTAURANT_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  const parts = Object.fromEntries(fmt.formatToParts(naive).map((p) => [p.type, p.value]));
+  const localStr = `${parts['year']}-${parts['month']}-${parts['day']}T${parts['hour']}:${parts['minute']}:${parts['second']}`;
+  const offsetMs = new Date(localStr + 'Z').getTime() - naive.getTime();
+  const iso = new Date(naive.getTime() - offsetMs).toISOString();
+
+  return { date: dateStr, time, iso };
 }
 
 interface RulesSnapshot {
@@ -229,7 +279,13 @@ describe('vapi_check_availability', () => {
         .update({ is_active: false })
         .in('id', others.map((t) => t.id));
 
-      const slot = localDateTimeFromNow(5);
+      // Pin to tomorrow at noon Chicago. Anchoring to `now + 5h` made
+      // the test sensitive to wall-clock time of CI run: when CI fires
+      // late in Chicago afternoon the +5h slot crosses the UTC midnight
+      // boundary, and the alternatives walk's UTC same-day constraint
+      // skips the negative offsets — leaving only the ones that overlap
+      // the blocked slot.
+      const slot = tomorrowAtHour(12);
       const occupierPhone = uniquePhone();
       // Block the slot itself.
       const { error: insErr } = await serviceClient
