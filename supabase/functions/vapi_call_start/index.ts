@@ -129,6 +129,69 @@ function deepReadString(obj: Record<string, unknown>, path: string[]): string | 
   return typeof cur === 'string' && cur.trim().length > 0 ? cur : null;
 }
 
+/**
+ * Map `restaurants.voice_agent_tone` enum → 11labs voice config for Vapi.
+ *
+ * The `restaurants.voice_id` column overrides this map when set
+ * (per-restaurant custom voice). When `voice_id` is null, this map is
+ * the fallback per the documented tone presets.
+ *
+ * ElevenLabs voice IDs are stable public values from 11labs's library.
+ * Verified against the premade English voices to avoid accidentally
+ * shipping a foreign-accent voice for US restaurant traffic:
+ *   - Rachel (21m00Tcm4TlvDq8ikWAM): premade en-US, warm conversational female
+ *   - Adam   (pNInz6obpgDQGcFmaJgB): premade en-US, deep professional male
+ *   - Domi   (AZnzlk1XvdvUeBnXmlld): premade en-US, energetic young female
+ *     (replaced an earlier "Sarah" ID — EXAVITQu4vr4xnSDxMaL — that
+ *      Greptile flagged as appearing in 11labs's German/foreign-accent
+ *      premade row, not the en-US row, on PR #17 review)
+ *
+ * Why this lives in code vs the Vapi UI:
+ *   - Multi-tenant friendly: no per-restaurant Vapi assistant needed.
+ *   - Versioned + reviewable: voice changes go through PR review,
+ *     rather than someone editing a Vapi UI dropdown silently.
+ *   - Deterministic across deploys: every cloud project that runs
+ *     this function speaks with the same voice for the same tone.
+ */
+function voiceForTone(tone: string): { provider: string; voiceId: string } {
+  switch (tone) {
+    case 'polished':
+      return { provider: '11labs', voiceId: 'pNInz6obpgDQGcFmaJgB' }; // Adam
+    case 'fast_efficient':
+      return { provider: '11labs', voiceId: 'AZnzlk1XvdvUeBnXmlld' }; // Domi
+    case 'warm_casual':
+    default:
+      return { provider: '11labs', voiceId: '21m00Tcm4TlvDq8ikWAM' }; // Rachel
+  }
+}
+
+/**
+ * Resolve the per-call voice config. Per-restaurant `voice_id` wins
+ * when present; tone-driven fallback otherwise. Same provider (11labs)
+ * either way for v1 — see migration 0013_restaurant_voice_id.sql for
+ * the rationale on a single-provider design.
+ */
+function voiceForRestaurant(
+  voiceId: string | null,
+  tone: string,
+): { provider: string; voiceId: string } {
+  if (voiceId && voiceId.trim()) {
+    return { provider: '11labs', voiceId };
+  }
+  return voiceForTone(tone);
+}
+
+/**
+ * Default transcriber config. Deepgram nova-2 in English handles
+ * 99%+ of US restaurant voice traffic; revisit when we onboard a
+ * non-English market or a region with strong regional accents.
+ */
+const TRANSCRIBER_CONFIG = {
+  provider: 'deepgram',
+  model: 'nova-2',
+  language: 'en',
+} as const;
+
 async function handleAssistantRequest(
   callId: string,
   callerPhone: string,
@@ -214,6 +277,12 @@ async function handleAssistantRequest(
         tools,
         functions: tools,
       },
+      // Required by Vapi's assistant-request schema when no static
+      // assistant is bound to the phone number. Earlier deploys had
+      // a static "Friendly Support Agent" providing these defaults;
+      // dynamic-only deployments must supply them in this response.
+      voice: voiceForRestaurant(restaurant.voice_id, context.tone),
+      transcriber: TRANSCRIBER_CONFIG,
     },
   });
 }
