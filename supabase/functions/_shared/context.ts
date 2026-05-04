@@ -22,6 +22,7 @@ export interface RestaurantLookup {
   restaurant_timezone: string;
   voice_agent_tone: ToneName;
   voice_agent_greeting: string | null;
+  voice_agent_name: string | null;
   voice_id: string | null;
   location_id: string;
   location_summary: string;
@@ -37,7 +38,7 @@ export async function lookupRestaurantByDestination(
 ): Promise<RestaurantLookup | null> {
   const { data: restaurant, error: rErr } = await client
     .from('restaurants')
-    .select('id, name, timezone, voice_agent_tone, voice_agent_greeting, voice_id')
+    .select('id, name, timezone, voice_agent_tone, voice_agent_greeting, voice_agent_name, voice_id')
     .eq('phone_number', destinationPhone)
     .eq('is_active', true)
     .maybeSingle();
@@ -62,6 +63,7 @@ export async function lookupRestaurantByDestination(
     restaurant_timezone: restaurant.timezone,
     voice_agent_tone: restaurant.voice_agent_tone as ToneName,
     voice_agent_greeting: restaurant.voice_agent_greeting,
+    voice_agent_name: restaurant.voice_agent_name,
     voice_id: restaurant.voice_id,
     location_id: location.id,
     location_summary: [location.address_line1, location.city, location.state]
@@ -197,5 +199,6 @@ export async function buildPromptContext(
     current_date: current_date_str,
     knowledge_base_enabled: (kbRes.count ?? 0) > 0,
     knowledge_categories: '',
+    agent_name: restaurant.voice_agent_name,
   };
 }

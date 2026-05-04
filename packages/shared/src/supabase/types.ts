@@ -1100,6 +1100,7 @@ export type Database = {
           timezone: string
           updated_at: string
           voice_agent_greeting: string | null
+          voice_agent_name: string | null
           voice_agent_tone: string
           voice_id: string | null
         }
@@ -1121,6 +1122,7 @@ export type Database = {
           timezone?: string
           updated_at?: string
           voice_agent_greeting?: string | null
+          voice_agent_name?: string | null
           voice_agent_tone?: string
           voice_id?: string | null
         }
@@ -1142,6 +1144,7 @@ export type Database = {
           timezone?: string
           updated_at?: string
           voice_agent_greeting?: string | null
+          voice_agent_name?: string | null
           voice_agent_tone?: string
           voice_id?: string | null
         }
@@ -1671,4 +1674,3 @@ export const Constants = {
     },
   },
 } as const
-

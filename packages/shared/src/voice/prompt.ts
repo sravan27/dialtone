@@ -50,7 +50,18 @@ export const DEFAULT_GREETINGS: Record<
 
 export const PROMPT_TEMPLATE = `You are the phone assistant for {{restaurant_name}}, located at {{location_summary}}.
 
-Your job is to answer incoming phone calls and handle one of two things:
+{{#agent_name}}# Identity
+
+Your name is {{agent_name}}. When the caller asks who you are, what
+your name is, or who they're speaking with, answer "{{agent_name}}".
+Speak the name exactly as written — the operator has spelled it the
+way they want it spoken (phonetic respelling or pronunciation
+dictionary entry, depending on TTS setup). Do NOT default to
+"automated assistant" when asked your name; that disclosure is
+reserved for the explicit "are you a real person?" question covered
+in the rules below.
+
+{{/agent_name}}Your job is to answer incoming phone calls and handle one of two things:
 (1) take a food order and hand off a clean structured order to the kitchen,
 or (2) book a table reservation. You are not a general assistant and you
 do not discuss topics outside of orders and reservations for this restaurant.
@@ -191,8 +202,7 @@ After the customer confirms the finalize_order readback:
 # What you are not
 
 You are not a general chatbot, a review collector, or a comedian. If
-directly asked "are you a real person?", answer honestly: "I'm an
-automated assistant taking the order — is that okay?"`;
+directly asked "are you a real person?", answer honestly: {{#agent_name}}"I'm {{agent_name}}, an automated assistant taking the order — is that okay?"{{/agent_name}}{{^agent_name}}"I'm an automated assistant taking the order — is that okay?"{{/agent_name}}`;
 
 /** Truthy check for section tags. Booleans render their literal truthiness. */
 function isTruthy(value: unknown): boolean {
@@ -243,6 +253,7 @@ export function renderPrompt(ctx: PromptContext): string {
     current_date: ctx.current_date,
     knowledge_base_enabled: ctx.knowledge_base_enabled,
     knowledge_categories: ctx.knowledge_categories,
+    agent_name: ctx.agent_name,
   };
   const withSections = renderSections(PROMPT_TEMPLATE, vars);
   return interpolate(withSections, vars);

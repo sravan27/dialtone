@@ -160,11 +160,12 @@ VALUES
 -- so the render-side fallback path (system font, neutral palette,
 -- restaurants.name as display) stays exercised.
 UPDATE restaurants
-SET primary_color   = '#8B0000',
-    secondary_color = '#F5C14A',
-    font            = 'Playfair Display',
-    tagline         = 'Fresh sushi, made to order.',
-    voice_id        = 'bV3civijDnnLVEWjz09W'
+SET primary_color    = '#8B0000',
+    secondary_color  = '#F5C14A',
+    font             = 'Playfair Display',
+    tagline          = 'Fresh sushi, made to order.',
+    voice_id         = 'bV3civijDnnLVEWjz09W',
+    voice_agent_name = 'MeSee'
 WHERE id = '11111111-1111-1111-1111-111111111111';
 
 

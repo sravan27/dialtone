@@ -30,6 +30,7 @@ function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
     current_date: '2026-04-19 (Sunday)',
     knowledge_base_enabled: false,
     knowledge_categories: '',
+    agent_name: null,
     ...overrides,
   };
 }
@@ -95,6 +96,42 @@ describe('renderPrompt — branching sections', () => {
   it('leaves no unresolved mustache tags', () => {
     const rendered = renderPrompt(baseContext());
     expect(rendered).not.toMatch(/\{\{[^}]+\}\}/);
+  });
+
+  it('renders the # Identity block only when agent_name is set', () => {
+    const named = renderPrompt(baseContext({ agent_name: 'MeSee' }));
+    expect(named).toContain('# Identity');
+    expect(named).toContain('Your name is MeSee.');
+    expect(named).toContain('answer "MeSee"');
+    // Stops the LLM from over-applying the "automated assistant" canned
+    // line to "what's your name?" — keeping that disclosure scoped to
+    // the "are you a real person?" question.
+    expect(named).toContain('Do NOT default to');
+    expect(named).toContain('"automated assistant" when asked your name');
+
+    // Phonetic respelling stored verbatim.
+    const phonetic = renderPrompt(baseContext({ agent_name: 'My-tay' }));
+    expect(phonetic).toContain('Your name is My-tay.');
+
+    const unnamed = renderPrompt(baseContext({ agent_name: null }));
+    expect(unnamed).not.toContain('# Identity');
+    expect(unnamed).not.toContain('Your name is');
+    // Whitespace-only behaves the same as null.
+    const blank = renderPrompt(baseContext({ agent_name: '   ' }));
+    expect(blank).not.toContain('# Identity');
+  });
+
+  it('threads agent_name into the "are you a real person?" disclosure', () => {
+    const named = renderPrompt(baseContext({ agent_name: 'MeSee' }));
+    expect(named).toContain(
+      `"I'm MeSee, an automated assistant taking the order — is that okay?"`,
+    );
+
+    const unnamed = renderPrompt(baseContext({ agent_name: null }));
+    expect(unnamed).toContain(
+      `"I'm an automated assistant taking the order — is that okay?"`,
+    );
+    expect(unnamed).not.toContain("I'm null");
   });
 });
 

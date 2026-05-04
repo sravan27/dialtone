@@ -103,4 +103,12 @@ export interface PromptContext {
   current_date: string;
   knowledge_base_enabled: boolean;
   knowledge_categories: string;
+  /**
+   * Optional name the agent introduces itself as. When set, the prompt
+   * tells the LLM to use this name verbatim if the caller asks. The
+   * column stores what should be *spoken* — operators handle pronunciation
+   * by phonetic respelling (e.g. "My-tay" instead of "Maite") or by
+   * embedding inline SSML phoneme tags. Null = LLM picks its own name.
+   */
+  agent_name: string | null;
 }

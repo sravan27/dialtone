@@ -98,6 +98,8 @@ create table restaurants (
   voice_agent_tone        text not null default 'warm_casual'
     check (voice_agent_tone in ('warm_casual', 'polished', 'fast_efficient')),
   voice_agent_greeting    text,                             -- optional custom first-message override
+  voice_agent_name        text,                             -- optional name the agent introduces itself as
+  voice_id                text,                             -- optional 11labs voice ID override (per-restaurant)
   is_active               boolean not null default true,
   created_at              timestamptz not null default now(),
   updated_at              timestamptz not null default now()
