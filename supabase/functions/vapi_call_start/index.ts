@@ -78,22 +78,21 @@ Deno.serve(async (req) => {
       const callId = firstString(call['id'], call['call_id']);
       const callerPhone = firstString(
         deepReadString(call, ['customer', 'number']),
-        deepReadString(envelope as Record<string, unknown>, ['customer', 'number']),
+        deepReadString(envelope as Record<string, unknown>, ['message', 'customer', 'number']),
         deepReadString(call, ['customer', 'phoneNumber']),
       );
+      // Vapi places the destination DID at message.phoneNumber.number,
+      // NOT inside call.phoneNumber (which is `null` in real inbound
+      // payloads — captured live during M11 ramp via a temporary
+      // diagnostic log). We keep the legacy paths as fallbacks for
+      // any older Vapi schema variants.
       const destinationPhone = firstString(
+        deepReadString(envelope as Record<string, unknown>, ['message', 'phoneNumber', 'number']),
         deepReadString(call, ['phoneNumber', 'number']),
         deepReadString(envelope as Record<string, unknown>, ['phoneNumber', 'number']),
       );
 
       if (!callId || !callerPhone || !destinationPhone) {
-        // DIAGNOSTIC: log the full envelope so we can see what Vapi is
-        // actually sending. Captures live Vapi assistant-request shape
-        // for triage; remove once the validation gap is closed.
-        console.error('[vapi_call_start] assistant-request validation failed', JSON.stringify({
-          missing: { callId: !callId, callerPhone: !callerPhone, destinationPhone: !destinationPhone },
-          envelope: envelope,
-        }));
         return badRequest('assistant-request is missing call.id, customer.number, or phoneNumber.number');
       }
 
