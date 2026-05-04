@@ -265,6 +265,32 @@ async function handleAssistantRequest(
     });
   }
 
+  // Vapi expects tools in this shape per its custom-tool / webhook
+  // syntax docs (https://docs.vapi.ai/tools/custom-tools):
+  //
+  //   {
+  //     "type": "function",
+  //     "function": { "name", "description", "parameters" },
+  //     "server": { "url", "timeoutSeconds" }
+  //   }
+  //
+  // Without the `server` block, Vapi's validator rejects the assistant
+  // config with "Couldn't get assistant" because it has no idea where
+  // to dispatch tool invocations to. We point every tool at
+  // vapi_call_start itself — that function's tool-calls handler routes
+  // to the right downstream Edge Function. Keeps the central
+  // dispatcher pattern instead of giving each tool its own URL (which
+  // would force every Edge Function to handle Vapi's tool-call
+  // envelope shape directly).
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  if (!supabaseUrl) throw new Error('SUPABASE_URL is required to build the dispatcher URL');
+  const dispatcherUrl = `${supabaseUrl}/functions/v1/vapi_call_start`;
+  const wrappedTools = tools.map((t) => ({
+    type: 'function' as const,
+    function: { name: t.name, description: t.description, parameters: t.parameters },
+    server: { url: dispatcherUrl, timeoutSeconds: 20 },
+  }));
+
   return jsonResponse({
     assistant: {
       firstMessage,
@@ -272,9 +298,9 @@ async function handleAssistantRequest(
         provider: 'openai',
         model: 'gpt-4o-mini',
         messages: [{ role: 'system', content: prompt }],
-        // Keep both keys during migration; Vapi model config has used
-        // `functions` and `tools` across docs/runtime revisions.
-        tools,
+        // tools = OpenAI tools API envelope (current Vapi requirement)
+        // functions = flat shape (legacy / fallback for older Vapi configs)
+        tools: wrappedTools,
         functions: tools,
       },
       // Required by Vapi's assistant-request schema when no static
