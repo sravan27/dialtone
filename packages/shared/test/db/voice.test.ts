@@ -173,8 +173,12 @@ describe('vapi_call_start', () => {
     expect((data?.raw_payload as { location_id: string }).location_id).toBe(SUIS_SUSHI_LOCATION_ID);
   });
 
-  it('dispatches tool-calls and returns per-tool results', async () => {
+  it('dispatches tool-calls in Vapi production shape (function.name + function.arguments)', async () => {
     await startCall(callId);
+    // Vapi's real production envelope is OpenAI-compatible:
+    // { id, type:'function', function:{ name, arguments: <string|object> } }.
+    // `arguments` is documented as a JSON string but Vapi sometimes
+    // delivers it pre-parsed — assert both branches in separate tests.
     const { status, json } = await callFn<{
       results: Array<{ name: string; toolCallId: string; result: string }>;
     }>('vapi_call_start', {
@@ -184,8 +188,11 @@ describe('vapi_call_start', () => {
         toolCallList: [
           {
             id: 'tc-1',
-            name: 'get_menu',
-            parameters: { category: 'Sushi Rolls' },
+            type: 'function',
+            function: {
+              name: 'get_menu',
+              arguments: JSON.stringify({ category: 'Sushi Rolls' }),
+            },
           },
         ],
       },
@@ -195,6 +202,63 @@ describe('vapi_call_start', () => {
     expect(json.results).toHaveLength(1);
     expect(json.results[0]?.name).toBe('get_menu');
     expect(json.results[0]?.toolCallId).toBe('tc-1');
+    const parsedResult = JSON.parse(json.results[0]!.result) as {
+      status: string;
+      menu: { categories: Array<{ name: string }> };
+    };
+    expect(parsedResult.status).toBe('ok');
+    expect(parsedResult.menu.categories[0]?.name).toBe('Sushi Rolls');
+  });
+
+  it('dispatches tool-calls with pre-parsed arguments object', async () => {
+    await startCall(callId);
+    const { status, json } = await callFn<{
+      results: Array<{ name: string; toolCallId: string; result: string }>;
+    }>('vapi_call_start', {
+      message: {
+        type: 'tool-calls',
+        call: { id: callId },
+        toolCallList: [
+          {
+            id: 'tc-2',
+            type: 'function',
+            function: {
+              name: 'get_menu',
+              arguments: { category: 'Sushi Rolls' },
+            },
+          },
+        ],
+      },
+    });
+    expect(status).toBe(200);
+    expect(json.results[0]?.toolCallId).toBe('tc-2');
+    const parsedResult = JSON.parse(json.results[0]!.result) as {
+      status: string;
+      menu: { categories: Array<{ name: string }> };
+    };
+    expect(parsedResult.status).toBe('ok');
+    expect(parsedResult.menu.categories[0]?.name).toBe('Sushi Rolls');
+  });
+
+  it('dispatches tool-calls in legacy flat shape (name + parameters)', async () => {
+    await startCall(callId);
+    const { status, json } = await callFn<{
+      results: Array<{ name: string; toolCallId: string; result: string }>;
+    }>('vapi_call_start', {
+      message: {
+        type: 'tool-calls',
+        call: { id: callId },
+        toolCallList: [
+          {
+            id: 'tc-3',
+            name: 'get_menu',
+            parameters: { category: 'Sushi Rolls' },
+          },
+        ],
+      },
+    });
+    expect(status).toBe(200);
+    expect(json.results[0]?.toolCallId).toBe('tc-3');
     const parsedResult = JSON.parse(json.results[0]!.result) as {
       status: string;
       menu: { categories: Array<{ name: string }> };

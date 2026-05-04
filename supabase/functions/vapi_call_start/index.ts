@@ -25,16 +25,26 @@ import {
 } from '../_shared/context.ts';
 import { toJson } from '../_shared/call-state.ts';
 
+interface VapiToolCall {
+  id?: string;
+  // Vapi's production envelope nests name/arguments under `function`
+  // (OpenAI tools-API shape). Older test fixtures use the flat
+  // `name` + `parameters` form. Read both — see `extractToolCall` below.
+  type?: string;
+  function?: {
+    name?: string;
+    arguments?: string | Record<string, unknown>;
+  };
+  name?: string;
+  parameters?: Record<string, unknown>;
+}
+
 interface VapiEnvelope {
   message?: {
     type?: string;
     status?: string;
     call?: Record<string, unknown>;
-    toolCallList?: Array<{
-      id?: string;
-      name?: string;
-      parameters?: Record<string, unknown>;
-    }>;
+    toolCallList?: Array<VapiToolCall>;
     endedReason?: string;
     timestamp?: string;
     cost?: number;
@@ -44,6 +54,55 @@ interface VapiEnvelope {
       cost?: number;
     };
   };
+}
+
+/**
+ * Normalize a Vapi tool-call to `{ id, name, parameters }`.
+ *
+ * Production Vapi sends OpenAI-compatible shape:
+ *   { id, type: "function", function: { name, arguments: string|object } }
+ * Older tests / local probes use a flat shape:
+ *   { id, name, parameters }
+ *
+ * `arguments` is documented as a JSON string but Vapi sometimes
+ * delivers it pre-parsed; handle both.
+ */
+function extractToolCall(toolCall: VapiToolCall): {
+  id: string | null;
+  name: string;
+  parameters: Record<string, unknown>;
+} {
+  const id = typeof toolCall.id === 'string' && toolCall.id.length > 0 ? toolCall.id : null;
+  const name = firstString(toolCall.function?.name, toolCall.name) ?? 'unknown_tool';
+  const rawArgs = toolCall.function?.arguments ?? toolCall.parameters ?? {};
+  let parameters: Record<string, unknown> = {};
+  if (typeof rawArgs === 'string') {
+    try {
+      const parsed = JSON.parse(rawArgs);
+      if (parsed && typeof parsed === 'object') {
+        parameters = parsed as Record<string, unknown>;
+      }
+    } catch (e) {
+      // Surface the failure so a downstream tool running with empty
+      // arguments doesn't look like a silent no-op. We log id/name +
+      // arguments length only — never the raw string, which can carry
+      // customer PII (phone, name, address) for tools like
+      // add_item_to_order or create_reservation.
+      console.warn(
+        `[vapi_call_start] tool-call arguments JSON.parse failed`,
+        JSON.stringify({
+          tool_call_id: id,
+          name,
+          arguments_length: rawArgs.length,
+          error: e instanceof Error ? e.message : 'unknown',
+        }),
+      );
+      parameters = {};
+    }
+  } else if (rawArgs && typeof rawArgs === 'object') {
+    parameters = rawArgs as Record<string, unknown>;
+  }
+  return { id, name, parameters };
 }
 
 const RequestSchema = z.object({
@@ -361,15 +420,38 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
   if (!callId) return badRequest('tool-calls is missing call.id');
 
   const toolCallList = envelope.message?.toolCallList ?? [];
+  // Diagnostic: log just enough of the first tool call's shape to
+  // verify we're parsing the production envelope correctly — id, type,
+  // function.name, and the *type* of arguments (string vs object).
+  // We deliberately DO NOT log `function.arguments` itself: those
+  // carry caller-supplied PII (names, phones, addresses, order
+  // contents) and would land in retained log storage. Remove once
+  // M11 happy-path is signed off.
+  if (toolCallList.length > 0) {
+    const sample = toolCallList[0]!;
+    console.log(
+      `[vapi_call_start] tool-calls envelope shape`,
+      JSON.stringify({
+        id: sample.id,
+        type: sample.type,
+        function_name: sample.function?.name ?? sample.name ?? null,
+        arguments_type:
+          sample.function?.arguments !== undefined
+            ? typeof sample.function.arguments
+            : sample.parameters !== undefined
+              ? typeof sample.parameters
+              : 'absent',
+      }),
+    );
+  }
   const results = await Promise.all(
     toolCallList.map(async (toolCall) => {
-      const name = firstString(toolCall.name) ?? 'unknown_tool';
-      const parameters = toolCall.parameters ?? {};
+      const { id, name, parameters } = extractToolCall(toolCall);
 
       if (name === 'end_call') {
         return {
           name,
-          toolCallId: toolCall.id ?? null,
+          toolCallId: id,
           result: JSON.stringify({
             status: 'ok',
             message: 'end_call acknowledged; waiting for end-of-call-report event',
@@ -403,7 +485,7 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
 
       return {
         name,
-        toolCallId: toolCall.id ?? null,
+        toolCallId: id,
         result: JSON.stringify(result),
       };
     }),
