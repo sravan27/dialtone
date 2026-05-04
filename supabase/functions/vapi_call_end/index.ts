@@ -72,14 +72,19 @@ Deno.serve(async (req) => {
     if (updateErr) throw updateErr;
 
     // Follow-up SMS dispatch. Best-effort: log on failure, do not throw.
+    // Override the SMS recipient with the caller-confirmed number when
+    // they corrected the auto-detected caller ID (set by
+    // vapi_finalize_order on raw_payload.sms_phone_override).
+    const rawPayload = existing.raw_payload as { sms_phone_override?: string } | null;
+    const smsTarget = rawPayload?.sms_phone_override ?? existing.customer_phone;
     let sms_dispatched: { mode: 'live' | 'mock'; purpose: string } | null = null;
-    if (ended_reason === 'order_placed' && existing.order_id && existing.customer_phone) {
+    if (ended_reason === 'order_placed' && existing.order_id && smsTarget) {
       try {
         sms_dispatched = await dispatchOrderPaymentSms(
           client,
           existing.restaurant_id,
           existing.order_id,
-          existing.customer_phone,
+          smsTarget,
         );
       } catch (e) {
         console.error('[call_end_sms_failed]', e);

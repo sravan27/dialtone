@@ -26,6 +26,13 @@ export interface CallState {
   caller_phone: string;
   cart: Cart;
   tool_log: Array<{ tool: string; at: string; summary?: string }>;
+  /**
+   * Optional E.164 override for the SMS recipient set when the caller
+   * confirmed a different phone number than the auto-detected caller
+   * ID. Read by `vapi_call_end` to pick the SMS destination; falls
+   * back to `voice_calls.customer_phone` (= caller_phone) when null.
+   */
+  sms_phone_override?: string | null;
 }
 
 export function toJson(state: CallState): Json {
@@ -51,6 +58,8 @@ export function fromJson(raw: Json | null): CallState | null {
     tool_log: Array.isArray(obj['tool_log'])
       ? (obj['tool_log'] as CallState['tool_log'])
       : [],
+    sms_phone_override:
+      typeof obj['sms_phone_override'] === 'string' ? obj['sms_phone_override'] : null,
   };
 }
 

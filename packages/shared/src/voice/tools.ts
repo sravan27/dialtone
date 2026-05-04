@@ -75,6 +75,11 @@ const finalizeOrder: ToolSchema = {
     properties: {
       fulfillment: { type: 'string', enum: ['pickup', 'delivery'] },
       customer_name: { type: 'string', description: 'Name to put on the order.' },
+      sms_phone: {
+        type: 'string',
+        description:
+          'Optional E.164 phone number to send the SMS payment link to. Pass ONLY if the caller corrected the auto-detected caller ID; otherwise omit and the order will text the caller ID.',
+      },
       delivery_address: {
         type: 'object',
         description: "Required if fulfillment is 'delivery'.",

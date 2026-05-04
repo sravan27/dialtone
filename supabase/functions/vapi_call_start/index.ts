@@ -368,8 +368,31 @@ async function handleAssistantRequest(
     type: 'function' as const,
     function: { name: t.name, description: t.description, parameters: t.parameters },
     server: { url: dispatcherUrl, timeoutSeconds: 20 },
-    messages: toolDelayMessages,
+    // Skip the "Just a second" tool-wait filler on `end_call`. The
+    // tool returns inline (no Edge Function round-trip) and the LLM
+    // has already said goodbye before invoking it — a filler firing
+    // here produces "...thank you, goodbye." → "Just a second." →
+    // (silence) which sounds broken. Every other tool keeps the
+    // delayed-response filler.
+    messages: t.name === 'end_call' ? [] : toolDelayMessages,
   }));
+
+  // Safety-net call termination phrases. Vapi auto-ends the call
+  // when the assistant speaks one of these — covers the case where
+  // the LLM says goodbye but skips invoking `end_call`. The primary
+  // termination path is still our `end_call` tool (preferred because
+  // it carries the structured `reason` enum for analytics); these
+  // phrases just stop the call from sitting in idle-message limbo
+  // when the LLM forgets the tool call.
+  const endCallPhrases = [
+    'have a great day',
+    'have a good day',
+    'have a great one',
+    'have a good one',
+    'goodbye',
+    'good bye',
+    'bye now',
+  ];
 
   return jsonResponse({
     assistant: {
@@ -389,6 +412,8 @@ async function handleAssistantRequest(
       // dynamic-only deployments must supply them in this response.
       voice: voiceForRestaurant(restaurant.voice_id, context.tone),
       transcriber: TRANSCRIBER_CONFIG,
+      endCallFunctionEnabled: true,
+      endCallPhrases,
     },
   });
 }

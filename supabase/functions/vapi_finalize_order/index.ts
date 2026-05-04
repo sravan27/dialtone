@@ -34,11 +34,18 @@ const DeliveryAddressSchema = z.object({
   instructions: z.string().optional(),
 });
 
+// Loose E.164 check — leading "+", 8-15 digits. We don't try to
+// validate carrier or country specifics here; Telnyx will reject a
+// truly malformed number when the SMS is sent. The check is purely
+// to catch obvious LLM hallucinations (e.g. "555-1212").
+const E164 = /^\+\d{8,15}$/;
+
 const RequestSchema = z.object({
   call_id: z.string().min(1),
   arguments: z.object({
     fulfillment: z.enum(['pickup', 'delivery']),
     customer_name: z.string().min(1),
+    sms_phone: z.string().regex(E164).optional(),
     delivery_address: DeliveryAddressSchema.optional(),
   }),
 });
@@ -120,6 +127,27 @@ Deno.serve(async (req) => {
       modifiers: i.modifiers,
     }));
 
+    // Persist the SMS-phone override on raw_payload so vapi_call_end
+    // can read it when dispatching the payment-link SMS. We do this
+    // BEFORE the SQL finalize so that even if order creation fails,
+    // a retry preserves the override.
+    if (args.sms_phone && args.sms_phone !== state.caller_phone) {
+      const { error: overrideErr } = await client
+        .from('voice_calls')
+        .update({
+          raw_payload: {
+            ...(state as unknown as Record<string, unknown>),
+            sms_phone_override: args.sms_phone,
+          },
+        })
+        .eq('vapi_call_id', call_id);
+      // Throw on failure rather than swallow: a silently-dropped
+      // override would send the SMS to the auto-detected caller ID
+      // instead of the number the caller explicitly corrected to,
+      // and we'd have no log trail for the regression.
+      if (overrideErr) throw overrideErr;
+    }
+
     const { data: orderId, error: rpcErr } = await client.rpc('finalize_voice_order', {
       p_vapi_call_id: call_id,
       p_fulfillment: args.fulfillment,
@@ -151,7 +179,7 @@ Deno.serve(async (req) => {
       restaurant_id: state.restaurant_id,
       restaurant_name: restaurant?.name ?? 'your order',
       order_id: orderId as string,
-      customer_phone: state.caller_phone,
+      customer_phone: args.sms_phone ?? state.caller_phone,
       items: state.cart.items.map((i) => ({
         name: formatLineName(i),
         quantity: i.quantity,

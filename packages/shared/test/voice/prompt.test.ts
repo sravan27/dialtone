@@ -148,16 +148,48 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('Vapi runtime plays a single short filler');
   });
 
-  it('mandates get_menu before any add and required-modifier ask discipline', () => {
+  it('mandates get_menu BEFORE any modifier ask (kids vs regular menu fix)', () => {
     const rendered = renderPrompt(baseContext());
-    expect(rendered).toContain('ALWAYS call get_menu before adding any item');
-    expect(rendered).toContain('Do NOT rely on prior knowledge');
+    expect(rendered).toContain('ALWAYS call get_menu FIRST');
+    expect(rendered).toContain('before saying anything about');
+    expect(rendered).toContain('modifiers');
+    // Specifically calls out the kids menu vs regular menu collision
+    // — the live bug that motivated this rule.
+    expect(rendered).toContain('Cucumber Roll on the kids menu');
     // For required modifier groups, the prompt must call out is_required
     // explicitly and ban silently defaulting.
-    expect(rendered).toContain('is_required is true');
+    expect(rendered).toContain('is_required=true');
     expect(rendered).toContain('Never assume a default');
     // And the recovery path on the server-side validation_error.
     expect(rendered).toContain('missing_required_modifier_group');
+  });
+
+  it('captures customer name and confirms phone number before finalize', () => {
+    const ctx = baseContext({ caller_phone: '+19015551234' });
+    const rendered = renderPrompt(ctx);
+    expect(rendered).toContain('what name should I put this order under');
+    // Phone confirmation step interpolates the actual caller_phone.
+    expect(rendered).toContain('I have your number as +19015551234');
+    expect(rendered).toContain('Is that the best');
+    // Override path passes sms_phone to finalize_order.
+    expect(rendered).toContain("'sms_phone'");
+  });
+
+  it('paces post-consent flow across discrete turns with next-steps narration', () => {
+    const rendered = renderPrompt(baseContext());
+    // a. announce link
+    expect(rendered).toContain("I'm sending the link to your phone now");
+    // b. next-steps narration (what the caller should do)
+    expect(rendered).toContain('Tap the link to complete payment');
+    expect(rendered).toContain('order goes straight to the kitchen');
+    expect(rendered).toContain("you'll get another");
+    expect(rendered).toContain("text when it's ready");
+    // c. wait time AFTER consent + next steps (only place it appears)
+    expect(rendered).toContain("Speak 'wait_time_text' verbatim");
+    // d. final-questions ask before goodbye
+    expect(rendered).toContain('Are there any final questions before we wrap up');
+    // f. end_call is the LAST action
+    expect(rendered).toContain('never say goodbye without immediately calling');
   });
 
   it('requires explicit SMS consent before sending the payment link (10DLC)', () => {
@@ -174,15 +206,13 @@ describe('renderPrompt — branching sections', () => {
   it('holds wait_time_text until AFTER payment-link consent', () => {
     const rendered = renderPrompt(baseContext());
     // Pre-consent: speak readback_text only, then STOP.
-    expect(rendered).toContain('Speak this verbatim');
-    expect(rendered).toContain('Then STOP');
+    expect(rendered).toContain('Speak verbatim');
+    expect(rendered).toContain('STOP. Wait for the caller');
     // wait_time_text is a separate field reserved for post-consent.
     expect(rendered).toContain('wait_time_text');
     expect(rendered).toContain('do NOT speak this yet');
-    // Post-consent flow: send link → speak wait time → goodbye → end_call.
-    expect(rendered).toContain('the link is on its way');
+    // Post-consent: end_call reasons covered.
     expect(rendered).toContain("end_call with reason 'order_placed'");
-    // Decline path uses customer_declined.
     expect(rendered).toContain("end_call with reason 'customer_declined'");
   });
 
