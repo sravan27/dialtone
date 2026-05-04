@@ -29,7 +29,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['packages/**/*.{ts,tsx}', '*.config.{ts,js,mjs,cjs}'],
+    files: ['packages/**/*.{ts,tsx}', '*.config.{ts,js,mjs,cjs}', 'scripts/**/*.{js,mjs,cjs,ts}'],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',
