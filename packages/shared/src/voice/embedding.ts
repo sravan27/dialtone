@@ -150,18 +150,27 @@ async function callOpenAIBatch(inputs: string[], key: string): Promise<number[][
 /**
  * Build a deterministic 1536-dim L2-normalized vector from the input.
  *
- * Algorithm:
+ * Algorithm — sparse per-word activation:
  *  1. Lowercase + tokenize on non-alphanumeric.
  *  2. Drop common stopwords so two paraphrases of the same question
  *     score higher than two paraphrases sharing only stopwords.
- *  3. For each remaining word, derive a 1536-dim seed vector by
- *     expanding SHA-256(word) into floats.
- *  4. Sum the per-word vectors, then L2-normalize. The sum gives shared
- *     vocabulary similarity; normalization makes cosine similarity
- *     between different-length inputs comparable.
- *  5. If the input has no significant words after stopword removal
- *     (e.g. "the the the"), fall back to a hash of the raw input so
- *     the result is still deterministic and non-zero.
+ *  3. Stem each remaining word via crude prefix truncation so "park" /
+ *     "parking" / "parks" hash to the same dimension. Without stemming
+ *     the mock can't bridge real owner content (which uses "parking",
+ *     "parties") to caller queries (which use "park", "party").
+ *  4. Each unique stemmed token activates ONE specific dimension —
+ *     `hash(stem) mod 1536` — set to value 1 (additive on duplicates).
+ *  5. L2-normalize the result.
+ *
+ * Sparse activation keeps the cosine value tightly tied to actual
+ * shared-vocabulary count; the prior dense-hash-spread version drowned
+ * the signal in random per-dimension noise so cosines were ~0.05 across
+ * the board. With sparse activation, two texts sharing N stems clear a
+ * cosine of N / sqrt(|q| * |c|), a meaningful signal on small inputs.
+ *
+ * NOT semantic in any meaningful sense — does not understand "salmon"
+ * vs "fish" — but for owner-curated test corpora (where caller queries
+ * literally name what they want) it gives a reliable retrieval signal.
  */
 export function mockEmbed(text: string): number[] {
   const words = text
@@ -170,55 +179,58 @@ export function mockEmbed(text: string): number[] {
     .split(/\s+/)
     .filter((w) => w.length >= 2 && !MOCK_STOPWORDS.has(w));
 
-  const seeds = words.length > 0 ? words : [text.trim().toLowerCase()];
+  const tokens = words.length > 0 ? words : [text.trim().toLowerCase()];
 
-  const sum = new Float64Array(EMBEDDING_DIMS);
-  for (const word of seeds) {
-    const v = expandHashToVector(word);
-    for (let i = 0; i < EMBEDDING_DIMS; i++) {
-      sum[i]! += v[i]!;
-    }
+  // Bucket by stem so "park" / "parking" / "parks" share a dimension.
+  const stems: Record<string, number> = {};
+  for (const w of tokens) {
+    const stem = stemFor(w);
+    stems[stem] = (stems[stem] ?? 0) + 1;
+  }
+
+  const out = new Float64Array(EMBEDDING_DIMS);
+  for (const [stem, count] of Object.entries(stems)) {
+    const dim = hashStemToDimension(stem);
+    out[dim]! += count;
   }
 
   // L2-normalize.
   let mag = 0;
   for (let i = 0; i < EMBEDDING_DIMS; i++) {
-    mag += sum[i]! * sum[i]!;
+    mag += out[i]! * out[i]!;
   }
   mag = Math.sqrt(mag);
   if (mag === 0) {
-    // Degenerate input — fall through to a deterministic constant.
-    sum[0] = 1;
+    out[0] = 1;
     mag = 1;
   }
-  const out = new Array<number>(EMBEDDING_DIMS);
+  const result = new Array<number>(EMBEDDING_DIMS);
   for (let i = 0; i < EMBEDDING_DIMS; i++) {
-    out[i] = sum[i]! / mag;
+    result[i] = out[i]! / mag;
   }
-  return out;
+  return result;
 }
 
 /**
- * Expand SHA-256 of `word` into a 1536-dim float vector.
- * Each successive 32-byte hash gives 8 float32s; we need 192 hashes to
- * cover 1536 floats. Outputs are centered around 0 so summed vectors
- * don't blow up in one direction.
+ * Crude stemmer: truncate to a 4-character prefix when the word is
+ * long enough. Captures the common case ("parking"/"park" → "park",
+ * "parties"/"party" → "part", "reservations"/"reservation" → "rese")
+ * without pulling in a real morphology library. Short words pass
+ * through unchanged.
  */
-function expandHashToVector(word: string): Float64Array {
-  const out = new Float64Array(EMBEDDING_DIMS);
-  let written = 0;
-  let counter = 0;
-  while (written < EMBEDDING_DIMS) {
-    const h = createHash('sha256');
-    h.update(`${word}:${counter}`);
-    const buf = h.digest();
-    // Each byte contributes one float in [-1, 1).
-    for (let i = 0; i < buf.length && written < EMBEDDING_DIMS; i++) {
-      out[written++] = (buf[i]! - 128) / 128;
-    }
-    counter++;
-  }
-  return out;
+function stemFor(word: string): string {
+  if (word.length <= 4) return word;
+  return word.slice(0, 4);
+}
+
+/**
+ * Map a stem to a single dimension index in [0, EMBEDDING_DIMS) via
+ * SHA-256. Uses the first 4 bytes as a uint32 modulo dim count.
+ */
+function hashStemToDimension(stem: string): number {
+  const h = createHash('sha256').update(stem).digest();
+  const u32 = (h[0]! << 24) | (h[1]! << 16) | (h[2]! << 8) | h[3]!;
+  return Math.abs(u32) % EMBEDDING_DIMS;
 }
 
 // ---------------------------------------------------------------------------
