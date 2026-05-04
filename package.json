@@ -34,7 +34,9 @@
     "deploy:admin": "pnpm --filter @dialtone/admin build && wrangler deploy --config apps/admin/wrangler.toml --env production",
     "deploy:kitchen": "pnpm --filter @dialtone/kitchen build && wrangler deploy --config apps/kitchen/wrangler.toml --env production",
     "deploy:fns": "supabase functions deploy",
-    "deploy:all": "pnpm deploy:admin && pnpm deploy:kitchen && pnpm deploy:fns"
+    "deploy:all": "pnpm deploy:admin && pnpm deploy:kitchen && pnpm deploy:fns",
+    "check-keys": "node scripts/check-keys.mjs",
+    "check-keys:live": "node scripts/check-keys.mjs --live"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
