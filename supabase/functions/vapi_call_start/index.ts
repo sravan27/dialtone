@@ -129,6 +129,49 @@ function deepReadString(obj: Record<string, unknown>, path: string[]): string | 
   return typeof cur === 'string' && cur.trim().length > 0 ? cur : null;
 }
 
+/**
+ * Map `restaurants.voice_agent_tone` enum → 11labs voice config for Vapi.
+ *
+ * ElevenLabs voice IDs are stable public values from 11labs's library.
+ * Picked to fit DialTone's three documented tones:
+ *   - warm_casual    → Rachel  (warm, conversational female)
+ *   - polished       → Adam    (clear, professional male)
+ *   - fast_efficient → Sarah   (energetic, brisk female)
+ *
+ * Why this lives in code vs the Vapi UI:
+ *   - Multi-tenant friendly: no per-restaurant Vapi assistant needed.
+ *   - Versioned + reviewable: voice changes go through PR review,
+ *     rather than someone editing a Vapi UI dropdown silently.
+ *   - Deterministic across deploys: every cloud project that runs
+ *     this function speaks with the same voice for the same tone.
+ *
+ * If we ever need per-restaurant overrides beyond the tone enum,
+ * extend `restaurants` with a nullable `voice_provider_id` column and
+ * fall through to it here. Not worth doing speculatively.
+ */
+function voiceForTone(tone: string): { provider: string; voiceId: string } {
+  switch (tone) {
+    case 'polished':
+      return { provider: '11labs', voiceId: 'pNInz6obpgDQGcFmaJgB' }; // Adam
+    case 'fast_efficient':
+      return { provider: '11labs', voiceId: 'EXAVITQu4vr4xnSDxMaL' }; // Sarah
+    case 'warm_casual':
+    default:
+      return { provider: '11labs', voiceId: '21m00Tcm4TlvDq8ikWAM' }; // Rachel
+  }
+}
+
+/**
+ * Default transcriber config. Deepgram nova-2 in English handles
+ * 99%+ of US restaurant voice traffic; revisit when we onboard a
+ * non-English market or a region with strong regional accents.
+ */
+const TRANSCRIBER_CONFIG = {
+  provider: 'deepgram',
+  model: 'nova-2',
+  language: 'en',
+} as const;
+
 async function handleAssistantRequest(
   callId: string,
   callerPhone: string,
@@ -214,6 +257,12 @@ async function handleAssistantRequest(
         tools,
         functions: tools,
       },
+      // Required by Vapi's assistant-request schema when no static
+      // assistant is bound to the phone number. Earlier deploys had
+      // a static "Friendly Support Agent" providing these defaults;
+      // dynamic-only deployments must supply them in this response.
+      voice: voiceForTone(context.tone),
+      transcriber: TRANSCRIBER_CONFIG,
     },
   });
 }
