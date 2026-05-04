@@ -138,6 +138,54 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('"anything else?" as a done signal');
   });
 
+  it('bans LLM-generated filler phrases (Vapi handles legitimate tool-wait fillers)', () => {
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).toContain('Do NOT generate filler phrases');
+    expect(rendered).toContain('"just a sec"');
+    // Make sure we didn't accidentally tell the LLM the runtime threshold —
+    // the prompt notes it ("three seconds") for context but the LLM should
+    // not reason about real-time silence durations.
+    expect(rendered).toContain('Vapi runtime plays a single short filler');
+  });
+
+  it('mandates get_menu before any add and required-modifier ask discipline', () => {
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).toContain('ALWAYS call get_menu before adding any item');
+    expect(rendered).toContain('Do NOT rely on prior knowledge');
+    // For required modifier groups, the prompt must call out is_required
+    // explicitly and ban silently defaulting.
+    expect(rendered).toContain('is_required is true');
+    expect(rendered).toContain('Never assume a default');
+    // And the recovery path on the server-side validation_error.
+    expect(rendered).toContain('missing_required_modifier_group');
+  });
+
+  it('requires explicit SMS consent before sending the payment link (10DLC)', () => {
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).toContain(
+      'Is it okay if I send you a text with a secure payment link?',
+    );
+    expect(rendered).toContain('US 10DLC carrier rules forbid');
+    // No SMS-send announcement before consent.
+    expect(rendered).toContain('Do NOT announce');
+    expect(rendered).toContain('"I\'m sending you a text" until they say yes');
+  });
+
+  it('holds wait_time_text until AFTER payment-link consent', () => {
+    const rendered = renderPrompt(baseContext());
+    // Pre-consent: speak readback_text only, then STOP.
+    expect(rendered).toContain('Speak this verbatim');
+    expect(rendered).toContain('Then STOP');
+    // wait_time_text is a separate field reserved for post-consent.
+    expect(rendered).toContain('wait_time_text');
+    expect(rendered).toContain('do NOT speak this yet');
+    // Post-consent flow: send link → speak wait time → goodbye → end_call.
+    expect(rendered).toContain('the link is on its way');
+    expect(rendered).toContain("end_call with reason 'order_placed'");
+    // Decline path uses customer_declined.
+    expect(rendered).toContain("end_call with reason 'customer_declined'");
+  });
+
   it('threads agent_name into the "are you a real person?" disclosure', () => {
     const named = renderPrompt(baseContext({ agent_name: 'MeSee' }));
     expect(named).toContain(

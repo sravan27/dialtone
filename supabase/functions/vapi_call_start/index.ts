@@ -350,10 +350,25 @@ async function handleAssistantRequest(
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   if (!supabaseUrl) throw new Error('SUPABASE_URL is required to build the dispatcher URL');
   const dispatcherUrl = `${supabaseUrl}/functions/v1/vapi_call_start`;
+  // `request-response-delayed` fires ONLY when the tool's response
+  // is taking longer than timingMilliseconds — it does not fire on
+  // every tool call. Lets us cover the "long silence during retrieval"
+  // case (e.g. lookup_knowledge embedding latency, get_menu cold-cache)
+  // without the LLM generating filler phrases on fast tool calls. See
+  // the "no filler phrases" rule in the system prompt — that rule
+  // governs the LLM; this one governs the Vapi runtime.
+  const toolDelayMessages = [
+    {
+      type: 'request-response-delayed' as const,
+      content: 'Just a second.',
+      timingMilliseconds: 3000,
+    },
+  ];
   const wrappedTools = tools.map((t) => ({
     type: 'function' as const,
     function: { name: t.name, description: t.description, parameters: t.parameters },
     server: { url: dispatcherUrl, timeoutSeconds: 20 },
+    messages: toolDelayMessages,
   }));
 
   return jsonResponse({

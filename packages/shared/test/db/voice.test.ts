@@ -448,6 +448,8 @@ describe('vapi_finalize_order', () => {
       status: string;
       order_id: string;
       readback_text: string;
+      wait_time_text: string;
+      estimated_ready_minutes: number;
       payment_link_url: string;
       totals: { subtotal_cents: number; tax_cents: number; total_cents: number };
     }>('vapi_finalize_order', {
@@ -460,6 +462,13 @@ describe('vapi_finalize_order', () => {
     expect(json.readback_text).toContain('total comes to');
     expect(json.readback_text).toContain('dollars');
     expect(json.readback_text).not.toMatch(/\$\d/);
+    // Wait-time is intentionally split off so the prompt can hold it
+    // until AFTER the caller consents to receive the SMS payment link.
+    // readback_text must not duplicate it.
+    expect(json.readback_text).not.toContain('ready in about');
+    expect(json.wait_time_text).toContain('ready in about');
+    expect(json.wait_time_text).toContain('minutes');
+    expect(typeof json.estimated_ready_minutes).toBe('number');
     expect(json.payment_link_url).toBe(`https://buy.stripe.test/pending/${json.order_id}`);
     expect(json.totals.subtotal_cents).toBe(999);
     // Chicago tax @ 10.25% on 999 = 102.3975 → 102

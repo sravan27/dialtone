@@ -179,12 +179,18 @@ Deno.serve(async (req) => {
 
     const readback = readbackText(state.cart, args.fulfillment, totals);
     const waitMinutes = estimatedReadyMinutes(args.fulfillment);
-    const readbackWithWait = `${readback} Should be ready in about ${waitMinutes} minutes.`;
+    // The readback (order + total) is spoken before payment-consent;
+    // the wait-time line is reserved for AFTER the caller agrees to
+    // receive the SMS payment link. Splitting these two into separate
+    // fields lets the prompt pace them across discrete turns instead
+    // of dumping everything into one pre-payment monologue.
+    const waitTimeText = `Should be ready in about ${waitMinutes} minutes.`;
 
     return jsonResponse({
       status: 'ok',
       order_id: orderId,
-      readback_text: readbackWithWait,
+      readback_text: readback,
+      wait_time_text: waitTimeText,
       estimated_ready_minutes: waitMinutes,
       payment_link_url: checkout.session.url,
       stripe_checkout_session_id: checkout.session.id,
