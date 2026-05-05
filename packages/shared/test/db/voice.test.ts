@@ -149,13 +149,14 @@ describe('vapi_call_start', () => {
       'lookup_knowledge',
       'end_call',
     ]);
-    // Server-message subscriptions: end-of-call-report MUST be in
-    // here or vapi_call_end never fires and the post-call SMS
-    // dispatch is dead code. Live regression caught May 4 2026.
-    // We deliberately keep this list minimal — adding speculative
-    // values (e.g. 'hang') caused Vapi to reject the assistant
-    // config entirely with "Couldn't get assistant" on May 5 2026.
-    expect(json.assistant.serverMessages).toContain('end-of-call-report');
+    // We deliberately do NOT set serverMessages on the dynamic
+    // assistant config — Vapi's validator rejected it on PRs #28
+    // and #29 ("Couldn't get assistant"). Subscriptions live on
+    // the phone-number-level config in the Vapi dashboard instead.
+    // The assertion below catches any future re-add: if a contributor
+    // bundles serverMessages into the assistant response, this test
+    // will fail and they'll see the May 5 2026 incident note.
+    expect(json.assistant.serverMessages).toBeUndefined();
     expect(json.assistant.endCallFunctionEnabled).toBe(true);
   });
 

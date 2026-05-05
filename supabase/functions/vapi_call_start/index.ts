@@ -447,19 +447,15 @@ async function handleAssistantRequest(
       transcriber: TRANSCRIBER_CONFIG,
       endCallFunctionEnabled: true,
       endCallPhrases,
-      // Subscribe to end-of-call-report so vapi_call_end actually
-      // fires and the post-call SMS dispatch runs. Without this the
-      // dynamic assistant has empty default subscriptions and
-      // voice_calls rows stay with ended_at=NULL forever (observed
-      // May 4 2026).
-      //
-      // Kept minimal: tool-calls is delivered via each tool's own
-      // server.url config (not via assistant-level serverMessages),
-      // and status-update / hang aren't useful for our pipeline
-      // right now — adding them caused Vapi's validator to reject
-      // the assistant config with "Couldn't get assistant" on the
-      // May 5 2026 deploy. Re-add individually with caution.
-      serverMessages: ['end-of-call-report'],
+      // NOTE: end-of-call-report subscription lives on the
+      // phone-number-level config in the Vapi dashboard (under
+      // Phone Numbers → +16296001047 → Server → Server Messages),
+      // NOT on this dynamic assistant response. Adding
+      // `serverMessages: [...]` here — even with a single value —
+      // caused Vapi's validator to reject the entire assistant
+      // config with "Couldn't get assistant" on the May 5 2026
+      // deploys (PRs #28 and #29). The phone-number-level path is
+      // out-of-band of this code and stays fixed across calls.
     },
   });
 }
