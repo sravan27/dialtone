@@ -1,0 +1,157 @@
+name: Migrate
+
+# Manual-trigger workflow for pushing Supabase migrations to cloud.
+# Decoupled from deploy.yml on purpose: destructive migrations need a
+# human gate, and we want migrations to run BEFORE the function deploy
+# that depends on them (otherwise the new function references a column
+# or RPC that doesn't exist in cloud yet — see AGENTS.md open follow-up
+# #5 for the live regression on May 4 2026).
+#
+# Typical release flow:
+#   1. PR adds a new migration file to supabase/migrations/
+#   2. PR merged to main
+#   3. Run this workflow with environment=staging
+#   4. Verify staging behavior
+#   5. Open main → prod release PR
+#   6. Run this workflow with environment=production
+#   7. PR merged → deploy.yml ships the matching function code
+#
+# Required secrets (same set as deploy.yml):
+#   STAGING_SUPABASE_PROJECT_REF
+#   PROD_SUPABASE_PROJECT_REF
+#   SUPABASE_ACCESS_TOKEN
+#   STAGING_SUPABASE_DB_PASSWORD  ← required for `db push --linked` non-interactive
+#   PROD_SUPABASE_DB_PASSWORD
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Which environment to migrate
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      confirm:
+        description: 'Type the env name again to confirm (prevents fat-finger prod migrations)'
+        required: true
+        type: string
+      dry_run:
+        description: Print pending migrations without applying
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  migrate:
+    name: Push migrations (${{ github.event.inputs.environment }})
+    runs-on: ubuntu-latest
+    steps:
+      # Workflow inputs are read into env vars FIRST, then dereferenced
+      # inside shell. Direct ${{ github.event.inputs.* }} interpolation
+      # into a `run:` block lets a malicious caller inject bash through
+      # free-text inputs. workflow_dispatch already requires write access
+      # so blast radius is small, but the discipline is uniform.
+      - name: Confirm input matches selected environment
+        env:
+          CONFIRM: ${{ github.event.inputs.confirm }}
+          ENVIRONMENT: ${{ github.event.inputs.environment }}
+        run: |
+          if [[ "$CONFIRM" != "$ENVIRONMENT" ]]; then
+            echo "::error::Confirm input '$CONFIRM' does not match selected environment '$ENVIRONMENT'."
+            echo "::error::This guard prevents accidental migrations to production. Re-run with the env name typed correctly."
+            exit 1
+          fi
+          echo "Confirmed: pushing migrations to $ENVIRONMENT"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.3
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Outputs ONLY the non-secret project_ref. The DB password is a
+      # secret and never travels through $GITHUB_OUTPUT — it would lose
+      # GitHub's auto-masking and leak in debug logs (Greptile P1 on
+      # PR #36). Each consuming step receives both env-prefixed
+      # passwords as masked env vars and selects inline.
+      - name: Resolve project ref from selected environment
+        id: env_secrets
+        env:
+          IS_PROD: ${{ github.event.inputs.environment == 'production' }}
+          PROD_PROJECT_REF: ${{ secrets.PROD_SUPABASE_PROJECT_REF }}
+          STAGING_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
+        run: |
+          if [[ "$IS_PROD" == "true" ]]; then
+            REF="$PROD_PROJECT_REF"
+          else
+            REF="$STAGING_PROJECT_REF"
+          fi
+          [[ -n "$REF" ]] || { echo "::error::Project ref for env is empty — refusing to migrate"; exit 1; }
+          echo "project_ref=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: Link Supabase project
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          IS_PROD: ${{ github.event.inputs.environment == 'production' }}
+          PROD_DB_PASSWORD: ${{ secrets.PROD_SUPABASE_DB_PASSWORD }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ steps.env_secrets.outputs.project_ref }}
+        run: |
+          if [[ "$IS_PROD" == "true" ]]; then
+            DB_PASSWORD="$PROD_DB_PASSWORD"
+          else
+            DB_PASSWORD="$STAGING_DB_PASSWORD"
+          fi
+          [[ -n "$DB_PASSWORD" ]] || { echo "::error::DB password for env is empty — refusing to link"; exit 1; }
+          pnpm supabase link --project-ref "$PROJECT_REF" --password "$DB_PASSWORD"
+
+      - name: List local vs remote migrations (always runs)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: pnpm supabase migration list --linked
+
+      - name: Dry run — pending migrations only
+        if: ${{ github.event.inputs.dry_run == 'true' }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          echo "::notice::Dry run mode — no migrations applied."
+          echo "Local vs remote diff above shows what would have been pushed."
+          exit 0
+
+      - name: Push migrations to selected environment
+        if: ${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          IS_PROD: ${{ github.event.inputs.environment == 'production' }}
+          PROD_DB_PASSWORD: ${{ secrets.PROD_SUPABASE_DB_PASSWORD }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_SUPABASE_DB_PASSWORD }}
+        run: |
+          if [[ "$IS_PROD" == "true" ]]; then
+            DB_PASSWORD="$PROD_DB_PASSWORD"
+          else
+            DB_PASSWORD="$STAGING_DB_PASSWORD"
+          fi
+          [[ -n "$DB_PASSWORD" ]] || { echo "::error::DB password for env is empty — refusing to push"; exit 1; }
+          pnpm supabase db push --linked --password "$DB_PASSWORD"
+
+      - name: Verify post-push migration state
+        if: ${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          echo "Post-push migration state:"
+          pnpm supabase migration list --linked

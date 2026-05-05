@@ -16,6 +16,7 @@ not_found_handling = "single-page-application"
 # ---------------------------------------------------------------------------
 # Production environment — admin.dialtone.menu
 # Custom domain is bound to this Worker in the Cloudflare dashboard.
+# Receives only main → prod release PRs (see docs/git-policy.md §4.3).
 # ---------------------------------------------------------------------------
 [env.production]
 name = "dialtone-admin"
@@ -23,7 +24,10 @@ name = "dialtone-admin"
 # Inject them as env vars during `pnpm --filter @dialtone/admin build` in CI.
 
 # ---------------------------------------------------------------------------
-# Preview environment — branch deploys / staging
+# Staging environment — admin-staging.dialtone.menu
+# Custom domain is bound to this Worker in the Cloudflare dashboard.
+# Receives every push to main automatically (see .github/workflows/deploy.yml).
+# Backed by a separate Supabase project (see Issue #33 sub-task A).
 # ---------------------------------------------------------------------------
-[env.preview]
-name = "dialtone-admin-preview"
+[env.staging]
+name = "dialtone-admin-staging"

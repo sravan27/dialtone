@@ -1,19 +1,31 @@
 name: Deploy
 
-# Runs after the CI fast lane passes on main (automatic promotion),
-# or manually via workflow_dispatch for ad-hoc deploys.
+# Branch-aware deploy:
+#   push to `main` → staging cloud (admin-staging / kitchen-staging /
+#                                   staging Supabase project)
+#   push to `prod` → production cloud (admin / kitchen / prod Supabase
+#                                      project)
+# See docs/git-policy.md §1 for the branch model.
 #
-# Required GitHub Actions secrets:
+# Required GitHub Actions secrets, partitioned by env:
+#
+#   STAGING_*                         PROD_*
+#   ───────────────────────────────  ───────────────────────────────
+#   STAGING_VITE_SUPABASE_URL        PROD_VITE_SUPABASE_URL
+#   STAGING_VITE_SUPABASE_ANON_KEY   PROD_VITE_SUPABASE_ANON_KEY
+#   STAGING_SUPABASE_PROJECT_REF     PROD_SUPABASE_PROJECT_REF
+#
+# Shared (no env split):
 #   CLOUDFLARE_API_TOKEN     — Workers edit permission on the dialtone.menu zone
 #   CLOUDFLARE_ACCOUNT_ID    — Cloudflare account ID
-#   VITE_SUPABASE_URL        — Cloud Supabase project API URL (baked into JS bundle at build time)
-#   VITE_SUPABASE_ANON_KEY   — Cloud Supabase anon key (safe to embed; not a secret at runtime)
 #   SUPABASE_ACCESS_TOKEN    — Personal access token for `supabase functions deploy`
-#   SUPABASE_PROJECT_REF     — Cloud Supabase project reference slug (e.g. abcdefghijklmno)
 #
-# Cloud Edge Function secrets (set once via `supabase secrets set`, NOT injected per-deploy):
+# Cloud Edge Function secrets (set once per project via `supabase secrets set`,
+# NOT injected per-deploy):
 #   STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
-#   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER
+#   TELNYX_API_KEY, TELNYX_MESSAGING_PROFILE_ID (or TELNYX_FROM_NUMBER)
+#   OPENAI_API_KEY
+#   DIALTONE_PUBLIC_BASE_URL  (admin-staging.dialtone.menu vs admin.dialtone.menu)
 
 on:
   workflow_dispatch:
@@ -28,32 +40,111 @@ on:
           - admin
           - kitchen
           - functions
+      environment:
+        description: Which environment (manual override; defaults to branch)
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - staging
+          - production
 
-  # Auto-deploy on every push to main that passes the CI fast lane.
+  # Auto-deploy on every push to main (→ staging) or prod (→ production)
+  # that passes the CI fast lane.
   workflow_run:
     workflows: [CI]
     types: [completed]
-    branches: [main]
+    branches: [main, prod]
 
 jobs:
   # -------------------------------------------------------------------------
-  # Guard: skip auto-deploy if CI did not succeed.
+  # Resolve target environment from the trigger context.
+  #
+  #   workflow_run on main   → staging
+  #   workflow_run on prod   → production
+  #   workflow_dispatch      → uses inputs.environment (or branch if 'auto')
+  #
+  # All downstream jobs read needs.guard.outputs.env and pick the matching
+  # secret prefix.
   # -------------------------------------------------------------------------
   guard:
-    name: Check CI result
+    name: Resolve env + check CI result
     runs-on: ubuntu-latest
     if: >
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    outputs:
+      env: ${{ steps.resolve.outputs.env }}
+      sentry_environment: ${{ steps.resolve.outputs.sentry_environment }}
     steps:
-      - name: CI passed or manual trigger — proceeding
-        run: echo "Deploy gate passed."
+      # Workflow inputs and refs are read into env vars, then dereferenced
+      # inside shell — never interpolated directly into a `run:` block.
+      # Prevents bash injection through free-text inputs (same discipline
+      # as migrate.yml).
+      - name: Resolve environment
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENV: ${{ github.event.inputs.environment }}
+          GIT_REF: ${{ github.ref }}
+          WORKFLOW_RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$INPUT_ENV" == "auto" || -z "$INPUT_ENV" ]]; then
+              if [[ "$GIT_REF" == "refs/heads/prod" ]]; then
+                ENV="production"
+              else
+                ENV="staging"
+              fi
+            else
+              ENV="$INPUT_ENV"
+            fi
+          else
+            # workflow_run — branch is on the upstream workflow's head_branch
+            if [[ "$WORKFLOW_RUN_BRANCH" == "prod" ]]; then
+              ENV="production"
+            else
+              ENV="staging"
+            fi
+          fi
+          echo "env=$ENV" >> "$GITHUB_OUTPUT"
+          echo "sentry_environment=$ENV" >> "$GITHUB_OUTPUT"
+          echo "Deploy gate passed — target env: $ENV"
+
+      # Fail loud if the resolved env's required secrets are empty.
+      # Without this, the `condition && a || b` pattern in downstream
+      # build/deploy steps would silently fall through to staging when
+      # a prod secret is missing or misnamed — meaning a "production"
+      # deploy could bake the staging Supabase URL into the prod bundle
+      # with no error (Greptile P1 on PR #36).
+      - name: Verify env-specific secrets are populated
+        env:
+          ENV: ${{ steps.resolve.outputs.env }}
+          PROD_SUPABASE_URL: ${{ secrets.PROD_VITE_SUPABASE_URL }}
+          PROD_SUPABASE_ANON_KEY: ${{ secrets.PROD_VITE_SUPABASE_ANON_KEY }}
+          PROD_PROJECT_REF: ${{ secrets.PROD_SUPABASE_PROJECT_REF }}
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_VITE_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_VITE_SUPABASE_ANON_KEY }}
+          STAGING_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
+        run: |
+          fail() { echo "::error::$1 is empty — refusing to deploy to $ENV with a missing secret"; exit 1; }
+          if [[ "$ENV" == "production" ]]; then
+            [[ -n "$PROD_SUPABASE_URL"      ]] || fail "PROD_VITE_SUPABASE_URL"
+            [[ -n "$PROD_SUPABASE_ANON_KEY" ]] || fail "PROD_VITE_SUPABASE_ANON_KEY"
+            [[ -n "$PROD_PROJECT_REF"       ]] || fail "PROD_SUPABASE_PROJECT_REF"
+          else
+            [[ -n "$STAGING_SUPABASE_URL"      ]] || fail "STAGING_VITE_SUPABASE_URL"
+            [[ -n "$STAGING_SUPABASE_ANON_KEY" ]] || fail "STAGING_VITE_SUPABASE_ANON_KEY"
+            [[ -n "$STAGING_PROJECT_REF"       ]] || fail "STAGING_SUPABASE_PROJECT_REF"
+          fi
+          echo "All required $ENV secrets are populated."
 
   # -------------------------------------------------------------------------
-  # Deploy admin.dialtone.menu
+  # Deploy admin (admin.dialtone.menu | admin-staging.dialtone.menu)
   # -------------------------------------------------------------------------
   deploy-admin:
-    name: Deploy admin (admin.dialtone.menu)
+    name: Deploy admin (${{ needs.guard.outputs.env }})
     runs-on: ubuntu-latest
     needs: guard
     if: >
@@ -79,12 +170,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build admin (with cloud Supabase credentials)
+      - name: Build admin (env-specific Supabase credentials)
         working-directory: apps/admin
         env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          VITE_SENTRY_ENVIRONMENT: production
+          VITE_SUPABASE_URL: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_URL || secrets.STAGING_VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_ANON_KEY || secrets.STAGING_VITE_SUPABASE_ANON_KEY }}
+          VITE_DIALTONE_ENV: ${{ needs.guard.outputs.env }}
+          VITE_SENTRY_ENVIRONMENT: ${{ needs.guard.outputs.sentry_environment }}
         run: pnpm build
 
       - name: Deploy admin to Cloudflare Workers
@@ -92,13 +184,13 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: pnpm wrangler deploy --config wrangler.toml --env production
+        run: pnpm wrangler deploy --config wrangler.toml --env ${{ needs.guard.outputs.env }}
 
   # -------------------------------------------------------------------------
-  # Deploy kitchen.dialtone.menu
+  # Deploy kitchen (kitchen.dialtone.menu | kitchen-staging.dialtone.menu)
   # -------------------------------------------------------------------------
   deploy-kitchen:
-    name: Deploy kitchen (kitchen.dialtone.menu)
+    name: Deploy kitchen (${{ needs.guard.outputs.env }})
     runs-on: ubuntu-latest
     needs: guard
     if: >
@@ -124,12 +216,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build kitchen (with cloud Supabase credentials)
+      - name: Build kitchen (env-specific Supabase credentials)
         working-directory: apps/kitchen
         env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          VITE_SENTRY_ENVIRONMENT: production
+          VITE_SUPABASE_URL: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_URL || secrets.STAGING_VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_ANON_KEY || secrets.STAGING_VITE_SUPABASE_ANON_KEY }}
+          VITE_DIALTONE_ENV: ${{ needs.guard.outputs.env }}
+          VITE_SENTRY_ENVIRONMENT: ${{ needs.guard.outputs.sentry_environment }}
         run: pnpm build
 
       - name: Deploy kitchen to Cloudflare Workers
@@ -137,13 +230,13 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: pnpm wrangler deploy --config wrangler.toml --env production
+        run: pnpm wrangler deploy --config wrangler.toml --env ${{ needs.guard.outputs.env }}
 
   # -------------------------------------------------------------------------
-  # Deploy Supabase Edge Functions
+  # Deploy Supabase Edge Functions (env-specific project ref)
   # -------------------------------------------------------------------------
   deploy-functions:
-    name: Deploy Edge Functions
+    name: Deploy Edge Functions (${{ needs.guard.outputs.env }})
     runs-on: ubuntu-latest
     needs: guard
     if: >
@@ -169,12 +262,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Deploy all Edge Functions to Supabase Cloud
+      - name: Deploy all Edge Functions to Supabase Cloud (${{ needs.guard.outputs.env }})
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_SUPABASE_PROJECT_REF || secrets.STAGING_SUPABASE_PROJECT_REF }}
         # --project-ref targets the cloud project directly without requiring
         # a prior `supabase link` step in CI (link writes to supabase/.temp/).
         run: |
           pnpm supabase functions deploy \
-            --project-ref ${{ secrets.SUPABASE_PROJECT_REF }} \
+            --project-ref "$PROJECT_REF" \
             --no-verify-jwt

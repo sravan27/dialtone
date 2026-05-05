@@ -16,6 +16,7 @@ not_found_handling = "single-page-application"
 # ---------------------------------------------------------------------------
 # Production environment — kitchen.dialtone.menu
 # Custom domain is bound to this Worker in the Cloudflare dashboard.
+# Receives only main → prod release PRs (see docs/git-policy.md §4.3).
 # ---------------------------------------------------------------------------
 [env.production]
 name = "dialtone-kitchen"
@@ -23,7 +24,10 @@ name = "dialtone-kitchen"
 # Inject them as env vars during `pnpm --filter @dialtone/kitchen build` in CI.
 
 # ---------------------------------------------------------------------------
-# Preview environment — branch deploys / staging
+# Staging environment — kitchen-staging.dialtone.menu
+# Custom domain is bound to this Worker in the Cloudflare dashboard.
+# Receives every push to main automatically (see .github/workflows/deploy.yml).
+# Backed by a separate Supabase project (see Issue #33 sub-task A).
 # ---------------------------------------------------------------------------
-[env.preview]
-name = "dialtone-kitchen-preview"
+[env.staging]
+name = "dialtone-kitchen-staging"
