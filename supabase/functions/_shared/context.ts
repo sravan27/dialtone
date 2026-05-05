@@ -15,6 +15,7 @@ import {
   localDayOfWeek,
 } from '../../../packages/shared/src/voice/hours.ts';
 import { menuSummary, normalizeMenu } from '../../../packages/shared/src/voice/menu.ts';
+import { formatPhoneForSpeech } from '../../../packages/shared/src/voice/numbers.ts';
 
 export interface RestaurantLookup {
   restaurant_id: string;
@@ -194,6 +195,7 @@ export async function buildPromptContext(
     min_lead_time_minutes: rules?.min_lead_time_minutes ?? 0,
     max_lead_time_days: rules?.max_lead_time_days ?? 0,
     caller_phone,
+    caller_phone_spoken: formatPhoneForSpeech(caller_phone),
     known_customer_name: customer.known_customer_name,
     returning_customer: customer.returning_customer,
     current_date: current_date_str,

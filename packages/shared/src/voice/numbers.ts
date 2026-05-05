@@ -68,3 +68,39 @@ export function joinSpoken(parts: readonly string[]): string {
   const head = parts.slice(0, -1).join(', ');
   return `${head}, and ${parts[parts.length - 1]}`;
 }
+
+/**
+ * Format an E.164 phone for natural TTS readback.
+ *
+ *   "+19015551234" → "(901) 555-1234"      (US — strip the +1)
+ *   "+447911123456" → "+447911123456"      (international — return raw
+ *                                            E.164; TTS handles it)
+ *   ""             → ""                    (no caller ID)
+ *
+ * ElevenLabs reads "+1 nine zero one..." as "plus one nine zero one"
+ * which sounds robotic. Stripping +1 lets the TTS pronounce US numbers
+ * the way a human would speak them. We keep + for non-US numbers since
+ * the country code is load-bearing for the caller's mental model.
+ */
+export function formatPhoneForSpeech(e164: string): string {
+  if (!e164) return '';
+  const digits = e164.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) {
+    const a = digits.slice(1, 4);
+    const b = digits.slice(4, 7);
+    const c = digits.slice(7);
+    return `(${a}) ${b}-${c}`;
+  }
+  if (digits.length === 10) {
+    const a = digits.slice(0, 3);
+    const b = digits.slice(3, 6);
+    const c = digits.slice(6);
+    return `(${a}) ${b}-${c}`;
+  }
+  // Best-effort international fallback: country code (1-3 digits) +
+  // remainder. We can't deterministically partition without a country
+  // database, so we hand the LLM a "+CC rest" form and let it group
+  // sensibly when speaking.
+  if (e164.startsWith('+')) return e164;
+  return digits;
+}

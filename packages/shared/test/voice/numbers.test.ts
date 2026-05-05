@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { centsToSpokenDollars, joinSpoken, numberToWords } from '../../src/voice/numbers';
+import {
+  centsToSpokenDollars,
+  formatPhoneForSpeech,
+  joinSpoken,
+  numberToWords,
+} from '../../src/voice/numbers';
 
 describe('numberToWords', () => {
   it.each([
@@ -61,5 +66,23 @@ describe('joinSpoken', () => {
   it('uses Oxford comma for 3+', () => {
     expect(joinSpoken(['a', 'b', 'c'])).toBe('a, b, and c');
     expect(joinSpoken(['a', 'b', 'c', 'd'])).toBe('a, b, c, and d');
+  });
+});
+
+describe('formatPhoneForSpeech', () => {
+  it('formats US E.164 with country-code stripped', () => {
+    expect(formatPhoneForSpeech('+19015551234')).toBe('(901) 555-1234');
+  });
+  it('formats bare 10-digit US the same way', () => {
+    expect(formatPhoneForSpeech('9015551234')).toBe('(901) 555-1234');
+  });
+  it('keeps + and country code for international numbers', () => {
+    expect(formatPhoneForSpeech('+447911123456')).toBe('+447911123456');
+  });
+  it('returns empty string for empty input', () => {
+    expect(formatPhoneForSpeech('')).toBe('');
+  });
+  it('falls back to plain digits when input is non-standard', () => {
+    expect(formatPhoneForSpeech('555-1212')).toBe('5551212');
   });
 });

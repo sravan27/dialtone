@@ -25,6 +25,7 @@ function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
     min_lead_time_minutes: 60,
     max_lead_time_days: 30,
     caller_phone: '+19015551234',
+    caller_phone_spoken: '(901) 555-1234',
     known_customer_name: '',
     returning_customer: false,
     current_date: '2026-04-19 (Sunday)',
@@ -164,15 +165,52 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('missing_required_modifier_group');
   });
 
-  it('captures customer name and confirms phone number before finalize', () => {
-    const ctx = baseContext({ caller_phone: '+19015551234' });
+  it('captures customer name and confirms phone number with spoken-form readback', () => {
+    const ctx = baseContext({
+      caller_phone: '+19015551234',
+      caller_phone_spoken: '(901) 555-1234',
+    });
     const rendered = renderPrompt(ctx);
     expect(rendered).toContain('what name should I put this order under');
-    // Phone confirmation step interpolates the actual caller_phone.
-    expect(rendered).toContain('I have your number as +19015551234');
-    expect(rendered).toContain('Is that the best');
+    // Phone confirmation reads back the SPOKEN form (no +1 prefix).
+    expect(rendered).toContain('I have your number as (901) 555-1234');
+    // Confirmation phrasing in the prompt:
+    //   "Is that the\n best number to text the payment link to?"
+    // (line-wrapped). Assert each side of the wrap separately.
+    expect(rendered).toContain('Is that the');
+    expect(rendered).toContain('best number to text the payment link');
     // Override path passes sms_phone to finalize_order.
     expect(rendered).toContain("'sms_phone'");
+    // Belt-and-suspenders: prompt explicitly tells the LLM not to
+    // prepend "plus one" — the spoken form is already correctly
+    // formatted for TTS.
+    expect(rendered).toContain('do not add "plus one"');
+  });
+
+  it('mandates get_cart_state verification before finalize_order', () => {
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).toContain('Call get_cart_state');
+    // Server-side cart is the authoritative truth; verbal acks aren't.
+    expect(rendered).toContain("server's authoritative");
+    expect(rendered).toContain("anything you \"added\" verbally");
+    // Recovery instruction when an item is missing from the verified cart.
+    expect(rendered).toContain('missing item');
+    // get_cart_state is the gate before finalize_order, the prompt
+    // must put name capture AFTER verification, not before.
+    const cartIdx = rendered.indexOf('Call get_cart_state');
+    const nameIdx = rendered.indexOf('what name should I put this order under');
+    expect(cartIdx).toBeGreaterThan(0);
+    expect(nameIdx).toBeGreaterThan(cartIdx);
+  });
+
+  it('forbids verbal-only acknowledgement as a substitute for add_item_to_order', () => {
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).toContain('Verbal acknowledgement');
+    expect(rendered).toContain('is NOT a substitute for the tool');
+    expect(rendered).toContain('ITEM IS NOT IN THE CART');
+    // Recovery clause: if the LLM realizes it skipped the tool, it
+    // should call it now rather than continue the call.
+    expect(rendered).toContain('recover immediately by calling it now');
   });
 
   it('paces post-consent flow across discrete turns with next-steps narration', () => {
@@ -214,6 +252,25 @@ describe('renderPrompt — branching sections', () => {
     // Post-consent: end_call reasons covered.
     expect(rendered).toContain("end_call with reason 'order_placed'");
     expect(rendered).toContain("end_call with reason 'customer_declined'");
+  });
+
+  it('mandates cancel_order BEFORE end_call on the decline path', () => {
+    const rendered = renderPrompt(baseContext());
+    // Server-side cancel must precede end_call on decline so the SMS
+    // dispatcher's Gate 1 (orders.status=='cancelled') blocks even if
+    // end_call is forgotten.
+    expect(rendered).toContain('FIRST call cancel_order');
+    expect(rendered).toContain("reason='customer_declined_sms_consent'");
+    expect(rendered).toContain('mandatory; do not');
+    expect(rendered).toContain('skip it');
+    // Order: cancel_order line appears before end_call reason line in
+    // the decline branch (step 10).
+    const cancelIdx = rendered.indexOf('FIRST call cancel_order');
+    const endCallIdx = rendered.indexOf(
+      "end_call with reason 'customer_declined'",
+    );
+    expect(cancelIdx).toBeGreaterThan(0);
+    expect(endCallIdx).toBeGreaterThan(cancelIdx);
   });
 
   it('threads agent_name into the "are you a real person?" disclosure', () => {
@@ -258,9 +315,35 @@ describe('selectTools', () => {
       'get_menu',
       'add_item_to_order',
       'remove_last_item',
+      'get_cart_state',
       'finalize_order',
+      'cancel_order',
       'end_call',
     ]);
+  });
+
+  it('places get_cart_state immediately before finalize_order', () => {
+    const names = selectTools({ reservations_enabled: false, knowledge_base_enabled: false }).map(
+      (t) => t.name,
+    );
+    // Cart verification step is the gate before finalize. Order matters
+    // for the LLM's instruction-following: it should reach for
+    // get_cart_state when it's done with add_item_to_order calls.
+    expect(names.indexOf('get_cart_state')).toBe(names.indexOf('finalize_order') - 1);
+  });
+
+  it('exposes cancel_order so the decline path has a server-side cancel signal', () => {
+    const names = selectTools({ reservations_enabled: false, knowledge_base_enabled: false }).map(
+      (t) => t.name,
+    );
+    // cancel_order is the independent decline gate — even if the LLM
+    // forgets end_call(reason='customer_declined'), invoking
+    // cancel_order flips orders.status to cancelled and the SMS
+    // dispatcher checks order status as Gate 1.
+    expect(names).toContain('cancel_order');
+    // Sits right after finalize_order: same conceptual layer
+    // (post-cart-verify order state changes).
+    expect(names.indexOf('cancel_order')).toBe(names.indexOf('finalize_order') + 1);
   });
 
   it('includes reservation tools when reservations_enabled (M9)', () => {

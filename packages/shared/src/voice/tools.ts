@@ -66,6 +66,29 @@ const removeLastItem: ToolSchema = {
   parameters: { type: 'object', properties: {}, required: [] },
 };
 
+const getCartState: ToolSchema = {
+  name: 'get_cart_state',
+  description:
+    "Return the cart's current items as the server sees them. Call this BEFORE finalize_order to verify what's actually in the order vs. what you think you've added — the server-side cart is the source of truth, your conversational memory is not. Read the items array back to the caller and confirm before finalizing.",
+  parameters: { type: 'object', properties: {}, required: [] },
+};
+
+const cancelOrder: ToolSchema = {
+  name: 'cancel_order',
+  description:
+    "Cancel the pending order created by finalize_order. Call this when the caller declines the SMS payment-link consent in step 8 (says no to 'is it okay if I send you a text'), OR if the caller asks to cancel after finalize_order. Sets the order status to 'cancelled' on the server, which prevents the post-call SMS dispatch from sending. Do NOT call this in the happy path where the caller consents.",
+  parameters: {
+    type: 'object',
+    properties: {
+      reason: {
+        type: 'string',
+        description: "Why the order is being cancelled (e.g. 'customer_declined_sms_consent', 'customer_changed_mind').",
+      },
+    },
+    required: ['reason'],
+  },
+};
+
 const finalizeOrder: ToolSchema = {
   name: 'finalize_order',
   description:
@@ -243,7 +266,14 @@ export interface ToolAvailabilityFlags {
  * knowledge_sources row exists for the restaurant).
  */
 export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
-  const tools: ToolSchema[] = [getMenu, addItemToOrder, removeLastItem, finalizeOrder];
+  const tools: ToolSchema[] = [
+    getMenu,
+    addItemToOrder,
+    removeLastItem,
+    getCartState,
+    finalizeOrder,
+    cancelOrder,
+  ];
   if (flags.reservations_enabled) {
     tools.push(checkAvailability, createReservation, cancelReservation);
   }
@@ -258,7 +288,9 @@ export const ORDERING_TOOLS: readonly ToolSchema[] = [
   getMenu,
   addItemToOrder,
   removeLastItem,
+  getCartState,
   finalizeOrder,
+  cancelOrder,
   endCall,
 ];
 

@@ -98,6 +98,13 @@ export interface PromptContext {
   min_lead_time_minutes: number;
   max_lead_time_days: number;
   caller_phone: string;
+  /**
+   * Caller phone formatted for natural TTS readback ("+19015551234" →
+   * "(901) 555-1234"). Use this in any prompt slot the LLM will speak;
+   * use raw `caller_phone` only for tool arguments / DB writes where
+   * E.164 is required.
+   */
+  caller_phone_spoken: string;
   known_customer_name: string;
   returning_customer: boolean;
   current_date: string;

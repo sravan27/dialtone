@@ -168,7 +168,15 @@ specifically — only say you recognize the number if it comes up naturally.
    c. For optional modifier groups, do NOT volunteer them unless the
       customer seems to want them or asks.
    d. Confirm the item inline with its modifiers in ONE short sentence.
-   e. Call add_item_to_order to record it. If it returns
+   e. Call add_item_to_order to record it. Verbal acknowledgement
+      ("got it", "added", "okay") is NOT a substitute for the tool
+      call — those words tell the caller you heard them, but the
+      ITEM IS NOT IN THE CART until add_item_to_order returns
+      successfully. Live calls have produced "ghost items" where the
+      LLM acknowledged verbally and skipped the tool, leaving the
+      cart short at finalize time. If you find yourself saying
+      "got it" without having invoked add_item_to_order in the same
+      turn, recover immediately by calling it now. If it returns
       validation_error with error="missing_required_modifier_group",
       the 'message' field tells you exactly what's missing — ask
       that question and retry add_item_to_order with the answer.
@@ -178,20 +186,42 @@ specifically — only say you recognize the number if it comes up naturally.
       This is mandatory, not optional.
 5. When the caller signals they're done — explicit ("that's it",
    "I'm done", "that's all", "I'm good") OR implicit ("no thanks",
-   "nope", "no that's it", "no that's all") — capture the customer's
-   name BEFORE calling finalize_order:
+   "nope", "no that's it", "no that's all") — VERIFY the cart
+   matches what they ordered before going further:
+   a. Call get_cart_state. The response is the server's authoritative
+      view — the items it returns are exactly what's in the order;
+      anything you "added" verbally but didn't push through
+      add_item_to_order is NOT there.
+   b. Read the items back conversationally:
+        "So I have a [item 1 with modifiers], a [item 2 with
+         modifiers], and a [item 3 with modifiers]. Does that
+         look right?"
+      Use the modifiers_summary field where present.
+   c. If the caller says yes / "that's right": continue to step 6.
+   d. If the caller says no / "wait, I also wanted X" / names a
+      missing item: identify what's missing, call get_menu and
+      add_item_to_order for it (full step-4 flow including
+      required modifier ask), then call get_cart_state again and
+      re-read the updated list. Repeat until the caller confirms.
+   e. If get_cart_state returns item_count=0, you have no order to
+      finalize — apologize, say "let's start over", and go back
+      to step 3.
+   Then capture the customer's name BEFORE calling finalize_order:
       "And what name should I put this order under?"
    Treat any "no" answer to "anything else?" as a done signal.
 6. Confirm the phone number for the SMS payment link. Vapi already
-   supplied the caller ID (caller_phone = {{caller_phone}}). Read
-   it back in spoken form (digits grouped naturally, NOT all run
-   together):
-      "I have your number as {{caller_phone}}. Is that the best
-       number to text the payment link to?"
-   - If yes: use {{caller_phone}} as the SMS recipient.
+   supplied the caller ID; we've pre-formatted it for natural
+   readback. Speak EXACTLY this — do not add "plus one" or any
+   country-code prefix; the spoken form below is already the
+   correct way to say it:
+      "I have your number as {{caller_phone_spoken}}. Is that the
+       best number to text the payment link to?"
+   - If yes: omit the sms_phone argument when calling finalize_order
+     (the order will text the auto-detected caller ID).
    - If no: ask for the correct number, repeat it back digit by
-     digit for confirmation, then use that one. Pass it as
-     'sms_phone' in finalize_order's arguments.
+     digit for confirmation, then pass it as 'sms_phone' in
+     finalize_order's arguments. Format E.164 ("+1" + 10 digits
+     for US).
 7. Call finalize_order with the customer name, fulfillment, and (if
    the caller corrected the number) sms_phone. The tool returns:
    - 'readback_text': order summary + total. Speak verbatim. Then
@@ -221,10 +251,16 @@ specifically — only say you recognize the number if it comes up naturally.
       action — never say goodbye without immediately calling
       end_call afterward.
 10. If the caller DECLINES the SMS:
-    a. Acknowledge politely: "No problem. Without a payment link
+    a. FIRST call cancel_order with reason='customer_declined_sms_consent'.
+       This flips the order's status to cancelled on the server,
+       which independently blocks the post-call SMS dispatch — so
+       even if you forget end_call below, no payment link goes out
+       to a customer who said no. This step is mandatory; do not
+       skip it.
+    b. Acknowledge politely: "No problem. Without a payment link
        we can't place this order, but feel free to call back if
        you change your mind."
-    b. Call end_call with reason 'customer_declined'.
+    c. Call end_call with reason 'customer_declined'.
 
 {{#reservations_enabled}}
 # Booking a reservation
@@ -309,6 +345,7 @@ export function renderPrompt(ctx: PromptContext): string {
     min_lead_time_minutes: ctx.min_lead_time_minutes,
     max_lead_time_days: ctx.max_lead_time_days,
     caller_phone: ctx.caller_phone,
+    caller_phone_spoken: ctx.caller_phone_spoken,
     known_customer_name: ctx.known_customer_name,
     returning_customer: ctx.returning_customer,
     current_date: ctx.current_date,

@@ -364,18 +364,41 @@ async function handleAssistantRequest(
       timingMilliseconds: 3000,
     },
   ];
-  const wrappedTools = tools.map((t) => ({
-    type: 'function' as const,
-    function: { name: t.name, description: t.description, parameters: t.parameters },
-    server: { url: dispatcherUrl, timeoutSeconds: 20 },
-    // Skip the "Just a second" tool-wait filler on `end_call`. The
-    // tool returns inline (no Edge Function round-trip) and the LLM
-    // has already said goodbye before invoking it — a filler firing
-    // here produces "...thank you, goodbye." → "Just a second." →
-    // (silence) which sounds broken. Every other tool keeps the
-    // delayed-response filler.
-    messages: t.name === 'end_call' ? [] : toolDelayMessages,
-  }));
+  const wrappedTools = tools.map((t) => {
+    // The `end_call` tool needs special handling on two fronts:
+    //   1. Skip the "Just a second" tool-wait filler — the LLM has
+    //      already said goodbye and a filler firing after produces
+    //      "...thank you, goodbye." → "Just a second." which sounds
+    //      broken.
+    //   2. Set `endCallAfterSpoken: true` on a `request-complete`
+    //      message so Vapi physically terminates the call after the
+    //      LLM's next utterance. Our handler already returns
+    //      `{ status: 'ok' }` for end_call; without this directive
+    //      Vapi acknowledges the tool but doesn't hang up — leaving
+    //      the call in idle-message limbo.
+    if (t.name === 'end_call') {
+      return {
+        type: 'function' as const,
+        function: { name: t.name, description: t.description, parameters: t.parameters },
+        server: { url: dispatcherUrl, timeoutSeconds: 20 },
+        messages: [
+          {
+            type: 'request-complete' as const,
+            // Empty content: the LLM has already spoken the goodbye.
+            // We don't want Vapi to inject an extra phrase here.
+            content: '',
+            endCallAfterSpoken: true,
+          },
+        ],
+      };
+    }
+    return {
+      type: 'function' as const,
+      function: { name: t.name, description: t.description, parameters: t.parameters },
+      server: { url: dispatcherUrl, timeoutSeconds: 20 },
+      messages: toolDelayMessages,
+    };
+  });
 
   // Safety-net call termination phrases. Vapi auto-ends the call
   // when the assistant speaks one of these — covers the case where
@@ -383,15 +406,25 @@ async function handleAssistantRequest(
   // termination path is still our `end_call` tool (preferred because
   // it carries the structured `reason` enum for analytics); these
   // phrases just stop the call from sitting in idle-message limbo
-  // when the LLM forgets the tool call.
+  // when the LLM forgets the tool call. Substring-matched, so
+  // shorter phrases catch longer variants ("have a great" matches
+  // "have a great day", "have a great evening", etc.).
   const endCallPhrases = [
-    'have a great day',
-    'have a good day',
-    'have a great one',
-    'have a good one',
+    'have a great',
+    'have a good',
+    'have a wonderful',
+    'have a lovely',
+    'have an awesome',
+    'thanks for calling',
+    'thank you for calling',
+    'enjoy your meal',
+    'enjoy your food',
+    'see you soon',
+    'take care',
     'goodbye',
     'good bye',
     'bye now',
+    'bye for now',
   ];
 
   return jsonResponse({
@@ -507,17 +540,21 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
             ? 'vapi_add_item'
             : name === 'remove_last_item'
               ? 'vapi_remove_last_item'
-              : name === 'finalize_order'
-                ? 'vapi_finalize_order'
-                : name === 'check_availability'
-                  ? 'vapi_check_availability'
-                  : name === 'create_reservation'
-                    ? 'vapi_create_reservation'
-                    : name === 'cancel_reservation'
-                      ? 'vapi_cancel_reservation'
-                      : name === 'lookup_knowledge'
-                        ? 'vapi_lookup_knowledge'
-                        : null;
+              : name === 'get_cart_state'
+                ? 'vapi_get_cart_state'
+                : name === 'finalize_order'
+                  ? 'vapi_finalize_order'
+                  : name === 'cancel_order'
+                    ? 'vapi_cancel_order'
+                    : name === 'check_availability'
+                      ? 'vapi_check_availability'
+                      : name === 'create_reservation'
+                        ? 'vapi_create_reservation'
+                        : name === 'cancel_reservation'
+                          ? 'vapi_cancel_reservation'
+                          : name === 'lookup_knowledge'
+                            ? 'vapi_lookup_knowledge'
+                            : null;
 
       const result = functionName
         ? await invokeEdgeFunction(functionName, { call_id: callId, arguments: parameters })

@@ -78,13 +78,52 @@ Deno.serve(async (req) => {
     const rawPayload = existing.raw_payload as { sms_phone_override?: string } | null;
     const smsTarget = rawPayload?.sms_phone_override ?? existing.customer_phone;
     let sms_dispatched: { mode: 'live' | 'mock'; purpose: string } | null = null;
-    if (ended_reason === 'order_placed' && existing.order_id && smsTarget) {
+
+    // Defense-in-depth on SMS dispatch — three independent gates so
+    // any single one held by an unreliable LLM tool call still blocks
+    // an SMS to a caller who explicitly declined:
+    //
+    //   GATE 1 (server-side state, set by vapi_cancel_order):
+    //     order.status === 'cancelled' → never send. The LLM is
+    //     instructed to call cancel_order BEFORE end_call on the
+    //     decline path, so even if end_call is forgotten this gate
+    //     still blocks correctly. This is the reliable gate.
+    //
+    //   GATE 2 (call-end reason, set by end_call invocation):
+    //     ended_reason === 'customer_declined' → never send. Catches
+    //     the case where cancel_order was forgotten but end_call
+    //     wasn't.
+    //
+    //   FALLBACK (loose default): order_id exists + smsTarget set →
+    //     send. Catches the happy-path case where the LLM speaks
+    //     goodbye but forgets to invoke end_call (Vapi reports
+    //     'customer-ended-call'). Without this loose default the
+    //     payment-link SMS dropped silently — observed live May 4
+    //     2026. Risk is bounded: caller initiated the transactional
+    //     order, the consent ask precedes finalize_order in the
+    //     prompt, and 10DLC permits transactional SMS for
+    //     caller-initiated transactions.
+    let orderStatus: string | null = null;
+    if (existing.order_id) {
+      const { data: orderRow, error: orderErr } = await client
+        .from('orders')
+        .select('status')
+        .eq('id', existing.order_id)
+        .maybeSingle();
+      if (!orderErr && orderRow) orderStatus = orderRow.status;
+    }
+    const shouldDispatchSms =
+      existing.order_id &&
+      smsTarget &&
+      orderStatus !== 'cancelled' && // Gate 1 — explicit server-side cancel
+      ended_reason !== 'customer_declined'; // Gate 2 — explicit call-end reason
+    if (shouldDispatchSms) {
       try {
         sms_dispatched = await dispatchOrderPaymentSms(
           client,
           existing.restaurant_id,
-          existing.order_id,
-          smsTarget,
+          existing.order_id!,
+          smsTarget!,
         );
       } catch (e) {
         console.error('[call_end_sms_failed]', e);

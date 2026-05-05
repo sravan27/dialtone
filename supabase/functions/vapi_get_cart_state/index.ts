@@ -1,0 +1,67 @@
+/**
+ * vapi_get_cart_state — returns the cart as the server sees it. The
+ * LLM calls this BEFORE finalize_order to verify what's actually in
+ * the cart vs. what it thinks it's added. The server-side cart on
+ * voice_calls.raw_payload is the source of truth; the LLM's
+ * conversational memory is not — it has been observed to "ghost-add"
+ * items (verbal "got it" without invoking add_item_to_order),
+ * leaving items the caller named off the order. This tool is the
+ * verification step that catches that.
+ *
+ * Returns a compact summary the LLM can read back verbatim:
+ *   {
+ *     status: 'ok',
+ *     item_count: 2,
+ *     items: [
+ *       { name: 'California Roll', quantity: 1, modifiers_summary: 'with white rice', line_total_cents: 999 },
+ *       { name: 'Cucumber Roll',   quantity: 1, modifiers_summary: '',                line_total_cents: 599 },
+ *     ],
+ *     subtotal_cents: 1598,
+ *   }
+ */
+
+import { z } from 'zod';
+
+import { subtotalCents } from '../../../packages/shared/src/voice/cart.ts';
+import { serviceClient } from '../_shared/supabase.ts';
+import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
+import { loadCallState } from '../_shared/call-state.ts';
+
+const RequestSchema = z.object({
+  call_id: z.string().min(1),
+  // arguments is empty — schema is `{ type: object, properties: {}, required: [] }` —
+  // but we accept it for parity with every other vapi_* tool dispatch payload.
+  arguments: z.object({}).passthrough().optional(),
+});
+
+Deno.serve(async (req) => {
+  try {
+    const parsed = RequestSchema.safeParse(await readJson(req));
+    if (!parsed.success) return badRequest('Invalid payload', parsed.error.flatten());
+
+    const { call_id } = parsed.data;
+    const client = serviceClient();
+
+    const state = await loadCallState(client, call_id);
+    if (!state) return notFound(`No active call ${call_id}`);
+
+    const items = state.cart.items.map((i) => ({
+      name: i.name,
+      quantity: i.quantity,
+      modifiers_summary: i.modifiers
+        .map((m) => m.option_name)
+        .filter((n) => n.toLowerCase() !== 'none')
+        .join(', '),
+      line_total_cents: i.line_total_cents,
+    }));
+
+    return jsonResponse({
+      status: 'ok',
+      item_count: items.length,
+      items,
+      subtotal_cents: subtotalCents(state.cart),
+    });
+  } catch (e) {
+    return serverError('get_cart_state_failed', e);
+  }
+});
