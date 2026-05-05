@@ -112,6 +112,8 @@ describe('vapi_call_start', () => {
           messages: Array<{ role: string; content: string }>;
           tools: Array<{ name: string }>;
         };
+        serverMessages?: string[];
+        endCallFunctionEnabled?: boolean;
       };
     }>('vapi_call_start', {
       message: {
@@ -147,6 +149,12 @@ describe('vapi_call_start', () => {
       'lookup_knowledge',
       'end_call',
     ]);
+    // Server-message subscriptions: end-of-call-report MUST be in
+    // here or vapi_call_end never fires and the post-call SMS
+    // dispatch is dead code. Live regression caught May 4 2026.
+    expect(json.assistant.serverMessages).toContain('end-of-call-report');
+    expect(json.assistant.serverMessages).toContain('tool-calls');
+    expect(json.assistant.endCallFunctionEnabled).toBe(true);
   });
 
   it('returns 404 for an unknown destination number', async () => {

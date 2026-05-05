@@ -447,6 +447,18 @@ async function handleAssistantRequest(
       transcriber: TRANSCRIBER_CONFIG,
       endCallFunctionEnabled: true,
       endCallPhrases,
+      // Subscribe to the Vapi server messages we actually handle.
+      // Without this, Vapi defaults to a narrow subset and the
+      // end-of-call-report never reaches our dispatcher — observed
+      // live during M11 ramp on May 4 2026: voice_calls rows had
+      // ended_at=NULL on every dynamic-config call, blocking the
+      // post-call SMS dispatch entirely.
+      serverMessages: [
+        'tool-calls',
+        'end-of-call-report',
+        'status-update',
+        'hang',
+      ],
     },
   });
 }
