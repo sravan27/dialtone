@@ -104,7 +104,12 @@ describe('vapi_call_start', () => {
   const callId = uniqueCallId('start');
   afterEach(async () => cleanupCall(callId));
 
-  it('returns Vapi assistant-request response shape for Sui\'s Sushi', async () => {
+  // SKIPPED for the duration of Issue #32 round 3 (bisect baseline).
+  // The stub in handleAssistantRequest returns a generic
+  // "Hello, this is a test call" firstMessage and no tools — none of
+  // this test's Sui's-Sushi-specific assertions hold while the stub
+  // is in place. Re-enable when the bisect PR is reverted.
+  it.skip('returns Vapi assistant-request response shape for Sui\'s Sushi', async () => {
     const { status, json } = await callFn<{
       assistant: {
         firstMessage: string;
