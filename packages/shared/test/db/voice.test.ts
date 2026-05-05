@@ -157,7 +157,17 @@ describe('vapi_call_start', () => {
     // bundles serverMessages into the assistant response, this test
     // will fail and they'll see the May 5 2026 incident note.
     expect(json.assistant.serverMessages).toBeUndefined();
-    expect(json.assistant.endCallFunctionEnabled).toBe(true);
+    // BISECT (Issue #32): endCallFunctionEnabled, endCallPhrases, and
+    // per-tool messages arrays are temporarily removed to isolate
+    // which field Vapi's runtime validator started rejecting on
+    // production calls. Bare-minimum config below confirms the strip:
+    expect(json.assistant.endCallFunctionEnabled).toBeUndefined();
+    expect((json.assistant as { endCallPhrases?: unknown }).endCallPhrases).toBeUndefined();
+    // wrappedTools should also have NO `messages` array under the bisect.
+    const firstWrappedTool = json.assistant.model.tools[0] as unknown as {
+      messages?: unknown;
+    };
+    expect(firstWrappedTool.messages).toBeUndefined();
   });
 
   it('returns 404 for an unknown destination number', async () => {
