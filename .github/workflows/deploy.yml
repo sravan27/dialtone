@@ -78,13 +78,21 @@ jobs:
       env: ${{ steps.resolve.outputs.env }}
       sentry_environment: ${{ steps.resolve.outputs.sentry_environment }}
     steps:
+      # Workflow inputs and refs are read into env vars, then dereferenced
+      # inside shell — never interpolated directly into a `run:` block.
+      # Prevents bash injection through free-text inputs (same discipline
+      # as migrate.yml).
       - name: Resolve environment
         id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENV: ${{ github.event.inputs.environment }}
+          GIT_REF: ${{ github.ref }}
+          WORKFLOW_RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            INPUT_ENV="${{ github.event.inputs.environment }}"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             if [[ "$INPUT_ENV" == "auto" || -z "$INPUT_ENV" ]]; then
-              if [[ "${{ github.ref }}" == "refs/heads/prod" ]]; then
+              if [[ "$GIT_REF" == "refs/heads/prod" ]]; then
                 ENV="production"
               else
                 ENV="staging"
@@ -94,8 +102,7 @@ jobs:
             fi
           else
             # workflow_run — branch is on the upstream workflow's head_branch
-            BRANCH="${{ github.event.workflow_run.head_branch }}"
-            if [[ "$BRANCH" == "prod" ]]; then
+            if [[ "$WORKFLOW_RUN_BRANCH" == "prod" ]]; then
               ENV="production"
             else
               ENV="staging"
@@ -104,6 +111,34 @@ jobs:
           echo "env=$ENV" >> "$GITHUB_OUTPUT"
           echo "sentry_environment=$ENV" >> "$GITHUB_OUTPUT"
           echo "Deploy gate passed — target env: $ENV"
+
+      # Fail loud if the resolved env's required secrets are empty.
+      # Without this, the `condition && a || b` pattern in downstream
+      # build/deploy steps would silently fall through to staging when
+      # a prod secret is missing or misnamed — meaning a "production"
+      # deploy could bake the staging Supabase URL into the prod bundle
+      # with no error (Greptile P1 on PR #36).
+      - name: Verify env-specific secrets are populated
+        env:
+          ENV: ${{ steps.resolve.outputs.env }}
+          PROD_SUPABASE_URL: ${{ secrets.PROD_VITE_SUPABASE_URL }}
+          PROD_SUPABASE_ANON_KEY: ${{ secrets.PROD_VITE_SUPABASE_ANON_KEY }}
+          PROD_PROJECT_REF: ${{ secrets.PROD_SUPABASE_PROJECT_REF }}
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_VITE_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_VITE_SUPABASE_ANON_KEY }}
+          STAGING_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
+        run: |
+          fail() { echo "::error::$1 is empty — refusing to deploy to $ENV with a missing secret"; exit 1; }
+          if [[ "$ENV" == "production" ]]; then
+            [[ -n "$PROD_SUPABASE_URL"      ]] || fail "PROD_VITE_SUPABASE_URL"
+            [[ -n "$PROD_SUPABASE_ANON_KEY" ]] || fail "PROD_VITE_SUPABASE_ANON_KEY"
+            [[ -n "$PROD_PROJECT_REF"       ]] || fail "PROD_SUPABASE_PROJECT_REF"
+          else
+            [[ -n "$STAGING_SUPABASE_URL"      ]] || fail "STAGING_VITE_SUPABASE_URL"
+            [[ -n "$STAGING_SUPABASE_ANON_KEY" ]] || fail "STAGING_VITE_SUPABASE_ANON_KEY"
+            [[ -n "$STAGING_PROJECT_REF"       ]] || fail "STAGING_SUPABASE_PROJECT_REF"
+          fi
+          echo "All required $ENV secrets are populated."
 
   # -------------------------------------------------------------------------
   # Deploy admin (admin.dialtone.menu | admin-staging.dialtone.menu)
