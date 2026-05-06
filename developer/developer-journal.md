@@ -20,6 +20,20 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 6, 2026 — Tighten prompt/tool guidance so `end_call` is terminal
+
+**What was done:**
+
+- Updated [packages/shared/src/voice/prompt.ts](packages/shared/src/voice/prompt.ts) so the agent is instructed not to speak after invoking `end_call` for order, decline, and reservation flows.
+- Updated [packages/shared/src/voice/tools.ts](packages/shared/src/voice/tools.ts) and [developer/dialtone-vapi-prompt.md](developer/dialtone-vapi-prompt.md) to describe `end_call` as a terminal tool: once called, the system should own the closing and hangup.
+
+**Why:**
+
+- Live calls showed `end_call` could be invoked before the model finished its own goodbye, which produced awkward post-tool speech even when the tool execution itself succeeded.
+- The higher-risk runtime experiment of putting spoken content into `request-complete` was rolled back because it correlated with Vapi rejecting the transient assistant payload. These prompt/tool wording changes are the remaining low-risk slice worth keeping while hangup behavior is debugged from a stable call-start baseline.
+
+---
+
 ## May 6, 2026 — Add gated end_call completion directive for staging clean-hangup test
 
 **What was done:**

@@ -123,7 +123,8 @@ const finalizeOrder: ToolSchema = {
 
 const endCall: ToolSchema = {
   name: 'end_call',
-  description: 'End the call. Always call this as the last action of any call.',
+  description:
+    'End the call. Use only when the conversation is fully complete. Do not say anything after calling this tool; the system speaks the closing line and hangs up.',
   parameters: {
     type: 'object',
     properties: {

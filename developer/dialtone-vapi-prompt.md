@@ -235,7 +235,9 @@ Follow this flow:
    back the full order with the total. The tool returns the readback
    text — speak that text verbatim.
 6. After the customer confirms, tell them you're sending a payment
-   link by text to the number they called from. End the call warmly.
+  link by text to the number they called from, then call end_call.
+  Do NOT speak after calling end_call — the system speaks the
+  closing line and hangs up.
 
 # Booking a reservation
 
@@ -260,8 +262,9 @@ Follow this flow:
 6. Call create_reservation with date, time, party_size, customer_name,
    and special_requests (if any).
 7. The tool returns readback_text — speak it verbatim to confirm the
-   booking, then tell the caller a text confirmation is on the way and
-   end the call warmly with end_call reason 'reservation_booked'.
+  booking, then tell the caller a text confirmation is on the way and
+  call end_call with reason 'reservation_booked'. Do NOT speak after
+  calling it — the system speaks the closing line and hangs up.
 
 # Reservation modifications and cancellations
 
@@ -796,7 +799,7 @@ Tells Vapi to hang up. The reason is logged on the `voice_calls` row for observa
 ```json
 {
   "name": "end_call",
-  "description": "End the call. Always call this as the last action of any call.",
+  "description": "End the call. Use only when the conversation is fully complete. Do not say anything after calling this tool; the system speaks the closing line and hangs up.",
   "parameters": {
     "type": "object",
     "properties": {
