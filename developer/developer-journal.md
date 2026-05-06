@@ -4,6 +4,42 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 6, 2026 — Add gated end_call completion directive for staging clean-hangup test
+
+**What was done:**
+
+- Updated [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts) to add env toggle `VAPI_ENABLE_END_CALL_REQUEST_COMPLETE`.
+- Default behavior remains unchanged (minimal transient assistant payload, no per-tool `messages`).
+- When the toggle is true, only the wrapped `end_call` tool gets:
+  - `messages: [{ type: 'request-complete', content: '', endCallAfterSpoken: true }]`
+- No other optional transient fields were restored (`endCallFunctionEnabled`, `endCallPhrases`, non-`end_call` tool messages remain omitted).
+
+**Why:**
+
+- Staging call-start reliability currently depends on a minimal transient payload.
+- Clean hangup likely regressed because we removed the `end_call` completion directive during rollback step 2.
+- This toggle isolates a single end-call mechanism for staged live-call testing without reopening the broader optional-field surface that previously triggered "Couldn't get assistant".
+
+---
+
+## May 6, 2026 — Rollback step 2: remove per-tool messages from transient assistant
+
+**What was done:**
+
+- Removed per-tool `messages` arrays from wrapped tools in [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts):
+  - removed `request-response-delayed` filler messages on all tools
+  - removed `request-complete` + `endCallAfterSpoken` message on `end_call`
+- Kept the wrapped custom-tool structure (`type`, `function`, `server`) unchanged.
+- Updated [packages/shared/test/db/voice.test.ts](packages/shared/test/db/voice.test.ts) to assert transient assistant tools do not include `messages`.
+
+**Why:**
+
+- After rollback step 1 (removing top-level `endCallFunctionEnabled` + `endCallPhrases`), staging calls still returned "Couldn't get assistant".
+- Direct calls to the staging function still returned HTTP 200 quickly, so the failure remained consistent with Vapi rejecting optional fields in the transient assistant payload.
+- `messages` under tool definitions is the next optional surface removed for compatibility.
+
+---
+
 ## May 5, 2026 — Narrow transient Vapi assistant payload after staging rejected full restore
 
 **What was done:**
