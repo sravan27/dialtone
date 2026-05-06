@@ -227,7 +227,9 @@ describe('renderPrompt — branching sections', () => {
     // d. final-questions ask before goodbye
     expect(rendered).toContain('Are there any final questions before we wrap up');
     // f. end_call is the LAST action
-    expect(rendered).toContain('never say goodbye without immediately calling');
+    expect(rendered).toContain('This is the LAST');
+    expect(rendered).toContain('action. Do NOT speak after calling end_call');
+    expect(rendered).toContain('will deliver the closing line and hang up');
   });
 
   it('requires explicit SMS consent before sending the payment link (10DLC)', () => {

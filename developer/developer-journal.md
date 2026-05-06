@@ -4,6 +4,22 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 6, 2026 — Prototype transport-level goodbye + hangup from `end_call`
+
+**What was done:**
+
+- Updated [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts) so the `end_call` tool path now uses Vapi live call control in two steps:
+  1. request `type: "say"` with `content: "Thank you for calling. Goodbye."` and `endCallAfterSpoken: true`
+  2. fall back to `type: "end-call"` only if that goodbye request fails
+- Added focused logging around both the goodbye request and the fallback hangup so live-call debugging can distinguish missing `controlUrl`, rejected goodbye requests, and accepted fallback hangups.
+
+**Why:**
+
+- The first transport-level prototype proved we could terminate the call, but because it immediately posted `type: "end-call"`, there was no closing audio.
+- Moving the goodbye into Vapi's live control plane keeps hangup deterministic while making the closing line system-owned instead of model-owned.
+
+---
+
 ## May 6, 2026 — Add gated end_call completion directive for staging clean-hangup test
 
 **What was done:**
