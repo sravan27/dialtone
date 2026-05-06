@@ -13,6 +13,7 @@ import {
   CALIFORNIA_ROLL_ID,
   SUIS_SUSHI_ID,
   SUIS_SUSHI_LOCATION_ID,
+  SUIS_SUSHI_VOICE_ID,
   serviceClient,
 } from './helpers';
 
@@ -78,6 +79,7 @@ async function cleanupCall(callId: string): Promise<void> {
     .eq('vapi_call_id', callId)
     .maybeSingle();
   if (call?.order_id) {
+    await serviceClient.from('sms_messages').delete().eq('order_id', call.order_id);
     await serviceClient.from('orders').delete().eq('id', call.order_id);
   }
   await serviceClient.from('voice_calls').delete().eq('vapi_call_id', callId);
@@ -112,6 +114,7 @@ describe('vapi_call_start', () => {
           messages: Array<{ role: string; content: string }>;
           tools: Array<{ name: string }>;
         };
+        voice: { provider: string; voiceId: string };
         serverMessages?: string[];
         endCallFunctionEnabled?: boolean;
         endCallPhrases?: string[];
@@ -130,6 +133,8 @@ describe('vapi_call_start', () => {
     expect(status).toBe(200);
     expect(json.assistant.firstMessage).toContain("Sui's Sushi");
     expect(json.assistant.model.messages[0]?.content).toContain("phone assistant for Sui's Sushi");
+  expect(json.assistant.voice.provider).toBe('11labs');
+  expect(json.assistant.voice.voiceId).toBe(SUIS_SUSHI_VOICE_ID);
     // Tools are now wrapped per Vapi's custom-tool spec:
     //   { type: "function", function: { name, description, parameters }, server: {...} }
     // so the name lives at `.function.name`, not the legacy flat `.name`.
@@ -336,6 +341,7 @@ describe('vapi_get_menu', () => {
     const names = json.menu.categories.map((c) => c.name);
     expect(names).toContain('Sushi Rolls');
     expect(names).toContain('Drinks');
+    expect(names).toContain('Kids Menu');
   });
 
   it('filters to a single category case-insensitively', async () => {
@@ -344,6 +350,16 @@ describe('vapi_get_menu', () => {
     }>('vapi_get_menu', { call_id: callId, arguments: { category: 'sushi rolls' } });
     expect(json.menu.categories).toHaveLength(1);
     expect(json.menu.categories[0]?.items.find((i) => i.name === 'California Roll')).toBeTruthy();
+  });
+
+  it('returns kids menu items when the category is requested', async () => {
+    const { json } = await callFn<{
+      menu: { categories: Array<{ name: string; items: Array<{ name: string }> }> };
+    }>('vapi_get_menu', { call_id: callId, arguments: { category: 'kids menu' } });
+    expect(json.menu.categories).toHaveLength(1);
+    expect(json.menu.categories[0]?.name).toBe('Kids Menu');
+    expect(json.menu.categories[0]?.items.find((i) => i.name === 'Chicken Teriyaki Bowl')).toBeTruthy();
+    expect(json.menu.categories[0]?.items.find((i) => i.name === 'Cucumber Roll')).toBeTruthy();
   });
 
   it('includes modifier groups on California Roll', async () => {
@@ -356,6 +372,10 @@ describe('vapi_get_menu', () => {
     }>('vapi_get_menu', { call_id: callId, arguments: { category: 'Sushi Rolls' } });
     const roll = json.menu.categories[0]?.items.find((i) => i.id === CALIFORNIA_ROLL_ID);
     expect(roll?.modifier_groups.map((g) => g.name)).toEqual(['Rice preference', 'Sauce drizzle']);
+    expect(roll?.modifier_groups.find((g) => g.name === 'Rice preference')?.options.map((o) => o.name)).toEqual([
+      'White rice',
+      'Brown rice',
+    ]);
   });
 });
 
@@ -574,6 +594,23 @@ describe('vapi_call_end', () => {
   const callId = uniqueCallId('end');
   afterEach(async () => cleanupCall(callId));
 
+  async function addCaliforniaRoll(quantity: number): Promise<void> {
+    const { data: options } = await serviceClient
+      .from('modifier_options')
+      .select('id, name')
+      .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+    const whiteRiceId = options!.find((o) => o.name === 'White rice')!.id;
+    const { status, json } = await callFn<{ status: string }>('vapi_add_item', {
+      call_id: callId,
+      arguments: {
+        menu_item_id: CALIFORNIA_ROLL_ID,
+        quantity,
+        modifiers: [{ modifier_option_id: whiteRiceId }],
+      },
+    });
+    if (status !== 200 || json.status !== 'ok') throw new Error(`add_item failed: ${JSON.stringify(json)}`);
+  }
+
   it('patches voice_calls with duration, transcript, and reason', async () => {
     await startCall(callId);
     const { json } = await callFn<{ status: string }>('vapi_call_end', {
@@ -593,6 +630,45 @@ describe('vapi_call_end', () => {
     expect(data?.duration_seconds).toBe(142);
     expect(data?.cost_cents).toBe(12);
     expect(data?.ended_at).toBeTruthy();
+  });
+
+  it('dispatches the payment-link SMS when an order is finalized and the call ends as order_placed', async () => {
+    await startCall(callId);
+    await addCaliforniaRoll(1);
+
+    const { json: finalized } = await callFn<{
+      status: string;
+      order_id: string;
+      payment_link_url: string;
+    }>('vapi_finalize_order', {
+      call_id: callId,
+      arguments: { fulfillment: 'pickup', customer_name: 'Test Caller' },
+    });
+    expect(finalized.status).toBe('ok');
+
+    const { json } = await callFn<{
+      status: string;
+      sms_dispatched: { mode: 'live' | 'mock'; purpose: string } | null;
+    }>('vapi_call_end', {
+      call_id: callId,
+      ended_reason: 'order_placed',
+    });
+    expect(json.status).toBe('ok');
+    expect(json.sms_dispatched?.purpose).toBe('payment_link');
+    expect(json.sms_dispatched?.mode).toBe('mock');
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, to_number, body, twilio_status')
+      .eq('order_id', finalized.order_id)
+      .eq('purpose', 'payment_link')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+    expect(sms?.purpose).toBe('payment_link');
+    expect(sms?.to_number).toBe('+15555550000');
+    expect(sms?.body).toContain(finalized.payment_link_url);
+    expect(sms?.twilio_status).toBe('queued');
   });
 
   it('returns 404 for an unknown call_id', async () => {

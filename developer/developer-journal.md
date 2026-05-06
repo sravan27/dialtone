@@ -4,6 +4,47 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 6, 2026 — Fix PR #56 Full Lane failures after Kids Menu backfill
+
+**What was done:**
+
+- Updated [packages/shared/test/db/smoke.test.ts](packages/shared/test/db/smoke.test.ts) to reflect the intentional `Kids Menu` category addition:
+  - category count assertion from `7` to `8`
+  - sort-order tail assertion now expects `Kids Menu` as the last category.
+- Updated [packages/shared/test/db/rls.test.ts](packages/shared/test/db/rls.test.ts) own-tenant menu-category count assertion from `7` to `8`.
+- Hardened [packages/shared/test/db/reservations.test.ts](packages/shared/test/db/reservations.test.ts) alternative-slot scenario by creating the blocker reservation through `vapi_create_reservation` (same date/time parsing path as the availability check), replacing direct SQL insert with `requested_for = slot.iso`.
+
+**Why:**
+
+- PR #56 Full Lane was failing because two tests still encoded pre-migration assumptions (`7` categories).
+- While validating the Full Lane locally, the known reservation alternatives test showed timing/parse drift risk; switching that blocker setup to the same Edge-function path removes conversion mismatch and stabilizes CI behavior.
+
+**Validation:**
+
+- `pnpm vitest run packages/shared/test/db/smoke.test.ts packages/shared/test/db/rls.test.ts --config vitest.integration.config.ts` passes.
+- `pnpm vitest run packages/shared/test/db/reservations.test.ts --config vitest.integration.config.ts` passes.
+- `pnpm test:integration` passes (`113/113`).
+
+---
+
+## May 6, 2026 — Backfill Sui's Sushi kids menu + California Roll rice options
+
+**What was done:**
+
+- Added [supabase/migrations/0015_m11_suis_menu_backfill.sql](supabase/migrations/0015_m11_suis_menu_backfill.sql) to backfill production-facing data for Sui's Sushi:
+  - pins `restaurants.voice_id` to `bV3civijDnnLVEWjz09W`
+  - creates a real `Kids Menu` category with `Chicken Teriyaki Bowl` and `Cucumber Roll`
+  - repairs the California Roll `Rice preference` modifier group so `White rice` and `Brown rice` are present and active
+- Updated [supabase/seed.sql](supabase/seed.sql) to keep local/dev data aligned with the same kids-menu additions.
+- Expanded [packages/shared/test/db/voice.test.ts](packages/shared/test/db/voice.test.ts) so `get_menu` now asserts the kids menu is present and California Roll exposes both rice options.
+
+**Why:**
+
+- Live-call testing surfaced a real product gap: the voice agent could talk about a kids menu from the knowledge base, but the menu data did not actually contain a `Kids Menu` category to order from.
+- California Roll rice choices already existed in local seed data, but the production-facing backfill needs to enforce that data explicitly rather than assuming every environment was seeded identically.
+
+---
+
 ## May 6, 2026 — Prototype transport-level goodbye + hangup from `end_call`
 
 **What was done:**

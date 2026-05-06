@@ -53,7 +53,7 @@ describe('RLS — own-tenant read allowed', () => {
       .eq('restaurant_id', SUIS_SUSHI_ID);
 
     expect(error).toBeNull();
-    expect(data!.length).toBe(7);
+    expect(data!.length).toBe(8);
   });
 
   it("Sui's Sushi staff can read menu items for their restaurant", async () => {
