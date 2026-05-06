@@ -150,10 +150,15 @@ Deno.serve(async (req) => {
         deepReadString(envelope as Record<string, unknown>, ['message', 'phoneNumber', 'number']),
         deepReadString(call, ['phoneNumber', 'number']),
         deepReadString(envelope as Record<string, unknown>, ['phoneNumber', 'number']),
+        deepReadString(envelope as Record<string, unknown>, ['message', 'phoneNumber']),
+        deepReadString(call, ['phoneNumber']),
+        deepReadString(envelope as Record<string, unknown>, ['phoneNumber']),
       );
 
       if (!callId || !callerPhone || !destinationPhone) {
-        return badRequest('assistant-request is missing call.id, customer.number, or phoneNumber.number');
+        return badRequest(
+          'assistant-request is missing call.id, customer.number, or destination phone (phoneNumber.number or phoneNumber string)',
+        );
       }
 
       return await handleAssistantRequest(callId, callerPhone, destinationPhone, true);
