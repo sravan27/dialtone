@@ -100,7 +100,7 @@ describe("Seed data — Sui's Sushi", () => {
     expect(sun?.close_time).toBe('21:30:00');
   });
 
-  it('has exactly 7 menu categories in sort order', async () => {
+  it('has exactly 8 menu categories in sort order', async () => {
     const { data, error } = await serviceClient
       .from('menu_categories')
       .select('name, sort_order')
@@ -108,9 +108,9 @@ describe("Seed data — Sui's Sushi", () => {
       .order('sort_order');
 
     expect(error).toBeNull();
-    expect(data).toHaveLength(7);
+    expect(data).toHaveLength(8);
     expect(data![0].name).toBe('Appetizers');
-    expect(data![6].name).toBe('Desserts');
+    expect(data![7].name).toBe('Kids Menu');
   });
 
   it('has at least 20 active menu items', async () => {
