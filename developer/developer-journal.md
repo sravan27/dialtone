@@ -4,6 +4,24 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 6, 2026 — Backfill Sui's Sushi kids menu + California Roll rice options
+
+**What was done:**
+
+- Added [supabase/migrations/0015_m11_suis_menu_backfill.sql](supabase/migrations/0015_m11_suis_menu_backfill.sql) to backfill production-facing data for Sui's Sushi:
+  - pins `restaurants.voice_id` to `bV3civijDnnLVEWjz09W`
+  - creates a real `Kids Menu` category with `Chicken Teriyaki Bowl` and `Cucumber Roll`
+  - repairs the California Roll `Rice preference` modifier group so `White rice` and `Brown rice` are present and active
+- Updated [supabase/seed.sql](supabase/seed.sql) to keep local/dev data aligned with the same kids-menu additions.
+- Expanded [packages/shared/test/db/voice.test.ts](packages/shared/test/db/voice.test.ts) so `get_menu` now asserts the kids menu is present and California Roll exposes both rice options.
+
+**Why:**
+
+- Live-call testing surfaced a real product gap: the voice agent could talk about a kids menu from the knowledge base, but the menu data did not actually contain a `Kids Menu` category to order from.
+- California Roll rice choices already existed in local seed data, but the production-facing backfill needs to enforce that data explicitly rather than assuming every environment was seeded identically.
+
+---
+
 ## May 6, 2026 — Prototype transport-level goodbye + hangup from `end_call`
 
 **What was done:**
