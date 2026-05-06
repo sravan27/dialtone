@@ -37,13 +37,31 @@ export async function lookupRestaurantByDestination(
   client: SupabaseClient<Database>,
   destinationPhone: string,
 ): Promise<RestaurantLookup | null> {
-  const { data: restaurant, error: rErr } = await client
+  const normalizedDestination = normalizeUsE164ish(destinationPhone);
+  const lookupCandidates = phoneLookupCandidates(destinationPhone);
+  if (!normalizedDestination || lookupCandidates.length === 0) return null;
+
+  const { data: restaurants, error: rErr } = await client
     .from('restaurants')
-    .select('id, name, timezone, voice_agent_tone, voice_agent_greeting, voice_agent_name, voice_id')
-    .eq('phone_number', destinationPhone)
-    .eq('is_active', true)
-    .maybeSingle();
+    .select('id, name, timezone, voice_agent_tone, voice_agent_greeting, voice_agent_name, voice_id, phone_number')
+    .in('phone_number', lookupCandidates)
+    .eq('is_active', true);
   if (rErr) throw rErr;
+  const matches = (restaurants ?? []).filter((row) => {
+    const candidate = normalizeUsE164ish(row.phone_number ?? '');
+    return candidate === normalizedDestination;
+  });
+  if (matches.length > 1) {
+    console.warn(
+      '[context] multiple restaurants matched destination phone after normalization',
+      JSON.stringify({
+        destination_phone: destinationPhone,
+        normalized_destination: normalizedDestination,
+        restaurant_ids: matches.map((row) => row.id),
+      }),
+    );
+  }
+  const restaurant = matches[0] ?? null;
   if (!restaurant) return null;
 
   const { data: location, error: lErr } = await client
@@ -75,6 +93,34 @@ export async function lookupRestaurantByDestination(
     delivery_minimum_cents: location.delivery_minimum_cents,
     tax_rate_bps: location.tax_rate_bps,
   };
+}
+
+function normalizeUsE164ish(input: string): string | null {
+  const digits = input.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) {
+    return `+${digits}`;
+  }
+  if (digits.length === 10) {
+    return `+1${digits}`;
+  }
+  if (input.startsWith('+') && digits.length >= 8) {
+    return `+${digits}`;
+  }
+  return null;
+}
+
+function phoneLookupCandidates(input: string): string[] {
+  const digits = input.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) {
+    return Array.from(new Set([`+${digits}`, digits, digits.slice(1)]));
+  }
+  if (digits.length === 10) {
+    return Array.from(new Set([`+1${digits}`, `1${digits}`, digits]));
+  }
+  if (input.startsWith('+') && digits.length >= 8) {
+    return Array.from(new Set([`+${digits}`, digits]));
+  }
+  return [];
 }
 
 export interface CustomerLookup {

@@ -149,10 +149,15 @@ Deno.serve(async (req) => {
         deepReadString(envelope as Record<string, unknown>, ['message', 'phoneNumber', 'number']),
         deepReadString(call, ['phoneNumber', 'number']),
         deepReadString(envelope as Record<string, unknown>, ['phoneNumber', 'number']),
+        deepReadString(envelope as Record<string, unknown>, ['message', 'phoneNumber']),
+        deepReadString(call, ['phoneNumber']),
+        deepReadString(envelope as Record<string, unknown>, ['phoneNumber']),
       );
 
       if (!callId || !callerPhone || !destinationPhone) {
-        return badRequest('assistant-request is missing call.id, customer.number, or phoneNumber.number');
+        return badRequest(
+          'assistant-request is missing call.id, customer.number, or destination phone (phoneNumber.number or phoneNumber string)',
+        );
       }
 
       return await handleAssistantRequest(callId, callerPhone, destinationPhone, true);
@@ -257,6 +262,52 @@ const TRANSCRIBER_CONFIG = {
   language: 'en',
 } as const;
 
+function envFlagEnabled(name: string): boolean {
+  const raw = Deno.env.get(name);
+  if (!raw) return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+}
+
+async function requestVapiCallControl(
+  call: Record<string, unknown>,
+  body: Record<string, unknown>,
+): Promise<{ requested: boolean; status: 'ok' | 'error'; detail?: string }> {
+  const controlUrl = deepReadString(call, ['monitor', 'controlUrl']);
+  if (!controlUrl) {
+    return {
+      requested: false,
+      status: 'error',
+      detail: 'call.monitor.controlUrl missing from tool-calls payload',
+    };
+  }
+
+  try {
+    const response = await fetch(controlUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (!response.ok) {
+      return {
+        requested: true,
+        status: 'error',
+        detail: `controlUrl returned HTTP ${response.status}`,
+      };
+    }
+
+    return { requested: true, status: 'ok' };
+  } catch (e) {
+    return {
+      requested: true,
+      status: 'error',
+      detail: e instanceof Error ? e.message : 'transport control request failed',
+    };
+  }
+}
+
 async function handleAssistantRequest(
   callId: string,
   callerPhone: string,
@@ -350,82 +401,32 @@ async function handleAssistantRequest(
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   if (!supabaseUrl) throw new Error('SUPABASE_URL is required to build the dispatcher URL');
   const dispatcherUrl = `${supabaseUrl}/functions/v1/vapi_call_start`;
-  // `request-response-delayed` fires ONLY when the tool's response
-  // is taking longer than timingMilliseconds — it does not fire on
-  // every tool call. Lets us cover the "long silence during retrieval"
-  // case (e.g. lookup_knowledge embedding latency, get_menu cold-cache)
-  // without the LLM generating filler phrases on fast tool calls. See
-  // the "no filler phrases" rule in the system prompt — that rule
-  // governs the LLM; this one governs the Vapi runtime.
-  const toolDelayMessages = [
-    {
-      type: 'request-response-delayed' as const,
-      content: 'Just a second.',
-      timingMilliseconds: 3000,
-    },
-  ];
+  const includeEndCallRequestComplete = envFlagEnabled('VAPI_ENABLE_END_CALL_REQUEST_COMPLETE');
   const wrappedTools = tools.map((t) => {
-    // The `end_call` tool needs special handling on two fronts:
-    //   1. Skip the "Just a second" tool-wait filler — the LLM has
-    //      already said goodbye and a filler firing after produces
-    //      "...thank you, goodbye." → "Just a second." which sounds
-    //      broken.
-    //   2. Set `endCallAfterSpoken: true` on a `request-complete`
-    //      message so Vapi physically terminates the call after the
-    //      LLM's next utterance. Our handler already returns
-    //      `{ status: 'ok' }` for end_call; without this directive
-    //      Vapi acknowledges the tool but doesn't hang up — leaving
-    //      the call in idle-message limbo.
-    if (t.name === 'end_call') {
+    const wrapped = {
+      type: 'function' as const,
+      function: { name: t.name, description: t.description, parameters: t.parameters },
+      server: { url: dispatcherUrl, timeoutSeconds: 20 },
+    };
+
+    // Experimental staging-only toggle: reintroduce just the end_call
+    // completion directive without restoring other optional transient
+    // fields that recently caused assistant-request rejection.
+    if (includeEndCallRequestComplete && t.name === 'end_call') {
       return {
-        type: 'function' as const,
-        function: { name: t.name, description: t.description, parameters: t.parameters },
-        server: { url: dispatcherUrl, timeoutSeconds: 20 },
+        ...wrapped,
         messages: [
           {
             type: 'request-complete' as const,
-            // Empty content: the LLM has already spoken the goodbye.
-            // We don't want Vapi to inject an extra phrase here.
             content: '',
             endCallAfterSpoken: true,
           },
         ],
       };
     }
-    return {
-      type: 'function' as const,
-      function: { name: t.name, description: t.description, parameters: t.parameters },
-      server: { url: dispatcherUrl, timeoutSeconds: 20 },
-      messages: toolDelayMessages,
-    };
-  });
 
-  // Safety-net call termination phrases. Vapi auto-ends the call
-  // when the assistant speaks one of these — covers the case where
-  // the LLM says goodbye but skips invoking `end_call`. The primary
-  // termination path is still our `end_call` tool (preferred because
-  // it carries the structured `reason` enum for analytics); these
-  // phrases just stop the call from sitting in idle-message limbo
-  // when the LLM forgets the tool call. Substring-matched, so
-  // shorter phrases catch longer variants ("have a great" matches
-  // "have a great day", "have a great evening", etc.).
-  const endCallPhrases = [
-    'have a great',
-    'have a good',
-    'have a wonderful',
-    'have a lovely',
-    'have an awesome',
-    'thanks for calling',
-    'thank you for calling',
-    'enjoy your meal',
-    'enjoy your food',
-    'see you soon',
-    'take care',
-    'goodbye',
-    'good bye',
-    'bye now',
-    'bye for now',
-  ];
+    return wrapped;
+  });
 
   return jsonResponse({
     assistant: {
@@ -435,9 +436,7 @@ async function handleAssistantRequest(
         model: 'gpt-4o-mini',
         messages: [{ role: 'system', content: prompt }],
         // tools = OpenAI tools API envelope (current Vapi requirement)
-        // functions = flat shape (legacy / fallback for older Vapi configs)
         tools: wrappedTools,
-        functions: tools,
       },
       // Required by Vapi's assistant-request schema when no static
       // assistant is bound to the phone number. Earlier deploys had
@@ -445,8 +444,6 @@ async function handleAssistantRequest(
       // dynamic-only deployments must supply them in this response.
       voice: voiceForRestaurant(restaurant.voice_id, context.tone),
       transcriber: TRANSCRIBER_CONFIG,
-      endCallFunctionEnabled: true,
-      endCallPhrases,
       // NOTE: end-of-call-report subscription lives on the
       // phone-number-level config in the Vapi dashboard (under
       // Phone Numbers → +16296001047 → Server → Server Messages),
@@ -531,13 +528,54 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
       const { id, name, parameters } = extractToolCall(toolCall);
 
       if (name === 'end_call') {
+        const goodbye = await requestVapiCallControl(call, {
+          type: 'say',
+          content: 'Thank you for calling. Goodbye.',
+          endCallAfterSpoken: true,
+        });
+        console.log(
+          '[vapi_call_start] end_call goodbye attempt',
+          JSON.stringify({
+            call_id: callId,
+            requested: goodbye.requested,
+            status: goodbye.status,
+            detail: goodbye.detail ?? null,
+          }),
+        );
+
+        const fallbackHangup =
+          goodbye.status === 'ok' ? null : await requestVapiCallControl(call, { type: 'end-call' });
+
+        if (fallbackHangup) {
+          console.log(
+            '[vapi_call_start] end_call fallback hangup attempt',
+            JSON.stringify({
+              call_id: callId,
+              requested: fallbackHangup.requested,
+              status: fallbackHangup.status,
+              detail: fallbackHangup.detail ?? null,
+            }),
+          );
+        }
+
+        const finalStatus =
+          goodbye.status === 'ok' || fallbackHangup?.status === 'ok' ? 'ok' : 'error';
+
         return {
           name,
           toolCallId: id,
           result: JSON.stringify({
-            status: 'ok',
-            message: 'end_call acknowledged; waiting for end-of-call-report event',
+            status: finalStatus,
+            message:
+              goodbye.status === 'ok'
+                ? 'end_call acknowledged; goodbye requested and call will end after spoken audio finishes'
+                : fallbackHangup?.status === 'ok'
+                  ? 'end_call acknowledged; goodbye request failed so immediate hangup was requested'
+                  : 'end_call acknowledged but goodbye and fallback hangup requests both failed',
             reason: parameters['reason'] ?? 'other',
+            goodbye_requested: goodbye.requested,
+            fallback_hangup_requested: fallbackHangup?.requested ?? false,
+            detail: goodbye.detail ?? fallbackHangup?.detail,
           }),
         };
       }

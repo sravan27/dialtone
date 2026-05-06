@@ -114,6 +114,7 @@ describe('vapi_call_start', () => {
         };
         serverMessages?: string[];
         endCallFunctionEnabled?: boolean;
+        endCallPhrases?: string[];
       };
     }>('vapi_call_start', {
       message: {
@@ -157,7 +158,12 @@ describe('vapi_call_start', () => {
     // bundles serverMessages into the assistant response, this test
     // will fail and they'll see the May 5 2026 incident note.
     expect(json.assistant.serverMessages).toBeUndefined();
-    expect(json.assistant.endCallFunctionEnabled).toBe(true);
+    // The live staging path accepts the transient assistant only when
+    // we omit the optional top-level endCall* fields. Call teardown is
+    // now handled during tool execution via Vapi live call control,
+    // not via top-level assistant endCall* config.
+    expect(json.assistant.endCallFunctionEnabled).toBeUndefined();
+    expect(json.assistant.endCallPhrases).toBeUndefined();
   });
 
   it('returns 404 for an unknown destination number', async () => {
