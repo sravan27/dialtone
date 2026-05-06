@@ -160,8 +160,8 @@ describe('vapi_call_start', () => {
     expect(json.assistant.serverMessages).toBeUndefined();
     // The live staging path accepts the transient assistant only when
     // we omit the optional top-level endCall* fields. Call teardown is
-    // still handled explicitly by the wrapped `end_call` tool via its
-    // request-complete message + endCallAfterSpoken directive.
+    // now handled during tool execution via Vapi live call control,
+    // not via top-level assistant endCall* config.
     expect(json.assistant.endCallFunctionEnabled).toBeUndefined();
     expect(json.assistant.endCallPhrases).toBeUndefined();
   });

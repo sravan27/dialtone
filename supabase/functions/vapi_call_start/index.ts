@@ -269,6 +269,45 @@ function envFlagEnabled(name: string): boolean {
   return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
 }
 
+async function requestVapiCallControl(
+  call: Record<string, unknown>,
+  body: Record<string, unknown>,
+): Promise<{ requested: boolean; status: 'ok' | 'error'; detail?: string }> {
+  const controlUrl = deepReadString(call, ['monitor', 'controlUrl']);
+  if (!controlUrl) {
+    return {
+      requested: false,
+      status: 'error',
+      detail: 'call.monitor.controlUrl missing from tool-calls payload',
+    };
+  }
+
+  try {
+    const response = await fetch(controlUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (!response.ok) {
+      return {
+        requested: true,
+        status: 'error',
+        detail: `controlUrl returned HTTP ${response.status}`,
+      };
+    }
+
+    return { requested: true, status: 'ok' };
+  } catch (e) {
+    return {
+      requested: true,
+      status: 'error',
+      detail: e instanceof Error ? e.message : 'transport control request failed',
+    };
+  }
+}
+
 async function handleAssistantRequest(
   callId: string,
   callerPhone: string,
@@ -489,13 +528,54 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
       const { id, name, parameters } = extractToolCall(toolCall);
 
       if (name === 'end_call') {
+        const goodbye = await requestVapiCallControl(call, {
+          type: 'say',
+          content: 'Thank you for calling. Goodbye.',
+          endCallAfterSpoken: true,
+        });
+        console.log(
+          '[vapi_call_start] end_call goodbye attempt',
+          JSON.stringify({
+            call_id: callId,
+            requested: goodbye.requested,
+            status: goodbye.status,
+            detail: goodbye.detail ?? null,
+          }),
+        );
+
+        const fallbackHangup =
+          goodbye.status === 'ok' ? null : await requestVapiCallControl(call, { type: 'end-call' });
+
+        if (fallbackHangup) {
+          console.log(
+            '[vapi_call_start] end_call fallback hangup attempt',
+            JSON.stringify({
+              call_id: callId,
+              requested: fallbackHangup.requested,
+              status: fallbackHangup.status,
+              detail: fallbackHangup.detail ?? null,
+            }),
+          );
+        }
+
+        const finalStatus =
+          goodbye.status === 'ok' || fallbackHangup?.status === 'ok' ? 'ok' : 'error';
+
         return {
           name,
           toolCallId: id,
           result: JSON.stringify({
-            status: 'ok',
-            message: 'end_call acknowledged; waiting for end-of-call-report event',
+            status: finalStatus,
+            message:
+              goodbye.status === 'ok'
+                ? 'end_call acknowledged; goodbye requested and call will end after spoken audio finishes'
+                : fallbackHangup?.status === 'ok'
+                  ? 'end_call acknowledged; goodbye request failed so immediate hangup was requested'
+                  : 'end_call acknowledged but goodbye and fallback hangup requests both failed',
             reason: parameters['reason'] ?? 'other',
+            goodbye_requested: goodbye.requested,
+            fallback_hangup_requested: fallbackHangup?.requested ?? false,
+            detail: goodbye.detail ?? fallbackHangup?.detail,
           }),
         };
       }
