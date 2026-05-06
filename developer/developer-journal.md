@@ -4,52 +4,6 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
-## May 6, 2026 — Prototype transport-level goodbye + hangup from `end_call`
-
-**What was done:**
-
-- Updated [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts) so the `end_call` tool path now uses Vapi live call control in two steps:
-  1. request `type: "say"` with `content: "Thank you for calling. Goodbye."` and `endCallAfterSpoken: true`
-  2. fall back to `type: "end-call"` only if that goodbye request fails
-- Added focused logging around both the goodbye request and the fallback hangup so live-call debugging can distinguish missing `controlUrl`, rejected goodbye requests, and accepted fallback hangups.
-
-**Why:**
-
-- The first transport-level prototype proved we could terminate the call, but because it immediately posted `type: "end-call"`, there was no closing audio.
-- Moving the goodbye into Vapi's live control plane keeps hangup deterministic while making the closing line system-owned instead of model-owned.
-
----
-
-## May 6, 2026 — Root cause of "Couldn't get Assistant": manual deploy dropped `--no-verify-jwt`
-
-**What was done:**
-
-- Compared the broken manual production deploy path against [.github/workflows/deploy.yml](.github/workflows/deploy.yml) and confirmed CI deploys `vapi_call_start` with `--no-verify-jwt`.
-- Redeployed [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts) with `pnpm supabase functions deploy vapi_call_start --project-ref mxhyvvgjtqllohpvrwon --no-verify-jwt`.
-- Verified the production endpoint once again returned a valid unauthenticated `assistant-request` response for the live DID instead of auth failures.
-- Added a repo-level guardrail note in [AGENTS.md](AGENTS.md) so future manual deploys keep parity with CI.
-
-**Why:**
-
-- The persistent Vapi-side "Couldn't get Assistant" error turned out not to be a prompt/config regression at all: manual redeploys had re-enabled JWT verification on `vapi_call_start`, but Vapi's phone-number webhook does not present a Supabase JWT.
-- That failure mode is easy to misread as a transient-assistant payload rejection because the symptom from Vapi is the same generic assistant-fetch error. The discriminating check is an unauthenticated POST directly to the function URL.
-
----
-
-## May 6, 2026 — Tighten prompt/tool guidance so `end_call` is terminal
-
-**What was done:**
-
-- Updated [packages/shared/src/voice/prompt.ts](packages/shared/src/voice/prompt.ts) so the agent is instructed not to speak after invoking `end_call` for order, decline, and reservation flows.
-- Updated [packages/shared/src/voice/tools.ts](packages/shared/src/voice/tools.ts) and [developer/dialtone-vapi-prompt.md](developer/dialtone-vapi-prompt.md) to describe `end_call` as a terminal tool: once called, the system should own the closing and hangup.
-
-**Why:**
-
-- Live calls showed `end_call` could be invoked before the model finished its own goodbye, which produced awkward post-tool speech even when the tool execution itself succeeded.
-- The higher-risk runtime experiment of putting spoken content into `request-complete` was rolled back because it correlated with Vapi rejecting the transient assistant payload. These prompt/tool wording changes are the remaining low-risk slice worth keeping while hangup behavior is debugged from a stable call-start baseline.
-
----
-
 ## May 6, 2026 — Add gated end_call completion directive for staging clean-hangup test
 
 **What was done:**
