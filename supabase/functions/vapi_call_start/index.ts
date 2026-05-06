@@ -262,6 +262,13 @@ const TRANSCRIBER_CONFIG = {
   language: 'en',
 } as const;
 
+function envFlagEnabled(name: string): boolean {
+  const raw = Deno.env.get(name);
+  if (!raw) return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+}
+
 async function handleAssistantRequest(
   callId: string,
   callerPhone: string,
@@ -355,54 +362,31 @@ async function handleAssistantRequest(
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   if (!supabaseUrl) throw new Error('SUPABASE_URL is required to build the dispatcher URL');
   const dispatcherUrl = `${supabaseUrl}/functions/v1/vapi_call_start`;
-  // `request-response-delayed` fires ONLY when the tool's response
-  // is taking longer than timingMilliseconds — it does not fire on
-  // every tool call. Lets us cover the "long silence during retrieval"
-  // case (e.g. lookup_knowledge embedding latency, get_menu cold-cache)
-  // without the LLM generating filler phrases on fast tool calls. See
-  // the "no filler phrases" rule in the system prompt — that rule
-  // governs the LLM; this one governs the Vapi runtime.
-  const toolDelayMessages = [
-    {
-      type: 'request-response-delayed' as const,
-      content: 'Just a second.',
-      timingMilliseconds: 3000,
-    },
-  ];
+  const includeEndCallRequestComplete = envFlagEnabled('VAPI_ENABLE_END_CALL_REQUEST_COMPLETE');
   const wrappedTools = tools.map((t) => {
-    // The `end_call` tool needs special handling on two fronts:
-    //   1. Skip the "Just a second" tool-wait filler — the LLM has
-    //      already said goodbye and a filler firing after produces
-    //      "...thank you, goodbye." → "Just a second." which sounds
-    //      broken.
-    //   2. Set `endCallAfterSpoken: true` on a `request-complete`
-    //      message so Vapi physically terminates the call after the
-    //      LLM's next utterance. Our handler already returns
-    //      `{ status: 'ok' }` for end_call; without this directive
-    //      Vapi acknowledges the tool but doesn't hang up — leaving
-    //      the call in idle-message limbo.
-    if (t.name === 'end_call') {
+    const wrapped = {
+      type: 'function' as const,
+      function: { name: t.name, description: t.description, parameters: t.parameters },
+      server: { url: dispatcherUrl, timeoutSeconds: 20 },
+    };
+
+    // Experimental staging-only toggle: reintroduce just the end_call
+    // completion directive without restoring other optional transient
+    // fields that recently caused assistant-request rejection.
+    if (includeEndCallRequestComplete && t.name === 'end_call') {
       return {
-        type: 'function' as const,
-        function: { name: t.name, description: t.description, parameters: t.parameters },
-        server: { url: dispatcherUrl, timeoutSeconds: 20 },
+        ...wrapped,
         messages: [
           {
             type: 'request-complete' as const,
-            // Empty content: the LLM has already spoken the goodbye.
-            // We don't want Vapi to inject an extra phrase here.
             content: '',
             endCallAfterSpoken: true,
           },
         ],
       };
     }
-    return {
-      type: 'function' as const,
-      function: { name: t.name, description: t.description, parameters: t.parameters },
-      server: { url: dispatcherUrl, timeoutSeconds: 20 },
-      messages: toolDelayMessages,
-    };
+
+    return wrapped;
   });
 
   return jsonResponse({
