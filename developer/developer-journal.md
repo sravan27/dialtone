@@ -4,6 +4,22 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 6, 2026 — Root cause of "Couldn't get Assistant": manual deploy dropped `--no-verify-jwt`
+
+**What was done:**
+
+- Compared the broken manual production deploy path against [.github/workflows/deploy.yml](.github/workflows/deploy.yml) and confirmed CI deploys `vapi_call_start` with `--no-verify-jwt`.
+- Redeployed [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts) with `pnpm supabase functions deploy vapi_call_start --project-ref mxhyvvgjtqllohpvrwon --no-verify-jwt`.
+- Verified the production endpoint once again returned a valid unauthenticated `assistant-request` response for the live DID instead of auth failures.
+- Added a repo-level guardrail note in [AGENTS.md](AGENTS.md) so future manual deploys keep parity with CI.
+
+**Why:**
+
+- The persistent Vapi-side "Couldn't get Assistant" error turned out not to be a prompt/config regression at all: manual redeploys had re-enabled JWT verification on `vapi_call_start`, but Vapi's phone-number webhook does not present a Supabase JWT.
+- That failure mode is easy to misread as a transient-assistant payload rejection because the symptom from Vapi is the same generic assistant-fetch error. The discriminating check is an unauthenticated POST directly to the function URL.
+
+---
+
 ## May 6, 2026 — Add gated end_call completion directive for staging clean-hangup test
 
 **What was done:**
