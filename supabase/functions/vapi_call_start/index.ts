@@ -405,33 +405,6 @@ async function handleAssistantRequest(
     };
   });
 
-  // Safety-net call termination phrases. Vapi auto-ends the call
-  // when the assistant speaks one of these — covers the case where
-  // the LLM says goodbye but skips invoking `end_call`. The primary
-  // termination path is still our `end_call` tool (preferred because
-  // it carries the structured `reason` enum for analytics); these
-  // phrases just stop the call from sitting in idle-message limbo
-  // when the LLM forgets the tool call. Substring-matched, so
-  // shorter phrases catch longer variants ("have a great" matches
-  // "have a great day", "have a great evening", etc.).
-  const endCallPhrases = [
-    'have a great',
-    'have a good',
-    'have a wonderful',
-    'have a lovely',
-    'have an awesome',
-    'thanks for calling',
-    'thank you for calling',
-    'enjoy your meal',
-    'enjoy your food',
-    'see you soon',
-    'take care',
-    'goodbye',
-    'good bye',
-    'bye now',
-    'bye for now',
-  ];
-
   return jsonResponse({
     assistant: {
       firstMessage,
@@ -448,8 +421,6 @@ async function handleAssistantRequest(
       // dynamic-only deployments must supply them in this response.
       voice: voiceForRestaurant(restaurant.voice_id, context.tone),
       transcriber: TRANSCRIBER_CONFIG,
-      endCallFunctionEnabled: true,
-      endCallPhrases,
       // NOTE: end-of-call-report subscription lives on the
       // phone-number-level config in the Vapi dashboard (under
       // Phone Numbers → +16296001047 → Server → Server Messages),

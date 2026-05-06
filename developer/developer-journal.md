@@ -4,6 +4,26 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 5, 2026 — Narrow transient Vapi assistant payload after staging rejected full restore
+
+**What was done:**
+
+- Removed the optional top-level `endCallFunctionEnabled` and `endCallPhrases` fields from the transient `assistant-request` response in [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts).
+- Kept the explicit `end_call` custom tool path intact, including its wrapped `request-complete` message with `endCallAfterSpoken: true`, so orderly hangup still happens when the model invokes the tool.
+- Updated the integration assertion in [packages/shared/test/db/voice.test.ts](packages/shared/test/db/voice.test.ts) to lock in the narrowed contract: no `serverMessages`, no top-level `endCall*` fields.
+
+**Why:**
+
+- Staging still said "Couldn't get assistant" after the merged restore deployed.
+- Direct probes against the live staging Edge Function returned `200` with a full assistant payload in about 1.3 seconds, which ruled out routing, destination-number lookup, and the `assistant-request` 7.5-second timeout budget.
+- That leaves Vapi rejecting part of the returned transient assistant object. The cheapest rollback surface was the two optional top-level `endCall*` fields because the documented `assistant-request` example shows a minimal assistant object, while our explicit `end_call` tool remains sufficient for graceful teardown.
+
+**Validation:**
+
+- Live staging probe to `https://mxhyvvgjtqllohpvrwon.supabase.co/functions/v1/vapi_call_start` returned `http_code=200` in `time_total=1.288419` with the expected Sui's Sushi prompt + wrapped tools.
+
+---
+
 ## May 5, 2026 — Restore full Vapi assistant config after bisect rounds
 
 **What was done:**
