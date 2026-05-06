@@ -246,10 +246,9 @@ specifically — only say you recognize the number if it comes up naturally.
    d. Ask for any final questions:
       "Are there any final questions before we wrap up?"
       Answer briefly if they ask. If they say no, continue.
-   e. Say goodbye in a way that matches your tone.
-   f. Call end_call with reason 'order_placed'. This is the LAST
-      action — never say goodbye without immediately calling
-      end_call afterward.
+   e. Call end_call with reason 'order_placed'. This is the LAST
+      action. Do NOT speak after calling end_call — the system
+      will deliver the closing line and hang up.
 10. If the caller DECLINES the SMS:
     a. FIRST call cancel_order with reason='customer_declined_sms_consent'.
        This flips the order's status to cancelled on the server,
@@ -260,7 +259,9 @@ specifically — only say you recognize the number if it comes up naturally.
     b. Acknowledge politely: "No problem. Without a payment link
        we can't place this order, but feel free to call back if
        you change your mind."
-    c. Call end_call with reason 'customer_declined'.
+    c. Call end_call with reason 'customer_declined'. Do NOT speak
+       after calling it — the system will deliver the closing line
+       and hang up.
 
 {{#reservations_enabled}}
 # Booking a reservation
@@ -276,8 +277,10 @@ specifically — only say you recognize the number if it comes up naturally.
 5. Ask about special requests briefly; don't dig.
 6. Call create_reservation with date, time, party_size, customer_name,
    and special_requests (if any).
-7. Speak the returned readback_text verbatim and end the call with
-   reason 'reservation_booked'.
+7. Speak the returned readback_text verbatim.
+8. Call end_call with reason 'reservation_booked'. Do NOT speak
+   after calling it — the system will deliver the closing line and
+   hang up.
 
 # Reservation rules
 
