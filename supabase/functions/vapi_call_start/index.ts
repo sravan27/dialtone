@@ -14,16 +14,15 @@
 
 import { z } from 'zod';
 
-// BISECT (Issue #32 round 3): the prompt rendering, tool selection,
-// and customer lookup imports are removed because the stub in this
-// PR doesn't render dynamic per-restaurant content. `git revert` of
-// this PR restores the full set:
-//   renderGreeting, renderPrompt
-//   selectTools
-//   lookupCustomer
+import { renderGreeting, renderPrompt } from '../../../packages/shared/src/voice/prompt.ts';
+import { selectTools } from '../../../packages/shared/src/voice/tools.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
-import { lookupRestaurantByDestination } from '../_shared/context.ts';
+import {
+  buildPromptContext,
+  lookupCustomer,
+  lookupRestaurantByDestination,
+} from '../_shared/context.ts';
 import { toJson } from '../_shared/call-state.ts';
 
 interface VapiToolCall {
@@ -242,7 +241,6 @@ function voiceForTone(tone: string): { provider: string; voiceId: string } {
  * either way for v1 — see migration 0013_restaurant_voice_id.sql for
  * the rationale on a single-provider design.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- bisect baseline (Issue #32 round 3); restored on revert
 function voiceForRestaurant(
   voiceId: string | null,
   tone: string,
@@ -258,7 +256,6 @@ function voiceForRestaurant(
  * 99%+ of US restaurant voice traffic; revisit when we onboard a
  * non-English market or a region with strong regional accents.
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- bisect baseline (Issue #32 round 3); restored on revert
 const TRANSCRIBER_CONFIG = {
   provider: 'deepgram',
   model: 'nova-2',
@@ -271,36 +268,38 @@ async function handleAssistantRequest(
   destinationPhone: string,
   vapiShape: boolean,
 ): Promise<Response> {
-  // ===================================================================
-  // BISECT BASELINE (Issue #32 round 3, May 5 2026) — DEBUG ONLY
-  // ===================================================================
-  // Round 1 (PR #41) — strip endCall* fields + per-tool messages
-  //   → STILL "Couldn't get assistant"
-  // Round 2 (PR #42) — strip legacy `functions: tools` field
-  //   → STILL "Couldn't get assistant"
-  //
-  // Reversing course. Establish a known-MINIMUM that Vapi's docs say
-  // should accept (firstMessage + model + voice, no tools, no
-  // transcriber, no DB lookups, no prompt rendering). If staging
-  // connects to this stub, we know the breaking field is in the
-  // layers above and can build up one field at a time. If Vapi
-  // rejects even this stub, the issue is structural (response shape
-  // / phone-number-level config / HTTP transport) and needs a
-  // different debug path entirely.
-  //
-  // This whole early-return block reverts cleanly when bisect is done.
-  // ===================================================================
-
-  // Preserve voice_calls upsert + restaurant lookup so dependent
-  // integration tests (tool-dispatch, knowledge retrieval, finalize
-  // order) still have the expected DB state. The bisect is purely
-  // about the RESPONSE shape returned to Vapi, not the function's
-  // side effects.
-  void vapiShape;
   const client = serviceClient();
+
   const restaurant = await lookupRestaurantByDestination(client, destinationPhone);
   if (!restaurant) return notFound(`No restaurant matches ${destinationPhone}`);
+
+  const customer = await lookupCustomer(client, restaurant.restaurant_id, callerPhone);
+
+  // `now` is a UTC instant. `buildPromptContext` projects it into the
+  // restaurant's local wall clock using `restaurant.restaurant_timezone`
+  // — do not pre-shift it here.
   const now = new Date();
+  const context = await buildPromptContext(client, {
+    restaurant,
+    customer,
+    caller_phone: callerPhone,
+    now,
+  });
+
+  const prompt = renderPrompt(context);
+  const tools = selectTools({
+    reservations_enabled: context.reservations_enabled,
+    knowledge_base_enabled: context.knowledge_base_enabled,
+  });
+  const firstMessage = renderGreeting(
+    context.tone,
+    context.reservations_enabled,
+    context.restaurant_name,
+    restaurant.voice_agent_greeting,
+  );
+
+  // Upsert with ignoreDuplicates: on a retry, this is a no-op; the
+  // existing voice_calls row (and its in-progress cart) stays intact.
   const { error: insertErr } = await client
     .from('voice_calls')
     .upsert(
@@ -321,32 +320,147 @@ async function handleAssistantRequest(
     );
   if (insertErr) throw insertErr;
 
-  // Bare-minimum assistant config — the bisect baseline.
+  if (!vapiShape) {
+    return jsonResponse({
+      status: 'ok',
+      first_message: firstMessage,
+      prompt,
+      tools,
+      context: {
+        restaurant_id: restaurant.restaurant_id,
+        reservations_enabled: context.reservations_enabled,
+        knowledge_base_enabled: context.knowledge_base_enabled,
+        is_currently_open: context.is_currently_open,
+      },
+    });
+  }
+
+  // Vapi expects tools in this shape per its custom-tool / webhook
+  // syntax docs (https://docs.vapi.ai/tools/custom-tools):
+  //
+  //   {
+  //     "type": "function",
+  //     "function": { "name", "description", "parameters" },
+  //     "server": { "url", "timeoutSeconds" }
+  //   }
+  //
+  // Without the `server` block, Vapi's validator rejects the assistant
+  // config with "Couldn't get assistant" because it has no idea where
+  // to dispatch tool invocations to. We point every tool at
+  // vapi_call_start itself — that function's tool-calls handler routes
+  // to the right downstream Edge Function. Keeps the central
+  // dispatcher pattern instead of giving each tool its own URL (which
+  // would force every Edge Function to handle Vapi's tool-call
+  // envelope shape directly).
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  if (!supabaseUrl) throw new Error('SUPABASE_URL is required to build the dispatcher URL');
+  const dispatcherUrl = `${supabaseUrl}/functions/v1/vapi_call_start`;
+  // `request-response-delayed` fires ONLY when the tool's response
+  // is taking longer than timingMilliseconds — it does not fire on
+  // every tool call. Lets us cover the "long silence during retrieval"
+  // case (e.g. lookup_knowledge embedding latency, get_menu cold-cache)
+  // without the LLM generating filler phrases on fast tool calls. See
+  // the "no filler phrases" rule in the system prompt — that rule
+  // governs the LLM; this one governs the Vapi runtime.
+  const toolDelayMessages = [
+    {
+      type: 'request-response-delayed' as const,
+      content: 'Just a second.',
+      timingMilliseconds: 3000,
+    },
+  ];
+  const wrappedTools = tools.map((t) => {
+    // The `end_call` tool needs special handling on two fronts:
+    //   1. Skip the "Just a second" tool-wait filler — the LLM has
+    //      already said goodbye and a filler firing after produces
+    //      "...thank you, goodbye." → "Just a second." which sounds
+    //      broken.
+    //   2. Set `endCallAfterSpoken: true` on a `request-complete`
+    //      message so Vapi physically terminates the call after the
+    //      LLM's next utterance. Our handler already returns
+    //      `{ status: 'ok' }` for end_call; without this directive
+    //      Vapi acknowledges the tool but doesn't hang up — leaving
+    //      the call in idle-message limbo.
+    if (t.name === 'end_call') {
+      return {
+        type: 'function' as const,
+        function: { name: t.name, description: t.description, parameters: t.parameters },
+        server: { url: dispatcherUrl, timeoutSeconds: 20 },
+        messages: [
+          {
+            type: 'request-complete' as const,
+            // Empty content: the LLM has already spoken the goodbye.
+            // We don't want Vapi to inject an extra phrase here.
+            content: '',
+            endCallAfterSpoken: true,
+          },
+        ],
+      };
+    }
+    return {
+      type: 'function' as const,
+      function: { name: t.name, description: t.description, parameters: t.parameters },
+      server: { url: dispatcherUrl, timeoutSeconds: 20 },
+      messages: toolDelayMessages,
+    };
+  });
+
+  // Safety-net call termination phrases. Vapi auto-ends the call
+  // when the assistant speaks one of these — covers the case where
+  // the LLM says goodbye but skips invoking `end_call`. The primary
+  // termination path is still our `end_call` tool (preferred because
+  // it carries the structured `reason` enum for analytics); these
+  // phrases just stop the call from sitting in idle-message limbo
+  // when the LLM forgets the tool call. Substring-matched, so
+  // shorter phrases catch longer variants ("have a great" matches
+  // "have a great day", "have a great evening", etc.).
+  const endCallPhrases = [
+    'have a great',
+    'have a good',
+    'have a wonderful',
+    'have a lovely',
+    'have an awesome',
+    'thanks for calling',
+    'thank you for calling',
+    'enjoy your meal',
+    'enjoy your food',
+    'see you soon',
+    'take care',
+    'goodbye',
+    'good bye',
+    'bye now',
+    'bye for now',
+  ];
+
   return jsonResponse({
     assistant: {
-      firstMessage: 'Hello, this is a test call. Goodbye.',
+      firstMessage,
       model: {
         provider: 'openai',
         model: 'gpt-4o-mini',
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You are a phone assistant for a baseline test. Say hello, then say goodbye, then wait for the caller to hang up. Do not call any tools. This is a connection test only.',
-          },
-        ],
+        messages: [{ role: 'system', content: prompt }],
+        // tools = OpenAI tools API envelope (current Vapi requirement)
+        tools: wrappedTools,
       },
-      voice: {
-        provider: '11labs',
-        voiceId: '21m00Tcm4TlvDq8ikWAM', // Rachel — public premade en-US
-      },
+      // Required by Vapi's assistant-request schema when no static
+      // assistant is bound to the phone number. Earlier deploys had
+      // a static "Friendly Support Agent" providing these defaults;
+      // dynamic-only deployments must supply them in this response.
+      voice: voiceForRestaurant(restaurant.voice_id, context.tone),
+      transcriber: TRANSCRIBER_CONFIG,
+      endCallFunctionEnabled: true,
+      endCallPhrases,
+      // NOTE: end-of-call-report subscription lives on the
+      // phone-number-level config in the Vapi dashboard (under
+      // Phone Numbers → +16296001047 → Server → Server Messages),
+      // NOT on this dynamic assistant response. Adding
+      // `serverMessages: [...]` here — even with a single value —
+      // caused Vapi's validator to reject the entire assistant
+      // config with "Couldn't get assistant" on the May 5 2026
+      // deploys (PRs #28 and #29). The phone-number-level path is
+      // out-of-band of this code and stays fixed across calls.
     },
   });
-
-  // The real handler is in git history (PR #41 squash on main, before
-  // this baseline stub PR). Restore by reverting this PR. None of the
-  // dynamic per-restaurant prompt / tools / voice logic ships from
-  // this branch — pure debug.
 }
 
 async function invokeEdgeFunction(name: string, payload: unknown): Promise<unknown> {

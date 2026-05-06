@@ -4,6 +4,25 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 5, 2026 — Restore full Vapi assistant config after bisect rounds
+
+**What was done:**
+
+- Reverted the two bisect commits on a dedicated restore branch (Issue #32 scope):
+  - `c8164f6` (round 3 minimum baseline stub)
+  - `32705bd` (round 1 strip of `endCall*` + per-tool `messages`)
+- Restored full dynamic `assistant-request` behavior in [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts): prompt rendering + greeting, tool selection, customer/context loading, wrapped tool messages, `end_call` `endCallAfterSpoken`, and call-end safety-net phrases.
+- Re-enabled the previously skipped integration assertion in [packages/shared/test/db/voice.test.ts](packages/shared/test/db/voice.test.ts) that validates the Sui's Sushi assistant response shape.
+
+**Why:**
+
+- The outage root cause was external routing/number setup, not the assistant config shape. The bisect stubs had served their purpose and needed to be removed.
+- Keeping the bisect baseline in `main` would continue to ship a test-only greeting and no production tooling behavior.
+
+**Validation:**
+
+- `pnpm ci:fast` passes locally (299/299).
+
 ## May 3, 2026 — M10: Knowledge Base (RAG)
 
 **What was done:**
