@@ -245,7 +245,11 @@ function voiceForRestaurant(
   voiceId: string | null,
   tone: string,
 ): { provider: string; voiceId: string } {
-  if (voiceId && voiceId.trim()) {
+  // DIALTONE_DEBUG_MODE=true ignores the DB voice_id and always falls
+  // through to the tone-driven default — avoids invalid-voice 500s
+  // when testing with a stale or unregistered voice_id. Never set in production.
+  const debugMode = envFlagEnabled('DIALTONE_DEBUG_MODE');
+  if (!debugMode && voiceId && voiceId.trim()) {
     return { provider: '11labs', voiceId };
   }
   return voiceForTone(tone);

@@ -56,7 +56,10 @@ export interface SendSmsOutcome {
 }
 
 export async function sendSms(input: SendSmsInput): Promise<SendSmsOutcome> {
-  const apiKey = optionalEnv('TELNYX_API_KEY');
+  // DIALTONE_DEBUG_MODE=true suppresses outbound SMS — acts like no API key.
+  // Never set in production.
+  const debugMode = optionalEnv('DIALTONE_DEBUG_MODE') === 'true';
+  const apiKey = debugMode ? undefined : optionalEnv('TELNYX_API_KEY');
   const mockMode = optionalEnv('TELNYX_MOCK_MODE') ?? 'auto';
 
   const messagingProfileId =

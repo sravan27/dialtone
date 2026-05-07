@@ -782,3 +782,26 @@ Chronological record of implementation decisions, changes made, and why. Most re
 - Shared Supabase client accepts URL and anon key as parameters rather than reading `import.meta.env`. This keeps `packages/shared` free of Vite-specific globals, making it testable without a Vite context and compatible with Edge Functions (Deno).
 - Sentry config is a factory function for the same reason — each app passes its own env vars in at boot time.
 - `tailwindcss` added as a root dev dependency (not inside each app) because `@tailwindcss/vite` resolves it from the workspace root in a pnpm hoisted layout.
+
+## May 7, 2026 — DIALTONE_DEBUG_MODE gate
+
+Added a single `DIALTONE_DEBUG_MODE=true` env var that bypasses four call-flow constraints for dev/staging smoke testing outside business hours or without live vendor accounts. Each bypass is a minimal, isolated conditional; production behaviour is unchanged when the flag is unset (default).
+
+**What each bypass does:**
+
+| Bypass | File | Behaviour |
+|---|---|---|
+| Hours | `supabase/functions/_shared/context.ts` | Forces `is_currently_open = true` regardless of operating-hours row — agent never says "we're closed". |
+| SMS | `supabase/functions/_shared/telnyx.ts` | Treats `TELNYX_API_KEY` as unset → falls through to existing mock-mode path (`TX_mock_<uuid>`). No texts to real phones. |
+| Voice ID | `supabase/functions/vapi_call_start/index.ts` | Ignores `restaurants.voice_id` and always resolves from `voiceForTone()` — avoids "Couldn't get assistant" 500 when a stale or unregistered voice ID is in the DB. |
+| KB threshold | `supabase/functions/vapi_lookup_knowledge/index.ts` | Forces `effectiveMode = 'mock'` in `applyThresholds()`, halving all thresholds. Useful when the corpus is sparse on staging and real OpenAI vectors score lower than the live production bar. |
+
+**What is NOT bypassed:**
+- Stripe — mock mode already covers the no-key path (`STRIPE_SECRET_KEY` unset). Auto-confirming `pending_payment → paid` was explicitly excluded: it touches the order state machine and the risk of leaking to production outweighs the convenience. Use a real Stripe test-mode key for end-to-end payment testing.
+- RLS, auth, rate limits — debug mode never relaxes security controls.
+
+**How to activate (staging only):**
+Add `DIALTONE_DEBUG_MODE=true` to `supabase/.env.local` (local) or to the Supabase Dashboard → Edge Functions → Secrets for the staging project. Confirm the secret is absent from the production project before any production deploy.
+
+**Risk:**
+All four bypasses are read-only from a data-model perspective — no order rows, payment rows, or schema state is altered. The voice ID bypass is the only one that changes Vapi's TTS output; all others affect what the agent is told, not what gets persisted. Revert is instant: remove the env var.
