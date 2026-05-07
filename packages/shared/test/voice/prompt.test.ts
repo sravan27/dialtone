@@ -215,6 +215,9 @@ describe('renderPrompt — branching sections', () => {
 
   it('paces post-consent flow across discrete turns with next-steps narration', () => {
     const rendered = renderPrompt(baseContext());
+    // Consent path must invoke explicit SMS-send tool instead of
+    // relying on end-of-call side effects.
+    expect(rendered).toContain('Call send_payment_link');
     // a. announce link
     expect(rendered).toContain("I'm sending the link to your phone now");
     // b. next-steps narration (what the caller should do)
@@ -319,6 +322,7 @@ describe('selectTools', () => {
       'remove_last_item',
       'get_cart_state',
       'finalize_order',
+      'send_payment_link',
       'cancel_order',
       'end_call',
     ]);
@@ -343,9 +347,11 @@ describe('selectTools', () => {
     // cancel_order flips orders.status to cancelled and the SMS
     // dispatcher checks order status as Gate 1.
     expect(names).toContain('cancel_order');
-    // Sits right after finalize_order: same conceptual layer
-    // (post-cart-verify order state changes).
-    expect(names.indexOf('cancel_order')).toBe(names.indexOf('finalize_order') + 1);
+    // send_payment_link now sits directly after finalize_order for the
+    // consented happy path, then cancel_order remains adjacent in the
+    // same post-finalize transition block.
+    expect(names.indexOf('send_payment_link')).toBe(names.indexOf('finalize_order') + 1);
+    expect(names.indexOf('cancel_order')).toBe(names.indexOf('send_payment_link') + 1);
   });
 
   it('includes reservation tools when reservations_enabled (M9)', () => {

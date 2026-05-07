@@ -119,12 +119,15 @@ Deno.serve(async (req) => {
       ended_reason !== 'customer_declined'; // Gate 2 — explicit call-end reason
     if (shouldDispatchSms) {
       try {
-        sms_dispatched = await dispatchOrderPaymentSms(
-          client,
-          existing.restaurant_id,
-          existing.order_id!,
-          smsTarget!,
-        );
+        const hasPriorPaymentLink = await hasNonFailedPaymentLinkSms(client, existing.order_id!);
+        if (!hasPriorPaymentLink) {
+          sms_dispatched = await dispatchOrderPaymentSms(
+            client,
+            existing.restaurant_id,
+            existing.order_id!,
+            smsTarget!,
+          );
+        }
       } catch (e) {
         console.error('[call_end_sms_failed]', e);
       }
@@ -174,4 +177,22 @@ async function dispatchOrderPaymentSms(
     customer_id: order.customer_id ?? undefined,
   });
   return { mode: outcome.mode, purpose: 'payment_link' };
+}
+
+async function hasNonFailedPaymentLinkSms(
+  client: ReturnType<typeof serviceClient>,
+  orderId: string,
+): Promise<boolean> {
+  const { data, error } = await client
+    .from('sms_messages')
+    .select('twilio_status')
+    .eq('order_id', orderId)
+    .eq('purpose', 'payment_link')
+    .eq('direction', 'outbound')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return false;
+  return data.twilio_status !== 'failed';
 }

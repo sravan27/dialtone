@@ -121,6 +121,23 @@ const finalizeOrder: ToolSchema = {
   },
 };
 
+const sendPaymentLink: ToolSchema = {
+  name: 'send_payment_link',
+  description:
+    'Send the Stripe payment-link SMS for the finalized order. Call ONLY after the caller explicitly consents to receive a text payment link. Idempotent: repeated calls reuse the existing sent link instead of sending duplicates.',
+  parameters: {
+    type: 'object',
+    properties: {
+      sms_phone: {
+        type: 'string',
+        description:
+          'Optional E.164 override if the caller provides a different destination number at consent time. Omit to use the finalized order\'s default SMS recipient.',
+      },
+    },
+    required: [],
+  },
+};
+
 const endCall: ToolSchema = {
   name: 'end_call',
   description:
@@ -273,6 +290,7 @@ export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
     removeLastItem,
     getCartState,
     finalizeOrder,
+    sendPaymentLink,
     cancelOrder,
   ];
   if (flags.reservations_enabled) {
@@ -291,6 +309,7 @@ export const ORDERING_TOOLS: readonly ToolSchema[] = [
   removeLastItem,
   getCartState,
   finalizeOrder,
+  sendPaymentLink,
   cancelOrder,
   endCall,
 ];

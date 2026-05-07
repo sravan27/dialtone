@@ -4,6 +4,82 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 7, 2026 — SMS reliability hardening with explicit in-call send tool
+
+**What was done:**
+
+- Added new Edge Function [supabase/functions/vapi_send_payment_link/index.ts](supabase/functions/vapi_send_payment_link/index.ts) to send the payment-link SMS immediately after caller consent (instead of depending solely on end-of-call processing).
+- Added `send_payment_link` to the tool catalog in [packages/shared/src/voice/tools.ts](packages/shared/src/voice/tools.ts), and wired dispatcher routing in [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts).
+- Updated order-flow prompt in [packages/shared/src/voice/prompt.ts](packages/shared/src/voice/prompt.ts) so post-consent path explicitly calls `send_payment_link` before narration + wrap-up.
+- Hardened fallback path in [supabase/functions/vapi_call_end/index.ts](supabase/functions/vapi_call_end/index.ts) with duplicate guard: if a non-failed `payment_link` SMS already exists for the order, skip sending again.
+- Expanded integration coverage in [packages/shared/test/db/voice.test.ts](packages/shared/test/db/voice.test.ts):
+  - tool list includes `send_payment_link`
+  - new `vapi_send_payment_link` suite (happy path, idempotency, pre-finalize validation)
+  - call-end duplicate-suppression case when SMS already sent in-call.
+
+**Why:**
+
+- Live-call behavior showed that calls can stall or terminate before the end-of-call hook executes, causing missed payment-link SMS on otherwise valid orders.
+- Making SMS dispatch an explicit in-call step after consent removes that timing dependency and gives deterministic tool-level success/failure feedback.
+
+**Expected impact:**
+
+- Payment-link SMS should send reliably on the consent path even if call teardown is delayed or disrupted.
+- End-of-call fallback still protects older prompt paths, while duplicate suppression prevents double sends when both paths run.
+
+---
+
+## May 7, 2026 — Prompt hotfix for kids-menu lookup and silent-call dead-end
+
+**What was done:**
+
+- Updated [packages/shared/src/voice/prompt.ts](packages/shared/src/voice/prompt.ts) to explicitly classify menu-availability questions (for example, "do you have a kids menu?") as **menu** questions that must call `get_menu` first, rather than routing through `lookup_knowledge`.
+- Tightened the order-finalization name capture step:
+  - when `returning_customer=true`, the agent now confirms the known on-file name first ("I can put this under ...") instead of always asking for a fresh name;
+  - if the caller accepts, the agent uses the on-file name as `customer_name`.
+- Added a deterministic no-response rule at name-capture time: ask once more, then end with `clarification_failed` if still silent (prevents hanging calls that wait indefinitely).
+
+**Why:**
+
+- Live-call behavior showed two regressions:
+  - kids-menu questions were sometimes answered as unknown despite menu data being present;
+  - some calls stalled after cart confirmation while waiting for a name, then timed out as silence.
+- These are orchestration/prompt issues, not payment or DB arithmetic bugs; tightening tool-selection and exit rules is the lowest-risk fix.
+
+**Expected impact:**
+
+- "Do you have a kids menu?" should now be answered from authoritative menu data.
+- Returning callers should progress to `finalize_order` with fewer extra turns.
+- Calls should no longer sit open in the name step when the caller stops responding.
+
+---
+
+## May 6, 2026 — Staging migration drift diagnosed and corrected after PR #56 merge
+
+**What was done:**
+
+- Investigated live-call report that none of the four PR #56 items were visible in call behavior (Kids Menu, California Roll rice options, Sui voice override, payment-link handoff expectations).
+- Confirmed code and tests were present in `main` (including migration `0015_m11_suis_menu_backfill.sql`, voice assertions, and payment-link SMS path in `vapi_call_end`).
+- Compared local vs linked cloud migration state and found drift: local had `0015`, remote did not.
+- Triggered `.github/workflows/migrate.yml` for staging (`environment=staging`, `confirm=staging`, `dry_run=false`) and verified remote now includes `0015`.
+
+**Why:**
+
+- `deploy.yml` deploys apps/functions but does not apply DB migrations. The result is code that assumes new schema/data while the cloud DB still reflects older state.
+- The missing `0015` migration directly explains absent Kids Menu data, missing California Roll rice modifiers, and missing `restaurants.voice_id` override in staging call paths.
+
+**Validation:**
+
+- CI run for PR #56 merge succeeded.
+- Deploy run succeeded for staging.
+- Post-migrate check via `pnpm supabase migration list --linked` shows local/remote aligned through `0015`.
+
+**Follow-up:**
+
+- Production still needs the same migrate workflow run (`environment=production`) before expecting the same four-item behavior there.
+
+---
+
 ## May 6, 2026 — Fix PR #56 Full Lane failures after Kids Menu backfill
 
 **What was done:**
