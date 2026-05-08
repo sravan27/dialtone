@@ -865,6 +865,15 @@ function OrderCard({
                   })}
                 </div>
               )}
+
+              {item.notes?.trim() && (
+                <div
+                  role="note"
+                  className="ml-8 mt-1.5 rounded-sm border border-accent-amber/20 bg-accent-amber/[0.07] px-2 py-1 font-mono text-[11px] leading-snug text-accent-amber"
+                >
+                  <span className="font-bold">!</span> {item.notes}
+                </div>
+              )}
             </div>
           ))
         )}
