@@ -4,6 +4,123 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 7, 2026 — SMS reliability hardening with explicit in-call send tool
+
+**What was done:**
+
+- Added new Edge Function [supabase/functions/vapi_send_payment_link/index.ts](supabase/functions/vapi_send_payment_link/index.ts) to send the payment-link SMS immediately after caller consent (instead of depending solely on end-of-call processing).
+- Added `send_payment_link` to the tool catalog in [packages/shared/src/voice/tools.ts](packages/shared/src/voice/tools.ts), and wired dispatcher routing in [supabase/functions/vapi_call_start/index.ts](supabase/functions/vapi_call_start/index.ts).
+- Updated order-flow prompt in [packages/shared/src/voice/prompt.ts](packages/shared/src/voice/prompt.ts) so post-consent path explicitly calls `send_payment_link` before narration + wrap-up.
+- Hardened fallback path in [supabase/functions/vapi_call_end/index.ts](supabase/functions/vapi_call_end/index.ts) with duplicate guard: if a non-failed `payment_link` SMS already exists for the order, skip sending again.
+- Expanded integration coverage in [packages/shared/test/db/voice.test.ts](packages/shared/test/db/voice.test.ts):
+  - tool list includes `send_payment_link`
+  - new `vapi_send_payment_link` suite (happy path, idempotency, pre-finalize validation)
+  - call-end duplicate-suppression case when SMS already sent in-call.
+
+**Why:**
+
+- Live-call behavior showed that calls can stall or terminate before the end-of-call hook executes, causing missed payment-link SMS on otherwise valid orders.
+- Making SMS dispatch an explicit in-call step after consent removes that timing dependency and gives deterministic tool-level success/failure feedback.
+
+**Expected impact:**
+
+- Payment-link SMS should send reliably on the consent path even if call teardown is delayed or disrupted.
+- End-of-call fallback still protects older prompt paths, while duplicate suppression prevents double sends when both paths run.
+
+---
+
+## May 7, 2026 — Prompt hotfix for kids-menu lookup and silent-call dead-end
+
+**What was done:**
+
+- Updated [packages/shared/src/voice/prompt.ts](packages/shared/src/voice/prompt.ts) to explicitly classify menu-availability questions (for example, "do you have a kids menu?") as **menu** questions that must call `get_menu` first, rather than routing through `lookup_knowledge`.
+- Tightened the order-finalization name capture step:
+  - when `returning_customer=true`, the agent now confirms the known on-file name first ("I can put this under ...") instead of always asking for a fresh name;
+  - if the caller accepts, the agent uses the on-file name as `customer_name`.
+- Added a deterministic no-response rule at name-capture time: ask once more, then end with `clarification_failed` if still silent (prevents hanging calls that wait indefinitely).
+
+**Why:**
+
+- Live-call behavior showed two regressions:
+  - kids-menu questions were sometimes answered as unknown despite menu data being present;
+  - some calls stalled after cart confirmation while waiting for a name, then timed out as silence.
+- These are orchestration/prompt issues, not payment or DB arithmetic bugs; tightening tool-selection and exit rules is the lowest-risk fix.
+
+**Expected impact:**
+
+- "Do you have a kids menu?" should now be answered from authoritative menu data.
+- Returning callers should progress to `finalize_order` with fewer extra turns.
+- Calls should no longer sit open in the name step when the caller stops responding.
+
+---
+
+## May 6, 2026 — Staging migration drift diagnosed and corrected after PR #56 merge
+
+**What was done:**
+
+- Investigated live-call report that none of the four PR #56 items were visible in call behavior (Kids Menu, California Roll rice options, Sui voice override, payment-link handoff expectations).
+- Confirmed code and tests were present in `main` (including migration `0015_m11_suis_menu_backfill.sql`, voice assertions, and payment-link SMS path in `vapi_call_end`).
+- Compared local vs linked cloud migration state and found drift: local had `0015`, remote did not.
+- Triggered `.github/workflows/migrate.yml` for staging (`environment=staging`, `confirm=staging`, `dry_run=false`) and verified remote now includes `0015`.
+
+**Why:**
+
+- `deploy.yml` deploys apps/functions but does not apply DB migrations. The result is code that assumes new schema/data while the cloud DB still reflects older state.
+- The missing `0015` migration directly explains absent Kids Menu data, missing California Roll rice modifiers, and missing `restaurants.voice_id` override in staging call paths.
+
+**Validation:**
+
+- CI run for PR #56 merge succeeded.
+- Deploy run succeeded for staging.
+- Post-migrate check via `pnpm supabase migration list --linked` shows local/remote aligned through `0015`.
+
+**Follow-up:**
+
+- Production still needs the same migrate workflow run (`environment=production`) before expecting the same four-item behavior there.
+
+---
+
+## May 6, 2026 — Fix PR #56 Full Lane failures after Kids Menu backfill
+
+**What was done:**
+
+- Updated [packages/shared/test/db/smoke.test.ts](packages/shared/test/db/smoke.test.ts) to reflect the intentional `Kids Menu` category addition:
+  - category count assertion from `7` to `8`
+  - sort-order tail assertion now expects `Kids Menu` as the last category.
+- Updated [packages/shared/test/db/rls.test.ts](packages/shared/test/db/rls.test.ts) own-tenant menu-category count assertion from `7` to `8`.
+- Hardened [packages/shared/test/db/reservations.test.ts](packages/shared/test/db/reservations.test.ts) alternative-slot scenario by creating the blocker reservation through `vapi_create_reservation` (same date/time parsing path as the availability check), replacing direct SQL insert with `requested_for = slot.iso`.
+
+**Why:**
+
+- PR #56 Full Lane was failing because two tests still encoded pre-migration assumptions (`7` categories).
+- While validating the Full Lane locally, the known reservation alternatives test showed timing/parse drift risk; switching that blocker setup to the same Edge-function path removes conversion mismatch and stabilizes CI behavior.
+
+**Validation:**
+
+- `pnpm vitest run packages/shared/test/db/smoke.test.ts packages/shared/test/db/rls.test.ts --config vitest.integration.config.ts` passes.
+- `pnpm vitest run packages/shared/test/db/reservations.test.ts --config vitest.integration.config.ts` passes.
+- `pnpm test:integration` passes (`113/113`).
+
+---
+
+## May 6, 2026 — Backfill Sui's Sushi kids menu + California Roll rice options
+
+**What was done:**
+
+- Added [supabase/migrations/0015_m11_suis_menu_backfill.sql](supabase/migrations/0015_m11_suis_menu_backfill.sql) to backfill production-facing data for Sui's Sushi:
+  - pins `restaurants.voice_id` to `bV3civijDnnLVEWjz09W`
+  - creates a real `Kids Menu` category with `Chicken Teriyaki Bowl` and `Cucumber Roll`
+  - repairs the California Roll `Rice preference` modifier group so `White rice` and `Brown rice` are present and active
+- Updated [supabase/seed.sql](supabase/seed.sql) to keep local/dev data aligned with the same kids-menu additions.
+- Expanded [packages/shared/test/db/voice.test.ts](packages/shared/test/db/voice.test.ts) so `get_menu` now asserts the kids menu is present and California Roll exposes both rice options.
+
+**Why:**
+
+- Live-call testing surfaced a real product gap: the voice agent could talk about a kids menu from the knowledge base, but the menu data did not actually contain a `Kids Menu` category to order from.
+- California Roll rice choices already existed in local seed data, but the production-facing backfill needs to enforce that data explicitly rather than assuming every environment was seeded identically.
+
+---
+
 ## May 6, 2026 — Prototype transport-level goodbye + hangup from `end_call`
 
 **What was done:**
@@ -665,3 +782,26 @@ Chronological record of implementation decisions, changes made, and why. Most re
 - Shared Supabase client accepts URL and anon key as parameters rather than reading `import.meta.env`. This keeps `packages/shared` free of Vite-specific globals, making it testable without a Vite context and compatible with Edge Functions (Deno).
 - Sentry config is a factory function for the same reason — each app passes its own env vars in at boot time.
 - `tailwindcss` added as a root dev dependency (not inside each app) because `@tailwindcss/vite` resolves it from the workspace root in a pnpm hoisted layout.
+
+## May 7, 2026 — DIALTONE_DEBUG_MODE gate
+
+Added a single `DIALTONE_DEBUG_MODE=true` env var that bypasses four call-flow constraints for dev/staging smoke testing outside business hours or without live vendor accounts. Each bypass is a minimal, isolated conditional; production behaviour is unchanged when the flag is unset (default).
+
+**What each bypass does:**
+
+| Bypass | File | Behaviour |
+|---|---|---|
+| Hours | `supabase/functions/_shared/context.ts` | Forces `is_currently_open = true` regardless of operating-hours row — agent never says "we're closed". |
+| SMS | `supabase/functions/_shared/telnyx.ts` | Treats `TELNYX_API_KEY` as unset → falls through to existing mock-mode path (`TX_mock_<uuid>`). No texts to real phones. |
+| Voice ID | `supabase/functions/vapi_call_start/index.ts` | Ignores `restaurants.voice_id` and always resolves from `voiceForTone()` — avoids "Couldn't get assistant" 500 when a stale or unregistered voice ID is in the DB. |
+| KB threshold | `supabase/functions/vapi_lookup_knowledge/index.ts` | Forces `effectiveMode = 'mock'` in `applyThresholds()`, halving all thresholds. Useful when the corpus is sparse on staging and real OpenAI vectors score lower than the live production bar. |
+
+**What is NOT bypassed:**
+- Stripe — mock mode already covers the no-key path (`STRIPE_SECRET_KEY` unset). Auto-confirming `pending_payment → paid` was explicitly excluded: it touches the order state machine and the risk of leaking to production outweighs the convenience. Use a real Stripe test-mode key for end-to-end payment testing.
+- RLS, auth, rate limits — debug mode never relaxes security controls.
+
+**How to activate (staging only):**
+Add `DIALTONE_DEBUG_MODE=true` to `supabase/.env.local` (local) or to the Supabase Dashboard → Edge Functions → Secrets for the staging project. Confirm the secret is absent from the production project before any production deploy.
+
+**Risk:**
+All four bypasses are read-only from a data-model perspective — no order rows, payment rows, or schema state is altered. The voice ID bypass is the only one that changes Vapi's TTS output; all others affect what the agent is told, not what gets persisted. Revert is instant: remove the env var.

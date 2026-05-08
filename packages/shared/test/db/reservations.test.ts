@@ -287,20 +287,20 @@ describe('vapi_check_availability', () => {
       // the blocked slot.
       const slot = tomorrowAtHour(12);
       const occupierPhone = uniquePhone();
+      const occupierCallId = uniqueCallId('alt-blocker');
+      await startCall(occupierCallId, occupierPhone);
       // Block the slot itself.
-      const { error: insErr } = await serviceClient
-        .from('reservations')
-        .insert({
-          restaurant_id: SUIS_SUSHI_ID,
-          location_id: SUIS_SUSHI_LOCATION_ID,
-          customer_phone: occupierPhone,
-          customer_name: 'Slot blocker',
+      const block = await callFn<{ status: string }>('vapi_create_reservation', {
+        call_id: occupierCallId,
+        arguments: {
+          date: slot.date,
+          time: slot.time,
           party_size: 2,
-          requested_for: slot.iso,
-          duration_minutes: 90,
-          status: 'confirmed',
-        });
-      expect(insErr).toBeNull();
+          customer_name: 'Slot blocker',
+        },
+      });
+      expect(block.status).toBe(200);
+      expect(block.json.status).toBe('ok');
 
       const { json } = await callFn<{ available: boolean; alternatives?: string[] }>(
         'vapi_check_availability',
@@ -318,6 +318,7 @@ describe('vapi_check_availability', () => {
       }
 
       await serviceClient.from('reservations').delete().eq('customer_phone', occupierPhone);
+      await serviceClient.from('voice_calls').delete().eq('vapi_call_id', occupierCallId);
     } finally {
       await serviceClient
         .from('dining_tables')

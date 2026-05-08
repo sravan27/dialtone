@@ -245,7 +245,11 @@ function voiceForRestaurant(
   voiceId: string | null,
   tone: string,
 ): { provider: string; voiceId: string } {
-  if (voiceId && voiceId.trim()) {
+  // DIALTONE_DEBUG_MODE=true ignores the DB voice_id and always falls
+  // through to the tone-driven default — avoids invalid-voice 500s
+  // when testing with a stale or unregistered voice_id. Never set in production.
+  const debugMode = envFlagEnabled('DIALTONE_DEBUG_MODE');
+  if (!debugMode && voiceId && voiceId.trim()) {
     return { provider: '11labs', voiceId };
   }
   return voiceForTone(tone);
@@ -558,20 +562,25 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
           );
         }
 
-        const finalStatus =
-          goodbye.status === 'ok' || fallbackHangup?.status === 'ok' ? 'ok' : 'error';
+        // Always return status 'ok' for end_call — from the model's perspective the
+        // call-end has been handled. Returning 'error' risks a retry loop (the prompt
+        // has a validation_error → retry pattern that LLMs generalise). When both
+        // control paths fail, the message explicitly instructs the model to deliver
+        // the closing line itself; the prompt adds a matching exception to the
+        // 'Do NOT speak after end_call' rule so the model acts on it.
+        const message =
+          goodbye.status === 'ok'
+            ? 'end_call acknowledged; goodbye requested and call will end after spoken audio finishes'
+            : fallbackHangup?.status === 'ok'
+              ? 'end_call acknowledged; goodbye request failed so immediate hangup was requested'
+              : 'end_call system hangup unavailable — say "Thank you for calling. Goodbye!" to the caller now, then stop speaking';
 
         return {
           name,
           toolCallId: id,
           result: JSON.stringify({
-            status: finalStatus,
-            message:
-              goodbye.status === 'ok'
-                ? 'end_call acknowledged; goodbye requested and call will end after spoken audio finishes'
-                : fallbackHangup?.status === 'ok'
-                  ? 'end_call acknowledged; goodbye request failed so immediate hangup was requested'
-                  : 'end_call acknowledged but goodbye and fallback hangup requests both failed',
+            status: 'ok',
+            message,
             reason: parameters['reason'] ?? 'other',
             goodbye_requested: goodbye.requested,
             fallback_hangup_requested: fallbackHangup?.requested ?? false,
@@ -591,6 +600,8 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
                 ? 'vapi_get_cart_state'
                 : name === 'finalize_order'
                   ? 'vapi_finalize_order'
+                  : name === 'send_payment_link'
+                    ? 'vapi_send_payment_link'
                   : name === 'cancel_order'
                     ? 'vapi_cancel_order'
                     : name === 'check_availability'

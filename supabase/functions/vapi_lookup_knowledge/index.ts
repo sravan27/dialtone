@@ -94,10 +94,16 @@ Deno.serve(async (req) => {
     // dietary-safety property (a weak dietary match still gets dropped)
     // without blocking a strong FAQ chunk that happens to rank below
     // a weaker dietary chunk.
+    //
+    // DIALTONE_DEBUG_MODE=true forces mock-mode thresholds (roughly half
+    // of live values) so dev/staging calls with real OpenAI vectors still
+    // surface results when the corpus is sparse. Never set in production.
+    const debugMode = Deno.env.get('DIALTONE_DEBUG_MODE') === 'true';
+    const effectiveMode = debugMode ? 'mock' : mode;
     const { passed, effectiveThreshold, topSimilarity, categoryUsed } = applyThresholds(
       rows,
       args.category_hint ?? null,
-      mode,
+      effectiveMode,
     );
     const accepted = passed.slice(0, MAX_RESULTS_TO_AGENT);
     const threshold = effectiveThreshold;

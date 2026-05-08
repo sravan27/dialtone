@@ -179,7 +179,10 @@ export async function buildPromptContext(
     .maybeSingle();
 
   const hours_today = formatHoursToday(hoursRow ?? null);
-  const is_currently_open = isOpenNow(hoursRow ?? null, now, tz);
+  // DIALTONE_DEBUG_MODE=true overrides the hours check so smoke tests
+  // can run outside business hours. Never set this in production.
+  const debugMode = Deno.env.get('DIALTONE_DEBUG_MODE') === 'true';
+  const is_currently_open = debugMode || isOpenNow(hoursRow ?? null, now, tz);
 
   const [categoriesRes, itemsRes] = await Promise.all([
     client
