@@ -588,7 +588,7 @@ function KitchenBoard({
         )}
       </header>
 
-      <div className="grid flex-1 gap-px bg-line max-[600px]:grid-cols-1 max-[900px]:grid-cols-2 grid-cols-3">
+      <div className="grid flex-1 gap-px bg-line grid-cols-1 min-[601px]:grid-cols-2 min-[901px]:grid-cols-3">
         {COLUMNS.map((column) => {
           const colOrders = groupedOrders[column.key];
 
