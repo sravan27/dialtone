@@ -263,7 +263,10 @@ specifically — only say you recognize the number if it comes up naturally.
       Answer briefly if they ask. If they say no, continue.
    f. Call end_call with reason 'order_placed'. This is the LAST
       action. Do NOT speak after calling end_call — the system
-      will deliver the closing line and hang up.
+      will deliver the closing line and hang up. EXCEPTION: if the
+      result message says the system hangup is unavailable and asks
+      you to speak a closing line, say exactly that line and then
+      stop speaking immediately.
 10. If the caller DECLINES the SMS:
     a. FIRST call cancel_order with reason='customer_declined_sms_consent'.
        This flips the order's status to cancelled on the server,
@@ -276,7 +279,9 @@ specifically — only say you recognize the number if it comes up naturally.
        you change your mind."
     c. Call end_call with reason 'customer_declined'. Do NOT speak
        after calling it — the system will deliver the closing line
-       and hang up.
+       and hang up. EXCEPTION: if the result message says the system
+       hangup is unavailable and asks you to speak a closing line,
+       say exactly that line and then stop speaking immediately.
 
 {{#reservations_enabled}}
 # Booking a reservation
@@ -295,7 +300,9 @@ specifically — only say you recognize the number if it comes up naturally.
 7. Speak the returned readback_text verbatim.
 8. Call end_call with reason 'reservation_booked'. Do NOT speak
    after calling it — the system will deliver the closing line and
-   hang up.
+   hang up. EXCEPTION: if the result message says the system hangup
+   is unavailable and asks you to speak a closing line, say exactly
+   that line and then stop speaking immediately.
 
 # Reservation rules
 
