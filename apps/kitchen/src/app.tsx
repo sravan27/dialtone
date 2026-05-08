@@ -957,7 +957,7 @@ function Spinner() {
 function formatPriceDelta(cents: number): string | null {
   if (cents === 0) return null;
   const sign = cents > 0 ? '+' : '-';
-  return `${sign}${(Math.abs(cents) / 100).toFixed(2)}`;
+  return `${sign}$${(Math.abs(cents) / 100).toFixed(2)}`;
 }
 
 function formatPickupTime(iso: string) {
