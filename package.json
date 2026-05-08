@@ -35,6 +35,7 @@
     "deploy:kitchen": "pnpm --filter @dialtone/kitchen build && wrangler deploy --config apps/kitchen/wrangler.toml --env production",
     "deploy:fns": "supabase functions deploy",
     "deploy:all": "pnpm deploy:admin && pnpm deploy:kitchen && pnpm deploy:fns",
+    "release:prod": "bash scripts/release-to-prod.sh",
     "check-keys": "node scripts/check-keys.mjs",
     "check-keys:live": "node scripts/check-keys.mjs --live"
   },

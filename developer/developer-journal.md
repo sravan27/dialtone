@@ -4,6 +4,28 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 8, 2026 — Production release: PRs #60 + #62 shipped via PR #63
+
+**What was done:**
+
+- Merged PRs #60 (SMS copy simplification + dead interface field removal) and #62 (`end_call` `controlUrl` fallback + prompt EXCEPTION clauses) to production via release PR #63.
+- Discovered that `prod` branch rules prohibit (a) direct pushes without a PR and (b) merge commits. The prior `main → prod` true-merge strategy violated rule (b).
+- Switched release strategy: create a `release/*` branch off `prod`, use `git merge --squash origin/main` to produce a single non-merge commit, push the release branch, open PR into `prod`, merge with `--squash`. No merge commits on `prod`.
+- Closed stale conflicting PR #61 as superseded.
+- Deploy run [#25562059245](https://github.com/ByteStreams-AI/dialtone/actions/runs/25562059245) completed with success.
+
+**Why:**
+
+- `prod` branch protection policy requires all changes via PR and prohibits merge commits. The true-merge approach created a merge commit that was rejected at push time.
+- Squash release branch is the only available path: rebase merges and auto-merge are both disabled on this repo.
+
+**Going forward:**
+
+- Every `main → prod` release: `git checkout -b release/main-to-prod-<date> origin/prod && git merge --squash origin/main` → resolve conflicts (always take main) → commit → push → `gh pr merge <n> --squash`.
+- Recurring conflict files (always take origin/main): `developer/developer-journal.md`, `packages/shared/src/voice/prompt.ts`, `supabase/functions/vapi_call_start/index.ts`.
+
+---
+
 ## May 7, 2026 — SMS reliability hardening with explicit in-call send tool
 
 **What was done:**

@@ -13,12 +13,12 @@ flowchart TD
     E -->|PASS| F["✅ All checks green"]
     F --> G["Merge PR to main<br/>(--merge --delete-branch)"]
     G --> H["Auto-deploy to staging<br/>(admin-staging, kitchen-staging)"]
-    H --> I["Create Release PR<br/>main → prod"]
-    I --> J["CI runs on release PR<br/>(same gates as feature PR)"]
+    H --> I["pnpm release:prod<br/>(scripts/release-to-prod.sh)<br/>Creates release/* branch,<br/>squash-syncs main, opens PR"]
+    I --> J["CI runs on release branch<br/>(same gates as feature PR)"]
     J -->|FAIL| K["⚠️ Fix in new PR<br/>back to main first"]
     K --> B
     J -->|PASS| L["✅ Release PR green"]
-    L --> M["Merge Release PR to prod<br/>(--merge)"]
+    L --> M["gh pr merge &lt;n&gt; --squash<br/>(only squash allowed on prod)"]
     M --> N["Auto-deploy to production<br/>(admin.dialtone.menu,<br/>kitchen.dialtone.menu)"]
     
     style A fill:#0277bd,color:#fff
@@ -46,16 +46,29 @@ flowchart TD
 - GitHub Actions auto-deploys to **staging** environment
 
 ### 4. Release to Production
-- Create a new PR from `main` → `prod` (manual step)
-- Same CI gates run on the release PR
-- If release PR fails: create a new PR back to `main`, fix there, then re-create release PR
-- Merge release PR to `prod` when green
+- Run `pnpm release:prod` (wraps `scripts/release-to-prod.sh`)
+  - Creates a `release/main-to-prod-<date>` branch off `origin/prod`
+  - Squash-merges `origin/main` into it (single non-merge commit)
+  - Auto-resolves recurring conflict files by taking `main`
+  - Pushes the branch and opens a PR targeting `prod`
+- Same CI gates run on the release branch
+- If release PR fails: fix in a new PR to `main`, then re-run `pnpm release:prod`
+- When CI is green: `gh pr merge <number> --squash`
 - GitHub Actions auto-deploys to **production**
+
+> **Why a release branch instead of `main → prod` directly?**  
+> The `prod` ruleset prohibits merge commits and requires changes via PR. A direct
+> `main → prod` PR produces a merge commit when merged. The `--squash` strategy on
+> a release branch avoids this but structurally diverges `prod` from `main` on
+> every release (same 3 files conflict each time). The release script handles that
+> automatically. Rebase and auto-merge are both disabled on this repo.
 
 ## Key Points
 
-- **Protected branches**: `main` and `prod` require all checks to pass
+- **Protected branches**: `main` and `prod` require all changes via PR, all checks to pass
 - **No direct pushes**: all changes flow through PRs
+- **prod merge strategy**: squash only (rebase and merge-commit are both disabled)
 - **Idempotent CI**: re-running checks on the same commit produces the same result
-- **Staging validates first**: always test in staging before production merge
+- **Staging validates first**: always test in staging before production release
+- **Migrations**: NOT auto-deployed — run `.github/workflows/migrate.yml` manually (staging first, then prod) before the matching function deploy
 - **Hotfix pattern**: `hotfix/*` branches PR to `prod`, cherry-pick back to `main` after merge
