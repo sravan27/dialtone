@@ -32,28 +32,32 @@ type KitchenUser = {
 };
 
 const COLUMNS: Array<{
-  accentClass: string;
-  description: string;
+  accentDot: string;
+  accentText: string;
   key: KitchenColumnKey;
+  statLabel: string;
   title: string;
 }> = [
   {
     key: 'new',
     title: 'New',
-    accentClass: 'bg-amber-300',
-    description: 'Freshly paid orders waiting for prep.',
+    accentDot: 'bg-accent-cyan',
+    accentText: 'text-accent-cyan',
+    statLabel: 'new',
   },
   {
     key: 'preparing',
     title: 'Preparing',
-    accentClass: 'bg-sky-300',
-    description: 'Orders currently in the kitchen line.',
+    accentDot: 'bg-accent-amber',
+    accentText: 'text-accent-amber',
+    statLabel: 'preparing',
   },
   {
     key: 'ready',
     title: 'Ready',
-    accentClass: 'bg-emerald-300',
-    description: 'Orders ready for pickup or delivery handoff.',
+    accentDot: 'bg-accent-green',
+    accentText: 'text-accent-green',
+    statLabel: 'ready',
   },
 ];
 
@@ -181,8 +185,6 @@ export function App() {
     <KitchenBoard
       restaurantId={restaurantId}
       restaurantName={restaurantName ?? 'DialTone Kitchen'}
-      staffRole={staffRole}
-      userEmail={user.email}
       onSignOut={signOut}
     />
   );
@@ -192,36 +194,42 @@ function KitchenBoard({
   onSignOut,
   restaurantId,
   restaurantName,
-  staffRole,
-  userEmail,
 }: {
   onSignOut: () => Promise<void>;
   restaurantId: string;
   restaurantName: string;
-  staffRole: StaffRole;
-  userEmail: string | null;
 }) {
   const [boardError, setBoardError] = useState<string | null>(null);
+  const [clock, setClock] = useState('');
   const [connectionState, setConnectionState] = useState<KitchenConnectionState>('connecting');
   const [itemsByOrder, setItemsByOrder] = useState<Record<string, OrderItem[]>>({});
   const [loading, setLoading] = useState(true);
   const [mutatingIds, setMutatingIds] = useState<string[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [unseenPaidOrderIds, setUnseenPaidOrderIds] = useState<string[]>([]);
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const ordersRef = useRef<Order[]>([]);
-  const selectedOrderIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     ordersRef.current = orders;
   }, [orders]);
 
   useEffect(() => {
-    selectedOrderIdRef.current = selectedOrderId;
-  }, [selectedOrderId]);
+    const tick = () =>
+      setClock(
+        new Date().toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false,
+        }),
+      );
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, []);
 
   const fetchItemsForOrders = useCallback(async (orderIds: string[]) => {
     if (orderIds.length === 0) {
@@ -305,12 +313,6 @@ function KitchenBoard({
   useEffect(() => {
     setUnseenPaidOrderIds((current) => current.filter((orderId) => orders.some((order) => order.id === orderId && order.status === 'paid')));
   }, [orders]);
-
-  useEffect(() => {
-    if (selectedOrderId && !orders.some((order) => order.id === selectedOrderId)) {
-      setSelectedOrderId(null);
-    }
-  }, [orders, selectedOrderId]);
 
   const enableSound = useCallback(async () => {
     const audioWindow = window as Window & { webkitAudioContext?: typeof AudioContext };
@@ -485,10 +487,6 @@ function KitchenBoard({
     return nextGroups;
   }, [orders]);
 
-  const selectedOrder = selectedOrderId
-    ? orders.find((order) => order.id === selectedOrderId) ?? null
-    : null;
-
   const advanceOrder = useCallback(async (order: Order) => {
     if (!isVisibleKitchenStatus(order.status)) {
       return;
@@ -496,15 +494,10 @@ function KitchenBoard({
 
     const now = new Date().toISOString();
     const { nextStatus, optimisticOrder } = createOptimisticAdvance(order, now);
-    const clearedSelection = nextStatus === 'completed' && selectedOrderIdRef.current === order.id;
 
     setMutatingIds((current) => [...current, order.id]);
     setBoardError(null);
     setOrders((current) => upsertKitchenOrder(current, optimisticOrder));
-
-    if (clearedSelection) {
-      setSelectedOrderId(null);
-    }
 
     // Use the Edge Function so the status flip and customer SMS happen
     // atomically on the server rather than a bare client-side write.
@@ -540,11 +533,6 @@ function KitchenBoard({
       console.error('Failed to advance kitchen order', advanceError);
       setBoardError(advanceError);
       setOrders((current) => upsertKitchenOrder(current, order));
-
-      if (clearedSelection) {
-        setSelectedOrderId((current) => current ?? order.id);
-      }
-
       return;
     }
 
@@ -558,153 +546,90 @@ function KitchenBoard({
   }, []);
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(251,191,36,0.16),_transparent_28%),linear-gradient(180deg,_#191411_0%,_#09090b_38%,_#050505_100%)] text-stone-50">
-      <section className="mx-auto flex min-h-screen max-w-[1600px] flex-col gap-6 px-4 py-5 md:px-6 lg:px-8 lg:py-6">
-        <header className="rounded-[2rem] border border-white/10 bg-black/25 p-5 shadow-2xl shadow-black/35 backdrop-blur md:p-6">
-          <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-3 text-xs font-medium uppercase tracking-[0.32em] text-amber-300/90">
-                <span>DialTone Kitchen</span>
-                <ConnectionBadge state={connectionState} />
-              </div>
-              <div>
-                <h1 className="text-3xl font-semibold tracking-tight text-stone-50 md:text-5xl">
-                  {restaurantName}
-                </h1>
-                <p className="mt-2 max-w-3xl text-sm leading-6 text-stone-300 md:text-base">
-                  Authenticated kitchen board for {staffRole}. Paid orders stream in live, tap once to advance through prep,
-                  and completed tickets leave the board automatically.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-3 md:items-end">
-              <div className="flex flex-wrap items-center gap-2 md:justify-end">
-                <button
-                  type="button"
-                  onClick={() => { void loadBoard(); }}
-                  className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-stone-100 transition hover:bg-white/10"
-                >
-                  Refresh board
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { void enableSound(); }}
-                  className={`rounded-full px-4 py-2 text-sm font-medium transition ${soundEnabled ? 'bg-emerald-400 text-stone-950' : 'border border-amber-300/40 bg-amber-300/10 text-amber-100 hover:bg-amber-300/15'}`}
-                >
-                  {soundEnabled ? 'Sound armed' : 'Enable sound'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { void testSound(); }}
-                  className="rounded-full border border-sky-300/35 bg-sky-300/10 px-4 py-2 text-sm font-medium text-sky-100 transition hover:bg-sky-300/15"
-                >
-                  Test sound
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { void onSignOut(); }}
-                  className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-stone-100 transition hover:bg-white/10"
-                >
-                  Sign out
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-sm text-stone-300 md:justify-end">
-                <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5">{userEmail ?? 'Signed in staff'}</span>
-                <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/30 bg-amber-300/10 px-3 py-1.5 text-amber-100">
-                  <span className="text-xs uppercase tracking-[0.28em]">New</span>
-                  <span className="rounded-full bg-amber-300 px-2 py-0.5 text-xs font-semibold text-stone-950">
-                    {unseenPaidOrderIds.length}
-                  </span>
-                </div>
-              </div>
-            </div>
+    <main className="font-condensed flex min-h-screen flex-col bg-shell text-fg">
+      <header className="border-b border-line bg-rail">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+          <div className="flex items-center gap-3">
+            <span className="font-mono text-xs font-semibold uppercase tracking-[0.1em] text-fg-muted">
+              DialTone <span className="text-fg-faint">·</span> Kitchen Display
+            </span>
+            <span className="font-condensed text-base font-semibold tracking-wide text-fg">
+              {restaurantName}
+            </span>
           </div>
 
-          {boardError && (
-            <p className="mt-4 rounded-2xl border border-red-400/20 bg-red-500/10 px-4 py-3 text-sm text-red-100">
-              {boardError}
-            </p>
-          )}
-        </header>
-
-        <div className="grid flex-1 gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
-          <section className="grid gap-4 lg:grid-cols-3">
+          <div className="flex flex-wrap items-center gap-4">
             {COLUMNS.map((column) => (
-              <div key={column.key} className="flex min-h-[26rem] flex-col rounded-[2rem] border border-white/10 bg-white/6 p-4 shadow-xl shadow-black/25 backdrop-blur md:p-5">
-                <div className="mb-4 flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-3">
-                      <span className={`h-3 w-3 rounded-full ${column.accentClass}`} />
-                      <h2 className="text-2xl font-semibold tracking-tight text-stone-50">{column.title}</h2>
-                    </div>
-                    <p className="mt-2 text-sm leading-6 text-stone-400">{column.description}</p>
-                  </div>
-                  <span className="rounded-full border border-white/10 bg-black/20 px-3 py-1 text-sm text-stone-300">
-                    {groupedOrders[column.key].length}
-                  </span>
-                </div>
-
-                <div className="flex-1 space-y-3 overflow-y-auto pr-1">
-                  {loading ? (
-                    <div className="flex h-full min-h-56 items-center justify-center rounded-[1.5rem] border border-dashed border-white/10 bg-black/15">
-                      <Spinner />
-                    </div>
-                  ) : groupedOrders[column.key].length === 0 ? (
-                    <div className="flex h-full min-h-56 items-center justify-center rounded-[1.5rem] border border-dashed border-white/10 bg-black/15 px-5 text-center text-sm leading-6 text-stone-400">
-                      No orders in {column.title.toLowerCase()} right now.
-                    </div>
-                  ) : (
-                    groupedOrders[column.key].map((order) => (
-                      <OrderCard
-                        key={order.id}
-                        isSelected={order.id === selectedOrderId}
-                        isUpdating={mutatingIds.includes(order.id)}
-                        itemCount={itemsByOrder[order.id]?.length ?? 0}
-                        order={order}
-                        onAdvance={advanceOrder}
-                        onSelect={(selected) => {
-                          setSelectedOrderId(selected.id);
-                          markOrderSeen(selected.id);
-                        }}
-                        unseen={unseenPaidOrderIds.includes(order.id)}
-                      />
-                    ))
-                  )}
-                </div>
-              </div>
+              <span key={column.key} className="flex items-center gap-1.5 font-mono text-[11px] tracking-wider text-fg-muted">
+                <span className={`h-[7px] w-[7px] rounded-full ${column.accentDot}`} />
+                {groupedOrders[column.key].length} {column.statLabel}
+              </span>
             ))}
-          </section>
+          </div>
 
-          <aside className="rounded-[2rem] border border-white/10 bg-black/25 p-5 shadow-2xl shadow-black/35 backdrop-blur md:p-6">
-            {selectedOrder ? (
-              <OrderDetails
-                items={itemsByOrder[selectedOrder.id] ?? []}
-                order={selectedOrder}
-                updating={mutatingIds.includes(selectedOrder.id)}
-                onAdvance={advanceOrder}
-                onClose={() => setSelectedOrderId(null)}
-              />
-            ) : (
-              <div className="flex h-full min-h-80 flex-col justify-between rounded-[1.5rem] border border-dashed border-white/10 bg-white/5 p-5">
-                <div>
-                  <p className="text-xs uppercase tracking-[0.28em] text-stone-500">Order detail</p>
-                  <h2 className="mt-3 text-2xl font-semibold tracking-tight text-stone-100">Select a ticket</h2>
-                  <p className="mt-3 max-w-sm text-sm leading-6 text-stone-400">
-                    Tap any order card to review line items, kitchen notes, payment source, and the next action.
-                  </p>
-                </div>
-
-                <div className="space-y-3 text-sm text-stone-400">
-                  <p>Unread paid orders: {unseenPaidOrderIds.length}</p>
-                  <p>Connection state: {getConnectionLabel(connectionState)}</p>
-                  <p>Realtime is scoped to this restaurant by the staff session and RLS.</p>
-                </div>
-              </div>
-            )}
-          </aside>
+          <div className="flex flex-wrap items-center gap-2">
+            <FlatButton onClick={() => { void loadBoard(); }}>Refresh</FlatButton>
+            <FlatButton onClick={() => { void enableSound(); }} active={soundEnabled}>
+              {soundEnabled ? 'Sound armed' : 'Enable sound'}
+            </FlatButton>
+            <FlatButton onClick={() => { void testSound(); }}>Test sound</FlatButton>
+            <FlatButton onClick={() => { void onSignOut(); }}>Sign out</FlatButton>
+            <span className="ml-2 flex items-center gap-2">
+              <ConnectionBadge state={connectionState} />
+              <span className="font-mono text-xs tracking-wider text-fg-dim tabular-nums">{clock}</span>
+            </span>
+          </div>
         </div>
-      </section>
+
+        {boardError && (
+          <p className="border-t border-line bg-accent-red/10 px-5 py-2 font-mono text-[11px] tracking-wider text-accent-red">
+            {boardError}
+          </p>
+        )}
+      </header>
+
+      <div className="grid flex-1 gap-px bg-line grid-cols-1 min-[601px]:grid-cols-2 min-[901px]:grid-cols-3">
+        {COLUMNS.map((column) => {
+          const colOrders = groupedOrders[column.key];
+
+          return (
+            <section key={column.key} className="flex min-h-0 flex-col bg-shell">
+              <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-rail px-4 py-2.5">
+                <span className={`font-mono text-[10px] font-bold uppercase tracking-[0.14em] ${column.accentText}`}>
+                  {column.title}
+                </span>
+                <span className="rounded-full border border-line bg-card px-2 py-0.5 font-mono text-[11px] text-fg-dim">
+                  {colOrders.length}
+                </span>
+              </div>
+
+              <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto p-3">
+                {loading ? (
+                  <div className="flex h-full items-center justify-center">
+                    <Spinner />
+                  </div>
+                ) : colOrders.length === 0 ? (
+                  <div className="py-6 text-center font-mono text-[11px] uppercase tracking-wider text-fg-faint">
+                    No orders
+                  </div>
+                ) : (
+                  colOrders.map((order) => (
+                    <OrderCard
+                      key={order.id}
+                      isUpdating={mutatingIds.includes(order.id)}
+                      itemCount={itemsByOrder[order.id]?.length ?? 0}
+                      order={order}
+                      onAdvance={advanceOrder}
+                      onSelect={(selected) => markOrderSeen(selected.id)}
+                      unseen={unseenPaidOrderIds.includes(order.id)}
+                    />
+                  ))
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
     </main>
   );
 }
@@ -806,7 +731,6 @@ function FullScreenMessage({
 }
 
 function OrderCard({
-  isSelected,
   isUpdating,
   itemCount,
   onAdvance,
@@ -814,7 +738,6 @@ function OrderCard({
   order,
   unseen,
 }: {
-  isSelected: boolean;
   isUpdating: boolean;
   itemCount: number;
   onAdvance: (order: Order) => Promise<void>;
@@ -828,38 +751,38 @@ function OrderCard({
     <button
       type="button"
       onClick={() => onSelect(order)}
-      className={`w-full rounded-[1.5rem] border p-4 text-left transition ${isSelected ? 'border-amber-300/70 bg-amber-300/10 shadow-lg shadow-amber-500/10' : 'border-white/10 bg-black/20 hover:border-white/20 hover:bg-black/25'}`}
+      className="w-full rounded-md border border-line bg-card p-4 text-left transition hover:border-fg-faint"
     >
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.2em] text-stone-300">
+            <span className="rounded border border-line bg-rail px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-fg-muted">
               {order.source}
             </span>
             {unseen && (
-              <span className="rounded-full bg-amber-300 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-stone-950">
-                New alert
+              <span className="rounded bg-accent-cyan px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-shell">
+                New
               </span>
             )}
           </div>
-          <h3 className="mt-3 text-xl font-semibold tracking-tight text-stone-50">
+          <h3 className="mt-3 text-xl font-semibold tracking-tight text-fg">
             {order.customer_name ?? order.customer_phone}
           </h3>
-          <p className="mt-1 text-sm text-stone-400">
+          <p className="mt-1 text-sm text-fg-muted">
             {itemCount} items · {formatCurrency(order.total_cents)} · {capitalize(order.fulfillment)}
           </p>
         </div>
-        <span className="text-xs text-stone-500">{formatKitchenTime(order.created_at)}</span>
+        <span className="font-mono text-xs text-fg-dim">{formatKitchenTime(order.created_at)}</span>
       </div>
 
       {order.notes && (
-        <p className="mt-4 line-clamp-2 text-sm leading-6 text-stone-300">
+        <p className="mt-4 line-clamp-2 text-sm leading-6 text-fg-muted">
           {order.notes}
         </p>
       )}
 
       <div className="mt-4 flex items-center justify-between gap-3">
-        <div className="text-xs uppercase tracking-[0.24em] text-stone-500">
+        <div className="font-mono text-[10px] uppercase tracking-wider text-fg-dim">
           {formatTicketAge(order.created_at)}
         </div>
         <button
@@ -869,7 +792,7 @@ function OrderCard({
             event.stopPropagation();
             void onAdvance(order);
           }}
-          className="rounded-full bg-stone-100 px-4 py-2 text-sm font-semibold text-stone-950 transition hover:bg-white disabled:cursor-not-allowed disabled:bg-stone-500 disabled:text-stone-200"
+          className="rounded bg-fg px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-shell transition hover:bg-white disabled:cursor-not-allowed disabled:bg-fg-dim disabled:text-fg-muted"
         >
           {isUpdating ? 'Updating…' : actionLabel}
         </button>
@@ -878,110 +801,40 @@ function OrderCard({
   );
 }
 
-function OrderDetails({
-  items,
-  onAdvance,
-  onClose,
-  order,
-  updating,
+function FlatButton({
+  active,
+  children,
+  onClick,
 }: {
-  items: OrderItem[];
-  onAdvance: (order: Order) => Promise<void>;
-  onClose: () => void;
-  order: Order;
-  updating: boolean;
+  active?: boolean;
+  children: React.ReactNode;
+  onClick: () => void;
 }) {
+  const base = 'rounded border px-2.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider transition';
+  const tone = active
+    ? 'border-accent-green/40 bg-accent-green/10 text-accent-green'
+    : 'border-line bg-rail text-fg-muted hover:border-accent-cyan/30 hover:bg-accent-cyan/5 hover:text-accent-cyan';
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs uppercase tracking-[0.28em] text-stone-500">Ticket detail</p>
-          <h2 className="mt-3 text-3xl font-semibold tracking-tight text-stone-50">
-            {order.customer_name ?? 'Guest'}
-          </h2>
-          <p className="mt-2 text-sm text-stone-400">{order.customer_phone}</p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-full border border-white/10 bg-white/5 px-3 py-2 text-sm text-stone-300 transition hover:bg-white/10"
-        >
-          Close
-        </button>
-      </div>
-
-      <div className="mt-6 grid gap-3 rounded-[1.5rem] border border-white/10 bg-white/5 p-4 text-sm text-stone-300">
-        <MetaRow label="Order">{order.id.slice(0, 8)}…</MetaRow>
-        <MetaRow label="Status">{capitalize(order.status)}</MetaRow>
-        <MetaRow label="Source">{capitalize(order.source)}</MetaRow>
-        <MetaRow label="Fulfillment">{capitalize(order.fulfillment)}</MetaRow>
-        <MetaRow label="Placed">{formatFullDateTime(order.created_at)}</MetaRow>
-        <MetaRow label="Total">{formatCurrency(order.total_cents)}</MetaRow>
-      </div>
-
-      <div className="mt-6 flex-1 overflow-y-auto rounded-[1.5rem] border border-white/10 bg-black/20 p-4">
-        <p className="text-xs uppercase tracking-[0.28em] text-stone-500">Items</p>
-        {items.length === 0 ? (
-          <p className="mt-4 text-sm text-stone-400">No line items loaded for this order yet.</p>
-        ) : (
-          <div className="mt-4 space-y-3">
-            {items.map((item) => (
-              <div key={item.id} className="rounded-[1.25rem] border border-white/8 bg-white/5 p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-base font-medium text-stone-100">
-                      {item.quantity}× {item.name}
-                    </p>
-                    {item.notes && <p className="mt-1 text-sm leading-6 text-stone-400">{item.notes}</p>}
-                  </div>
-                  <span className="text-sm text-stone-300">{formatCurrency(item.line_total_cents)}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {order.notes && (
-        <div className="mt-4 rounded-[1.5rem] border border-amber-300/20 bg-amber-300/10 p-4 text-sm leading-6 text-amber-50">
-          <p className="text-xs uppercase tracking-[0.28em] text-amber-200/80">Kitchen note</p>
-          <p className="mt-2">{order.notes}</p>
-        </div>
-      )}
-
-      <button
-        type="button"
-        disabled={updating}
-        onClick={() => { void onAdvance(order); }}
-        className="mt-4 rounded-full bg-emerald-400 px-5 py-3 text-sm font-semibold text-stone-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:bg-stone-500 disabled:text-stone-200"
-      >
-        {updating ? 'Updating…' : getActionLabel(order.status)}
-      </button>
-    </div>
-  );
-}
-
-function MetaRow({ children, label }: { children: React.ReactNode; label: string }) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <span className="text-stone-500">{label}</span>
-      <span className="text-right text-stone-100">{children}</span>
-    </div>
+    <button type="button" onClick={onClick} className={`${base} ${tone}`}>
+      {children}
+    </button>
   );
 }
 
 function ConnectionBadge({ state }: { state: KitchenConnectionState }) {
-  const config = {
-    connected: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200',
-    connecting: 'border-sky-400/30 bg-sky-400/10 text-sky-200',
-    error: 'border-red-400/30 bg-red-400/10 text-red-200',
-    offline: 'border-stone-400/30 bg-stone-400/10 text-stone-200',
-    reconnecting: 'border-amber-300/30 bg-amber-300/10 text-amber-100',
-  } as const;
+  const config: Record<KitchenConnectionState, { dot: string; label: string }> = {
+    connected:    { dot: 'bg-accent-green animate-live-pulse',          label: 'Live' },
+    connecting:   { dot: 'bg-accent-amber animate-live-pulse-fast',     label: 'Connecting' },
+    reconnecting: { dot: 'bg-accent-amber animate-live-pulse-fast',     label: 'Reconnecting' },
+    error:        { dot: 'bg-accent-red animate-live-pulse-fast',       label: 'Realtime issue' },
+    offline:      { dot: 'bg-accent-red animate-live-pulse-fast',       label: 'Offline' },
+  };
+  const { dot, label } = config[state];
 
   return (
-    <span className={`rounded-full border px-3 py-1 text-[11px] ${config[state]}`}>
-      {getConnectionLabel(state)}
+    <span className="flex items-center gap-2 font-mono text-[11px] tracking-wider text-fg-muted">
+      <span className={`h-[7px] w-[7px] rounded-full ${dot}`} />
+      {label}
     </span>
   );
 }
@@ -1005,13 +858,6 @@ function formatCurrency(cents: number) {
     currency: 'USD',
     minimumFractionDigits: 2,
   }).format(cents / 100);
-}
-
-function formatFullDateTime(iso: string) {
-  return new Intl.DateTimeFormat('en-US', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(iso));
 }
 
 function formatKitchenTime(iso: string) {
@@ -1055,22 +901,3 @@ function getActionLabel(status: Order['status']) {
   return 'Advance';
 }
 
-function getConnectionLabel(state: KitchenConnectionState) {
-  if (state === 'connected') {
-    return 'Realtime live';
-  }
-
-  if (state === 'connecting') {
-    return 'Connecting';
-  }
-
-  if (state === 'reconnecting') {
-    return 'Reconnecting';
-  }
-
-  if (state === 'offline') {
-    return 'Offline';
-  }
-
-  return 'Realtime issue';
-}
