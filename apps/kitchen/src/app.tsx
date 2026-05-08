@@ -761,7 +761,11 @@ function OrderCard({
   })();
 
   // Timer color follows urgency directly. Urgent pulses.
+  // Ready always shows solid green regardless of elapsed time —
+  // the timer text is replaced with "READY" but its color must
+  // not pulse red.
   const timerClass = (() => {
+    if (order.status === 'ready') return 'text-accent-green';
     if (urgency === 'urgent') return 'text-accent-red animate-timer-pulse';
     if (urgency === 'warning') return 'text-accent-amber';
     return 'text-accent-green';
@@ -776,11 +780,19 @@ function OrderCard({
   const orderNumberDisplay = formatOrderNumberPlaceholder(order.id);
 
   return (
-    <button
-      type="button"
+    // Card body is a non-button container so the advance <button> can
+    // sit inside without nesting interactive elements (HTML invalid).
+    <div
+      role="button"
+      tabIndex={0}
       onClick={() => onSelect(order)}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        onSelect(order);
+      }}
       aria-label={`Order ${orderNumberDisplay} for ${order.customer_name ?? order.customer_phone}`}
-      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/40 before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${accentBar}`}
+      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${accentBar}`}
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2.5 border-b border-line px-3.5 py-2.5 pl-[18px]">
@@ -852,33 +864,24 @@ function OrderCard({
       </div>
 
       {/* Advance */}
-      <div
-        role="button"
-        tabIndex={isUpdating ? -1 : 0}
-        aria-disabled={isUpdating}
+      <button
+        type="button"
+        disabled={isUpdating}
         onClick={(event) => {
           event.stopPropagation();
-          if (isUpdating) return;
           void onAdvance(order);
         }}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (isUpdating) return;
-          void onAdvance(order);
-        }}
-        className={`block w-full border-t border-line px-3.5 py-2.5 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition ${
+        className={`block w-full border-t border-line px-3.5 py-2.5 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition focus:outline-none ${
           isUpdating
             ? 'cursor-wait text-fg-faint'
             : order.status === 'ready'
-              ? 'cursor-pointer text-fg-muted hover:bg-accent-green/[0.07] hover:text-accent-green'
-              : 'cursor-pointer text-fg-muted hover:bg-accent-cyan/[0.07] hover:text-accent-cyan'
+              ? 'cursor-pointer text-fg-muted hover:bg-accent-green/[0.07] hover:text-accent-green focus-visible:bg-accent-green/[0.14] focus-visible:text-accent-green'
+              : 'cursor-pointer text-fg-muted hover:bg-accent-cyan/[0.07] hover:text-accent-cyan focus-visible:bg-accent-cyan/[0.14] focus-visible:text-accent-cyan'
         }`}
       >
         {isUpdating ? 'Updating…' : actionLabel}
-      </div>
-    </button>
+      </button>
+    </div>
   );
 }
 
