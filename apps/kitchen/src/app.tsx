@@ -13,6 +13,7 @@ import {
   type KitchenConnectionState,
   VISIBLE_KITCHEN_STATUSES,
 } from './lib/board';
+import { useElapsedTimer } from './hooks/useElapsedTimer';
 import { supabase } from './lib/supabase';
 
 const FUNCTIONS_URL =
@@ -617,7 +618,7 @@ function KitchenBoard({
                     <OrderCard
                       key={order.id}
                       isUpdating={mutatingIds.includes(order.id)}
-                      itemCount={itemsByOrder[order.id]?.length ?? 0}
+                      items={itemsByOrder[order.id] ?? []}
                       order={order}
                       onAdvance={advanceOrder}
                       onSelect={(selected) => markOrderSeen(selected.id)}
@@ -732,70 +733,150 @@ function FullScreenMessage({
 
 function OrderCard({
   isUpdating,
-  itemCount,
+  items,
   onAdvance,
   onSelect,
   order,
   unseen,
 }: {
   isUpdating: boolean;
-  itemCount: number;
+  items: OrderItem[];
   onAdvance: (order: Order) => Promise<void>;
   onSelect: (order: Order) => void;
   order: Order;
   unseen: boolean;
 }) {
+  const timerStart = order.preparing_at ?? order.paid_at ?? order.created_at;
+  const { display, urgency } = useElapsedTimer(timerStart, order.status);
   const actionLabel = getActionLabel(order.status);
+
+  // Left accent bar — cyan-blink on paid (regardless of timer urgency),
+  // otherwise follows the timer urgency. Ready stays solid green.
+  const accentBar = (() => {
+    if (order.status === 'paid') return 'before:bg-accent-cyan before:animate-accent-blink';
+    if (order.status === 'ready') return 'before:bg-accent-green';
+    if (urgency === 'urgent') return 'before:bg-accent-red before:animate-accent-blink-fast';
+    if (urgency === 'warning') return 'before:bg-accent-amber';
+    return 'before:bg-accent-green';
+  })();
+
+  // Timer color follows urgency directly. Urgent pulses.
+  const timerClass = (() => {
+    if (urgency === 'urgent') return 'text-accent-red animate-timer-pulse';
+    if (urgency === 'warning') return 'text-accent-amber';
+    return 'text-accent-green';
+  })();
+
+  const fulfillmentBadge =
+    order.fulfillment === 'delivery'
+      ? 'border-accent-orange/25 bg-accent-orange/10 text-accent-orange'
+      : 'border-accent-cyan/25 bg-accent-cyan/10 text-accent-cyan';
+
+  const itemCount = items.length;
+  const orderNumberDisplay = formatOrderNumberPlaceholder(order.id);
 
   return (
     <button
       type="button"
       onClick={() => onSelect(order)}
-      className="w-full rounded-md border border-line bg-card p-4 text-left transition hover:border-fg-faint"
+      aria-label={`Order ${orderNumberDisplay} for ${order.customer_name ?? order.customer_phone}`}
+      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/40 before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${accentBar}`}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded border border-line bg-rail px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-fg-muted">
-              {order.source}
-            </span>
+      {/* Header */}
+      <div className="flex items-start justify-between gap-2.5 border-b border-line px-3.5 py-2.5 pl-[18px]">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 font-mono text-[28px] font-extrabold leading-none tracking-tight text-fg md:text-[32px]">
+            {orderNumberDisplay}
             {unseen && (
-              <span className="rounded bg-accent-cyan px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-shell">
-                New
+              <span className="animate-badge-pop rounded-sm bg-accent-cyan px-1.5 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-shell">
+                NEW
               </span>
             )}
           </div>
-          <h3 className="mt-3 text-xl font-semibold tracking-tight text-fg">
-            {order.customer_name ?? order.customer_phone}
-          </h3>
-          <p className="mt-1 text-sm text-fg-muted">
-            {itemCount} items · {formatCurrency(order.total_cents)} · {capitalize(order.fulfillment)}
-          </p>
+          <div className="mt-1 truncate font-condensed text-[17px] font-bold uppercase tracking-wide text-fg">
+            {(order.customer_name ?? order.customer_phone).toUpperCase()}
+          </div>
         </div>
-        <span className="font-mono text-xs text-fg-dim">{formatKitchenTime(order.created_at)}</span>
+
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span
+            className={`rounded-sm border px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider ${fulfillmentBadge}`}
+          >
+            {order.fulfillment === 'delivery' ? 'Delivery' : 'Pickup'}
+          </span>
+          <span className={`font-mono text-[13px] font-semibold tracking-wider tabular-nums ${timerClass}`}>
+            {order.status === 'ready' ? 'READY' : display}
+          </span>
+          <span className="font-mono text-[10px] tracking-wider text-fg-muted">
+            {itemCount} item{itemCount === 1 ? '' : 's'}
+          </span>
+        </div>
       </div>
 
-      {order.notes && (
-        <p className="mt-4 line-clamp-2 text-sm leading-6 text-fg-muted">
-          {order.notes}
-        </p>
-      )}
+      {/* Items */}
+      <div className="px-3.5 py-2 pl-[18px]">
+        {items.length === 0 ? (
+          <p className="py-1.5 font-mono text-[10px] uppercase tracking-wider text-fg-faint">No items loaded</p>
+        ) : (
+          items.map((item, index) => (
+            <div
+              key={item.id}
+              className={`py-1.5 ${index < items.length - 1 ? 'border-b border-white/[0.04]' : ''}`}
+            >
+              <div className="flex items-baseline gap-2">
+                <span className="min-w-6 shrink-0 font-mono text-[16px] font-extrabold leading-none text-fg md:text-[18px]">
+                  {item.quantity}×
+                </span>
+                <span className="font-condensed text-[18px] font-bold uppercase leading-tight tracking-wide text-fg md:text-[20px]">
+                  {item.name}
+                </span>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
 
-      <div className="mt-4 flex items-center justify-between gap-3">
-        <div className="font-mono text-[10px] uppercase tracking-wider text-fg-dim">
-          {formatTicketAge(order.created_at)}
-        </div>
-        <button
-          type="button"
-          disabled={isUpdating}
-          onClick={(event) => {
-            event.stopPropagation();
-            void onAdvance(order);
-          }}
-          className="rounded bg-fg px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-shell transition hover:bg-white disabled:cursor-not-allowed disabled:bg-fg-dim disabled:text-fg-muted"
-        >
-          {isUpdating ? 'Updating…' : actionLabel}
-        </button>
+      {/* Footer */}
+      <div className="flex items-center justify-between gap-2 border-t border-line px-3.5 py-2 pl-[18px]">
+        <span className="font-mono text-[10px] tracking-wider text-fg-muted">{formatSource(order.source)}</span>
+        {order.requested_for && (
+          <div className="text-right">
+            <div className="font-mono text-[9px] uppercase tracking-wider text-fg-muted">
+              {order.fulfillment === 'delivery' ? 'Est. delivery' : 'Pickup'}
+            </div>
+            <div className="font-mono text-xs font-semibold tracking-wider text-fg tabular-nums">
+              {formatPickupTime(order.requested_for)}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Advance */}
+      <div
+        role="button"
+        tabIndex={isUpdating ? -1 : 0}
+        aria-disabled={isUpdating}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (isUpdating) return;
+          void onAdvance(order);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (isUpdating) return;
+          void onAdvance(order);
+        }}
+        className={`block w-full border-t border-line px-3.5 py-2.5 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition ${
+          isUpdating
+            ? 'cursor-wait text-fg-faint'
+            : order.status === 'ready'
+              ? 'cursor-pointer text-fg-muted hover:bg-accent-green/[0.07] hover:text-accent-green'
+              : 'cursor-pointer text-fg-muted hover:bg-accent-cyan/[0.07] hover:text-accent-cyan'
+        }`}
+      >
+        {isUpdating ? 'Updating…' : actionLabel}
       </div>
     </button>
   );
@@ -848,19 +929,7 @@ function Spinner() {
   );
 }
 
-function capitalize(value: string) {
-  return value.replace(/_/g, ' ').replace(/^./, (character) => character.toUpperCase());
-}
-
-function formatCurrency(cents: number) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: 2,
-  }).format(cents / 100);
-}
-
-function formatKitchenTime(iso: string) {
+function formatPickupTime(iso: string) {
   return new Intl.DateTimeFormat('en-US', {
     hour: 'numeric',
     minute: '2-digit',
@@ -868,36 +937,33 @@ function formatKitchenTime(iso: string) {
   }).format(new Date(iso));
 }
 
-function formatTicketAge(iso: string) {
-  const elapsedMs = Date.now() - new Date(iso).getTime();
-  const elapsedMinutes = Math.max(0, Math.round(elapsedMs / 60000));
+// Placeholder until per-restaurant order_number lands (issue #69).
+// Last 4 hex chars of the UUID, e.g. "#A3F2".
+function formatOrderNumberPlaceholder(orderId: string): string {
+  return `#${orderId.replace(/-/g, '').slice(-4).toUpperCase()}`;
+}
 
-  if (elapsedMinutes < 1) {
-    return 'Just now';
-  }
-
-  if (elapsedMinutes < 60) {
-    return `${elapsedMinutes} min ago`;
-  }
-
-  const hours = Math.floor(elapsedMinutes / 60);
-  const minutes = elapsedMinutes % 60;
-  return `${hours}h ${minutes}m ago`;
+function formatSource(source: string): string {
+  const s = source.toLowerCase();
+  if (s === 'voice' || s === 'phone' || s === 'vapi') return '📞 Phone';
+  if (s === 'walk_in' || s === 'walkin' || s === 'admin' || s === 'manual') return '🚶 Walk-in';
+  if (s === 'web' || s === 'online' || s === 'qr') return '🌐 Online';
+  return source;
 }
 
 function getActionLabel(status: Order['status']) {
   if (status === 'paid') {
-    return 'Start prep';
+    return '→ Start Preparing';
   }
 
   if (status === 'preparing') {
-    return 'Mark ready';
+    return '→ Mark Ready';
   }
 
   if (status === 'ready') {
-    return 'Complete';
+    return '✓ Complete Order';
   }
 
-  return 'Advance';
+  return '→ Advance';
 }
 

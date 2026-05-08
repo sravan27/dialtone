@@ -27,6 +27,7 @@
 
   /* Animations (consumed by future issues; no visual change yet) */
   --animate-accent-blink: accent-blink 1.2s ease infinite;
+  --animate-accent-blink-fast: accent-blink 0.8s ease infinite;
   --animate-live-pulse: live-pulse 2.5s ease infinite;
   --animate-live-pulse-fast: live-pulse 0.8s ease infinite;
   --animate-timer-pulse: timer-pulse 1s ease infinite;
