@@ -24,7 +24,12 @@ const FUNCTIONS_URL =
 type Session = Awaited<ReturnType<typeof supabase.auth.getSession>>['data']['session'];
 
 type Order = Database['public']['Tables']['orders']['Row'];
-type OrderItem = Database['public']['Tables']['order_items']['Row'];
+type OrderItemRow = Database['public']['Tables']['order_items']['Row'];
+type OrderItemModifier = Pick<
+  Database['public']['Tables']['order_item_modifiers']['Row'],
+  'id' | 'option_name' | 'price_delta_cents'
+>;
+type OrderItem = OrderItemRow & { order_item_modifiers: OrderItemModifier[] };
 type StaffRole = Database['public']['Enums']['staff_role'];
 
 type KitchenUser = {
@@ -240,7 +245,7 @@ function KitchenBoard({
 
     const { data, error } = await supabase
       .from('order_items')
-      .select('*')
+      .select('*, order_item_modifiers (id, option_name, price_delta_cents)')
       .in('order_id', orderIds)
       .order('sort_order');
 
@@ -254,7 +259,7 @@ function KitchenBoard({
       nextItems[orderId] = [];
     }
 
-    for (const item of data ?? []) {
+    for (const item of (data ?? []) as OrderItem[]) {
       const orderItems = nextItems[item.order_id] ?? [];
       orderItems.push(item);
       nextItems[item.order_id] = orderItems;
@@ -266,7 +271,7 @@ function KitchenBoard({
   const fetchItemsForOrder = useCallback(async (orderId: string) => {
     const { data, error } = await supabase
       .from('order_items')
-      .select('*')
+      .select('*, order_item_modifiers (id, option_name, price_delta_cents)')
       .eq('order_id', orderId)
       .order('sort_order');
 
@@ -277,7 +282,7 @@ function KitchenBoard({
 
     setItemsByOrder((current) => ({
       ...current,
-      [orderId]: data ?? [],
+      [orderId]: (data ?? []) as OrderItem[],
     }));
   }, []);
 
@@ -843,6 +848,23 @@ function OrderCard({
                   {item.name}
                 </span>
               </div>
+
+              {item.order_item_modifiers.length > 0 && (
+                <div className="ml-8 mt-1 flex flex-wrap gap-1">
+                  {item.order_item_modifiers.map((mod) => {
+                    const delta = formatPriceDelta(mod.price_delta_cents);
+                    return (
+                      <span
+                        key={mod.id}
+                        className="inline-flex items-center gap-1 rounded-sm border border-accent-cyan/20 bg-accent-cyan/[0.08] px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wide text-accent-cyan"
+                      >
+                        {mod.option_name}
+                        {delta && <span className="text-[9px] text-fg-muted">{delta}</span>}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ))
         )}
@@ -930,6 +952,12 @@ function Spinner() {
       <path className="opacity-80" fill="currentColor" d="M4 12a8 8 0 0 1 8-8v8H4Z" />
     </svg>
   );
+}
+
+function formatPriceDelta(cents: number): string | null {
+  if (cents === 0) return null;
+  const sign = cents > 0 ? '+' : '-';
+  return `${sign}$${(Math.abs(cents) / 100).toFixed(2)}`;
 }
 
 function formatPickupTime(iso: string) {
