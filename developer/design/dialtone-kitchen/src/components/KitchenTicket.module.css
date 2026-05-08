@@ -1,0 +1,356 @@
+/* KitchenTicket.module.css */
+/* Industrial/utilitarian dark theme — built for readability at distance */
+
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Barlow+Condensed:wght@400;500;600;700;800;900&display=swap');
+
+/* ── Ticket shell ── */
+.ticket {
+  position: relative;
+  background: #1A1A1A;
+  border: 1px solid #2E2E2E;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  font-family: 'Barlow Condensed', sans-serif;
+}
+
+.ticket:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* Left accent bar — urgency coded */
+.ticket::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 4px;
+  z-index: 1;
+}
+
+.urgencyNew::before    { background: #22D3EE; animation: accentBlink 1.2s ease infinite; }
+.urgencyNormal::before { background: #22C55E; }
+.urgencyWarning::before{ background: #F59E0B; }
+.urgencyUrgent::before { background: #EF4444; animation: accentBlink 0.8s ease infinite; }
+
+@keyframes accentBlink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.25; }
+}
+
+/* ── Header ── */
+.header {
+  padding: 12px 14px 10px 18px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid #2E2E2E;
+}
+
+.headerLeft { flex: 1; min-width: 0; }
+
+.orderNum {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 28px;
+  font-weight: 800;
+  color: #FFFFFF;
+  line-height: 1;
+  letter-spacing: -1px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.newBadge {
+  font-size: 9px;
+  font-weight: 800;
+  background: #22D3EE;
+  color: #000000;
+  padding: 2px 6px;
+  border-radius: 2px;
+  letter-spacing: 0.1em;
+  animation: badgePop 0.3s ease;
+}
+
+@keyframes badgePop {
+  from { transform: scale(0.7); opacity: 0; }
+  to   { transform: scale(1);   opacity: 1; }
+}
+
+.customerName {
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  color: #F0EDE8;
+  letter-spacing: 0.04em;
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.headerRight {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* ── Fulfillment badge ── */
+.fulfillment {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 3px 8px;
+  border-radius: 3px;
+  text-transform: uppercase;
+}
+
+.fulfillment_pickup {
+  background: rgba(34, 211, 238, 0.12);
+  color: #22D3EE;
+  border: 1px solid rgba(34, 211, 238, 0.25);
+}
+
+.fulfillment_delivery {
+  background: rgba(249, 115, 22, 0.12);
+  color: #F97316;
+  border: 1px solid rgba(249, 115, 22, 0.25);
+}
+
+.fulfillment_dine_in {
+  background: rgba(168, 85, 247, 0.12);
+  color: #A855F7;
+  border: 1px solid rgba(168, 85, 247, 0.25);
+}
+
+/* ── Timer ── */
+.timer {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.timer_normal  { color: #22C55E; }
+.timer_warning { color: #F59E0B; }
+.timer_urgent  { color: #EF4444; animation: timerPulse 1s ease infinite; }
+
+@keyframes timerPulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.4; }
+}
+
+.itemCount {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: #6B6560;
+  letter-spacing: 0.06em;
+}
+
+/* ── Items ── */
+.items {
+  padding: 8px 14px 8px 18px;
+  flex: 1;
+}
+
+.categoryGroup { margin-bottom: 4px; }
+
+.categoryLabel {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 600;
+  color: #6B6560;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 4px 0 3px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  margin-bottom: 4px;
+}
+
+.orderItem {
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.orderItem:last-child { border-bottom: none; }
+
+.itemMain {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.itemQty {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 16px;
+  font-weight: 800;
+  color: #FFFFFF;
+  min-width: 24px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.itemName {
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  color: #F0EDE8;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+}
+
+/* ── Modifiers ── */
+.modifiers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  margin-left: 32px;
+}
+
+.modifier {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: rgba(34, 211, 238, 0.08);
+  color: #22D3EE;
+  border: 1px solid rgba(34, 211, 238, 0.2);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.modifierPrice {
+  color: #6B6560;
+  font-size: 9px;
+}
+
+/* ── Special instructions ── */
+.specialNote {
+  margin-top: 5px;
+  margin-left: 32px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #F59E0B;
+  background: rgba(245, 158, 11, 0.07);
+  border: 1px solid rgba(245, 158, 11, 0.2);
+  border-radius: 3px;
+  padding: 4px 8px;
+}
+
+.specialNote::before {
+  content: '! ';
+  font-weight: 700;
+}
+
+/* ── Allergen flag ── */
+.allergenFlag {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 5px;
+  margin-left: 32px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: #EF4444;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: 3px;
+  padding: 4px 8px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.allergenIcon { flex-shrink: 0; }
+.allergenText { line-height: 1.4; }
+
+/* ── Footer ── */
+.footer {
+  padding: 8px 14px 9px 18px;
+  border-top: 1px solid #2E2E2E;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.source {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: #6B6560;
+  letter-spacing: 0.06em;
+}
+
+.pickupTime { text-align: right; }
+
+.pickupLabel {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  color: #6B6560;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 1px;
+}
+
+.pickupValue {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: #F0EDE8;
+  letter-spacing: 0.04em;
+}
+
+/* ── Advance button ── */
+.advanceBtn {
+  width: 100%;
+  padding: 11px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: none;
+  border-top: 1px solid #2E2E2E;
+  color: #6B6560;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+  text-align: center;
+}
+
+.advanceBtn:hover {
+  background: rgba(34, 211, 238, 0.07);
+  color: #22D3EE;
+}
+
+.advanceBtn:active {
+  background: rgba(34, 211, 238, 0.14);
+}
+
+.advanceBtnReady:hover {
+  background: rgba(34, 197, 94, 0.07);
+  color: #22C55E;
+}
+
+.advanceBtnReady:active {
+  background: rgba(34, 197, 94, 0.14);
+}
+
+/* ── Responsive — larger text on tablet ── */
+@media (min-width: 768px) {
+  .orderNum  { font-size: 32px; }
+  .itemName  { font-size: 20px; }
+  .itemQty   { font-size: 18px; }
+  .timer     { font-size: 14px; }
+}
