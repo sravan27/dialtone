@@ -12,17 +12,15 @@ import { centsToSpokenDollars } from '../voice/numbers.ts';
 
 export interface PaymentLinkSmsInput {
   restaurant_name: string;
-  restaurant_tagline?: string | null;
   total_cents: number;
   payment_url: string;
 }
 
 export function paymentLinkSms(input: PaymentLinkSmsInput): string {
   const total = formatUsdShort(input.total_cents);
-  const tagline = input.restaurant_tagline
-    ? ` — ${input.restaurant_tagline}`
-    : '';
-  return `${input.restaurant_name}${tagline}: your order total is ${total}. Pay here: ${input.payment_url}`;
+  // Keep payment-link SMS compact to reduce multipart delivery failures
+  // and carrier filtering on long transactional messages.
+  return `${input.restaurant_name}: total ${total}. Pay: ${input.payment_url}`;
 }
 
 export interface OrderStatusSmsInput {

@@ -1,0 +1,25 @@
+flowchart TD
+    A["Create feature branch<br/>(feat/*, fix/*, chore/*)"] --> B["Push & Create PR to main"]
+    B --> C["CI: Fast lane<br/>(lint + typecheck + unit)"]
+    C -->|FAIL| D["⚠️ Fix issues<br/>commit & push"]
+    D --> C
+    C -->|PASS| E["CI: Full lane<br/>(integration + coverage)"]
+    E -->|FAIL| D
+    E -->|PASS| F["✅ All checks green"]
+    F --> G["Merge PR to main<br/>(--merge --delete-branch)"]
+    G --> H["Auto-deploy to staging<br/>(admin-staging, kitchen-staging)"]
+    H --> I["Create Release PR<br/>main → prod"]
+    I --> J["CI runs on release PR<br/>(same gates as feature PR)"]
+    J -->|FAIL| K["⚠️ Fix in new PR<br/>back to main first"]
+    K --> B
+    J -->|PASS| L["✅ Release PR green"]
+    L --> M["Merge Release PR to prod<br/>(--merge)"]
+    M --> N["Auto-deploy to production<br/>(admin.dialtone.menu,<br/>kitchen.dialtone.menu)"]
+    
+    style A fill:#e1f5ff
+    style F fill:#c8e6c9
+    style L fill:#c8e6c9
+    style H fill:#fff9c4
+    style N fill:#fff9c4
+    style D fill:#ffccbc
+    style K fill:#ffccbc

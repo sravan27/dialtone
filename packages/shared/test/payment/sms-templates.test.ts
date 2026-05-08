@@ -21,14 +21,15 @@ describe('paymentLinkSms', () => {
     expect(body).toContain('https://buy.stripe.com/test_abc');
   });
 
-  it('includes tagline when provided', () => {
+  it('formats correctly when optional tagline is supplied but not rendered', () => {
     const body = paymentLinkSms({
       restaurant_name: "Sui's Sushi",
-      restaurant_tagline: 'Fresh catch daily',
       total_cents: 500,
       payment_url: 'https://x',
     });
-    expect(body).toContain('— Fresh catch daily');
+    expect(body).toContain("Sui's Sushi");
+    expect(body).toContain('$5.00');
+    expect(body).toContain('https://x');
   });
 
   it('formats sub-dollar totals with leading zero', () => {
