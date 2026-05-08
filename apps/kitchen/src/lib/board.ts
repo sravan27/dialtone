@@ -6,10 +6,21 @@ type OrderStatus = Database['public']['Enums']['order_status'];
 export type KitchenVisibleStatus = Extract<OrderStatus, 'paid' | 'preparing' | 'ready'>;
 export type KitchenColumnKey = 'new' | 'preparing' | 'ready';
 export type KitchenConnectionState = 'connected' | 'connecting' | 'error' | 'offline' | 'reconnecting';
+export type TimerUrgency = 'normal' | 'warning' | 'urgent';
 
 export type RealtimeSubscriptionState = 'SUBSCRIBED' | 'CHANNEL_ERROR' | 'TIMED_OUT' | 'CLOSED';
 
 export const VISIBLE_KITCHEN_STATUSES: KitchenVisibleStatus[] = ['paid', 'preparing', 'ready'];
+
+export const TIMER_WARNING_MINUTES = 12;
+export const TIMER_URGENT_MINUTES = 20;
+
+export function getTimerUrgency(status: OrderStatus, elapsedMinutes: number): TimerUrgency {
+  if (!isVisibleKitchenStatus(status)) return 'normal';
+  if (elapsedMinutes >= TIMER_URGENT_MINUTES) return 'urgent';
+  if (elapsedMinutes >= TIMER_WARNING_MINUTES) return 'warning';
+  return 'normal';
+}
 
 export function getKitchenColumn(status: KitchenVisibleStatus): KitchenColumnKey {
   if (status === 'paid') {

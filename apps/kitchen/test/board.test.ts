@@ -7,6 +7,7 @@ import {
   getKitchenColumn,
   getNextKitchenStatus,
   getInitialConnectionState,
+  getTimerUrgency,
   isVisibleKitchenStatus,
   shouldAlertForKitchenOrder,
   upsertKitchenOrder,
@@ -133,5 +134,36 @@ describe('kitchen board helpers', () => {
     expect(ready.optimisticOrder.status).toBe('ready');
     expect(ready.optimisticOrder.preparing_at).toBe(now);
     expect(ready.optimisticOrder.ready_at).toBe('2026-04-19T18:18:00.000Z');
+  });
+
+  describe('getTimerUrgency', () => {
+    it('returns normal below the warning threshold', () => {
+      expect(getTimerUrgency('preparing', 0)).toBe('normal');
+      expect(getTimerUrgency('preparing', 11)).toBe('normal');
+    });
+
+    it('returns warning at 12 minutes through 19 minutes', () => {
+      expect(getTimerUrgency('preparing', 12)).toBe('warning');
+      expect(getTimerUrgency('preparing', 19)).toBe('warning');
+    });
+
+    it('returns urgent at 20 minutes and beyond', () => {
+      expect(getTimerUrgency('preparing', 20)).toBe('urgent');
+      expect(getTimerUrgency('preparing', 25)).toBe('urgent');
+    });
+
+    it('always returns normal for non-KDS statuses', () => {
+      expect(getTimerUrgency('completed', 0)).toBe('normal');
+      expect(getTimerUrgency('completed', 25)).toBe('normal');
+      expect(getTimerUrgency('cancelled', 25)).toBe('normal');
+      expect(getTimerUrgency('pending_payment', 25)).toBe('normal');
+    });
+
+    it('applies the same thresholds to paid and ready statuses', () => {
+      expect(getTimerUrgency('paid', 11)).toBe('normal');
+      expect(getTimerUrgency('paid', 20)).toBe('urgent');
+      expect(getTimerUrgency('ready', 11)).toBe('normal');
+      expect(getTimerUrgency('ready', 20)).toBe('urgent');
+    });
   });
 });
