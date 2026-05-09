@@ -14,7 +14,11 @@
       "Bash(git pull *)",
       "Bash(git add *)",
       "Bash(git commit -m ' *)",
-      "WebSearch"
+      "WebSearch",
+      "Bash(curl -sI https://kitchen.dialtone.menu/)",
+      "Bash(curl -sI https://kitchen-staging.dialtone.menu/)",
+      "Bash(curl -s https://kitchen.dialtone.menu/assets/index-bc00-PmI.js)",
+      "Bash(curl -s https://kitchen-staging.dialtone.menu/assets/index-_3cDpc69.js)"
     ]
   }
 }
