@@ -1,0 +1,199 @@
+/* KitchenBoard.module.css */
+
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Barlow+Condensed:wght@400;500;600;700;800;900&display=swap');
+
+.board {
+  min-height: 100vh;
+  background: #0F0F0F;
+  display: flex;
+  flex-direction: column;
+  font-family: 'Barlow Condensed', sans-serif;
+  color: #F0EDE8;
+}
+
+/* ── Header ── */
+.boardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  border-bottom: 1px solid #2E2E2E;
+  background: #111111;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.boardTitle {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-weight: 600;
+  color: #6B6560;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.boardTitleDim { color: #3A3A3A; }
+
+.boardStats {
+  display: flex;
+  gap: 18px;
+}
+
+.stat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: #6B6560;
+  letter-spacing: 0.04em;
+}
+
+.statDot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
+}
+
+.stat_new .statDot      { background: #22D3EE; }
+.stat_preparing .statDot{ background: #F59E0B; }
+.stat_ready .statDot    { background: #22C55E; }
+
+.connectionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.connDot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
+}
+
+.connDotLive { background: #22C55E; animation: livePulse 2.5s ease infinite; }
+.connDotOff  { background: #EF4444; animation: livePulse 0.8s ease infinite; }
+
+@keyframes livePulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.3; }
+}
+
+.connLabel {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: #6B6560;
+  letter-spacing: 0.06em;
+}
+
+.clock {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: #4A4A4A;
+  letter-spacing: 0.06em;
+  margin-left: 8px;
+}
+
+/* ── Columns ── */
+.columns {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1px;
+  flex: 1;
+  background: #2E2E2E;
+}
+
+.column {
+  background: #0F0F0F;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.colHeader {
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #2E2E2E;
+  background: #111111;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.colLabel {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.column_new .colLabel      { color: #22D3EE; }
+.column_preparing .colLabel{ color: #F59E0B; }
+.column_ready .colLabel    { color: #22C55E; }
+
+.colCount {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: #4A4A4A;
+  background: #1A1A1A;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid #2E2E2E;
+}
+
+.ticketList {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.empty {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: #3A3A3A;
+  letter-spacing: 0.08em;
+  text-align: center;
+  padding: 24px 0;
+  text-transform: uppercase;
+}
+
+/* ── Loading ── */
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 100vh;
+  background: #0F0F0F;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: #6B6560;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.loadingDot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: #22D3EE;
+  animation: livePulse 1s ease infinite;
+}
+
+/* ── Responsive — tablet landscape ── */
+@media (max-width: 900px) {
+  .columns {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .columns {
+    grid-template-columns: 1fr;
+  }
+
+  .boardStats { display: none; }
+}
