@@ -57,6 +57,17 @@ const STATUS_CONFIG = {
     classes: 'bg-amber-950 text-amber-300 ring-1 ring-amber-900/60',
     icon: 'clock',
   },
+  // Kitchen-stage statuses — admin doesn't filter on these but they
+  // can appear in the table when "All" is selected (e.g. an operator
+  // peeking at the queue). Don't fall through to the cancelled badge.
+  preparing: {
+    label: 'Preparing',
+    classes: 'bg-blue-950 text-blue-300 ring-1 ring-blue-900/60',
+  },
+  ready: {
+    label: 'Ready',
+    classes: 'bg-purple-950 text-purple-300 ring-1 ring-purple-900/60',
+  },
   failed: {
     label: 'Failed',
     classes: 'bg-red-950 text-red-300 ring-1 ring-red-900/60',
@@ -142,9 +153,15 @@ function StatusFilterPills({ orders, activeFilter, onChange }) {
     return c;
   }, [orders]);
 
+  // Note: `preparing` and `ready` are kitchen-stage transitions surfaced
+  // in the kitchen app, not the admin. Admin orders in those states roll
+  // up under "All" — adding pills here would clutter the row without
+  // giving operators a meaningful filter (the kitchen tablet handles
+  // those transitions in real time).
   const filters = [
     { key: 'all', label: 'All' },
     { key: 'pending_payment', label: 'Pending' },
+    { key: 'paid', label: 'Paid' },
     { key: 'completed', label: 'Completed' },
     { key: 'failed', label: 'Failed' },
     { key: 'cancelled', label: 'Cancelled' },

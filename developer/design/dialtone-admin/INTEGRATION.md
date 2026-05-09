@@ -72,6 +72,7 @@ Each handler hits your Cloudflare Worker. Suggested endpoints:
 | onManualOrder     | —      | open a modal, don't navigate        |
 
 The cancel endpoint should:
+
 1. Update `orders.status = 'cancelled'` in Supabase
 2. Issue a Stripe refund if `status` was `paid`
 3. Send the customer a cancellation SMS via Telnyx
@@ -93,6 +94,22 @@ enough for routing.
 Optional but nice: persist `statusFilter` to a URL search param so deep links
 (`/orders?status=pending_payment`) work and refresh doesn't reset the view.
 The current implementation uses local state only.
+
+## Status filter pill set
+
+Six pills, in order: **All / Pending / Paid / Completed / Failed / Cancelled**.
+
+`paid` is a distinct pill — not merged under `completed` — because the lifecycle is
+`pending_payment → paid → preparing → ready → completed`. "Customer paid, kitchen
+hasn't started" is a real operational state worth filtering on, and the visual
+collapse of paid/completed under one badge style does NOT imply they're the same
+state in the data.
+
+`preparing` and `ready` deliberately do NOT get pills — they're kitchen-stage
+transitions surfaced on the kitchen tablet, not actionable for admin. Orders in
+those states roll up under "All". Their badge styles are still defined in
+`STATUS_CONFIG` so they render correctly when visible (rather than falling
+through to the `cancelled` gray badge).
 
 ## Design decisions worth noting
 
