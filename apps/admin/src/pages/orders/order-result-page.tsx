@@ -7,6 +7,7 @@ import {
   googleFontHref,
   hexToRgba,
   safeFontFamily,
+  safeLogoUrl,
 } from '../../lib/branding';
 
 /**
@@ -96,6 +97,7 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
   const fontFamily = safeFontFamily(branding?.font ?? null);
   const displayName = branding?.display_name ?? branding?.name ?? 'DialTone';
   const tagline = branding?.tagline ?? null;
+  const logoSrc = safeLogoUrl(branding?.logo_url);
 
   if (!loaded) {
     return (
@@ -134,9 +136,9 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
           lineHeight: 1.5,
         }}
       >
-        {branding?.logo_url ? (
+        {logoSrc ? (
           <img
-            src={branding.logo_url}
+            src={logoSrc}
             alt={`${displayName} logo`}
             style={{ maxHeight: 64, maxWidth: 240, marginBottom: '2rem' }}
           />

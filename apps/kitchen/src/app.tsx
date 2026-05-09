@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Database } from '@dialtone/shared';
 import {
+  googleFontHref,
+  hexToRgba,
+  safeFontFamily,
+  safeLogoUrl,
+} from '@dialtone/shared/branding';
+import {
   createOptimisticAdvance,
   getConnectionStateForNetworkChange,
   getConnectionStateForRealtimeStatus,
@@ -15,6 +21,35 @@ import {
 } from './lib/board';
 import { useElapsedTimer } from './hooks/useElapsedTimer';
 import { supabase } from './lib/supabase';
+
+// Kitchen-context fallbacks for restaurants without explicit brand colors.
+// These match the kitchen's existing accent tokens (apps/kitchen/src/index.css
+// `--color-accent-cyan` / `--color-accent-amber`) so an unbranded restaurant
+// retains the kitchen's pre-branding visual identity. Distinct from
+// `@dialtone/shared/branding`'s FALLBACK_PRIMARY (DialTone navy) which is
+// meant for admin chrome and customer-facing pages.
+const KITCHEN_FALLBACK_PRIMARY = '#22D3EE';
+const KITCHEN_FALLBACK_SECONDARY = '#F59E0B';
+
+type RestaurantBranding = {
+  name: string;
+  display_name: string | null;
+  logo_url: string | null;
+  primary_color: string | null;
+  secondary_color: string | null;
+  font: string | null;
+  tagline: string | null;
+};
+
+const FALLBACK_BRANDING: RestaurantBranding = {
+  name: 'DialTone Kitchen',
+  display_name: null,
+  logo_url: null,
+  primary_color: null,
+  secondary_color: null,
+  font: null,
+  tagline: null,
+};
 
 const FUNCTIONS_URL =
   `${(import.meta.env['VITE_SUPABASE_URL'] as string | undefined) ?? 'http://127.0.0.1:54321'}/functions/v1`;
@@ -71,14 +106,14 @@ export function App() {
   const [accessError, setAccessError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [restaurantId, setRestaurantId] = useState<string | null>(null);
-  const [restaurantName, setRestaurantName] = useState<string | null>(null);
+  const [restaurantBranding, setRestaurantBranding] = useState<RestaurantBranding | null>(null);
   const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
   const [user, setUser] = useState<KitchenUser | null>(null);
 
   const clearAuthState = useCallback(() => {
     setAccessError(null);
     setRestaurantId(null);
-    setRestaurantName(null);
+    setRestaurantBranding(null);
     setStaffRole(null);
     setUser(null);
   }, []);
@@ -95,7 +130,7 @@ export function App() {
       console.error('Failed to load kitchen staff access', staffError);
       setAccessError('Could not load kitchen access. Refresh and try again.');
       setRestaurantId(null);
-      setRestaurantName(null);
+      setRestaurantBranding(null);
       setStaffRole(null);
       return;
     }
@@ -103,7 +138,7 @@ export function App() {
     if (!staffRow) {
       setAccessError('This account does not have active kitchen access.');
       setRestaurantId(null);
-      setRestaurantName(null);
+      setRestaurantBranding(null);
       setStaffRole(null);
       return;
     }
@@ -114,17 +149,17 @@ export function App() {
 
     const { data: restaurantRow, error: restaurantError } = await supabase
       .from('restaurants')
-      .select('name')
+      .select('name, display_name, logo_url, primary_color, secondary_color, font, tagline')
       .eq('id', staffRow.restaurant_id)
       .maybeSingle();
 
     if (restaurantError) {
       console.error('Failed to load kitchen restaurant', restaurantError);
-      setRestaurantName('DialTone Kitchen');
+      setRestaurantBranding(FALLBACK_BRANDING);
       return;
     }
 
-    setRestaurantName(restaurantRow?.name ?? 'DialTone Kitchen');
+    setRestaurantBranding(restaurantRow ?? FALLBACK_BRANDING);
   }, []);
 
   useEffect(() => {
@@ -190,7 +225,7 @@ export function App() {
   return (
     <KitchenBoard
       restaurantId={restaurantId}
-      restaurantName={restaurantName ?? 'DialTone Kitchen'}
+      branding={restaurantBranding ?? FALLBACK_BRANDING}
       onSignOut={signOut}
     />
   );
@@ -199,11 +234,11 @@ export function App() {
 function KitchenBoard({
   onSignOut,
   restaurantId,
-  restaurantName,
+  branding,
 }: {
   onSignOut: () => Promise<void>;
   restaurantId: string;
-  restaurantName: string;
+  branding: RestaurantBranding;
 }) {
   const [boardError, setBoardError] = useState<string | null>(null);
   const [clock, setClock] = useState('');
@@ -217,6 +252,37 @@ function KitchenBoard({
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const ordersRef = useRef<Order[]>([]);
+
+  // Brand-derived values. Null/empty brand columns fall through to the
+  // kitchen's existing accent-cyan / amber tokens (KITCHEN_FALLBACK_*) so an
+  // unbranded restaurant retains the kitchen's pre-branding visual identity:
+  // paid-card left bar stays cyan blink, modifier chips stay cyan, etc.
+  // `||` (not `??`) so an empty-string value from the database — same shape
+  // as null in this context — also falls through cleanly.
+  const brandPrimary = branding.primary_color || KITCHEN_FALLBACK_PRIMARY;
+  const brandSecondary = branding.secondary_color || KITCHEN_FALLBACK_SECONDARY;
+  const brandPrimaryTint20 = hexToRgba(brandPrimary, 0.2);
+  const brandPrimaryTint10 = hexToRgba(brandPrimary, 0.1);
+  const brandPrimaryTint08 = hexToRgba(brandPrimary, 0.08);
+  const brandPrimaryTint07 = hexToRgba(brandPrimary, 0.07);
+  const brandPrimaryTint14 = hexToRgba(brandPrimary, 0.14);
+  const fontFamily = safeFontFamily(branding.font);
+  const fontHref = googleFontHref(branding.font);
+  const displayName = branding.display_name || branding.name;
+  const logoUrl = safeLogoUrl(branding.logo_url);
+
+  // Inject Google Font link tag into <head> when the restaurant's font is set.
+  // Cleanup on unmount or when the href changes (e.g. restaurant switch).
+  useEffect(() => {
+    if (!fontHref) return;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = fontHref;
+    document.head.appendChild(link);
+    return () => {
+      if (link.parentNode) link.parentNode.removeChild(link);
+    };
+  }, [fontHref]);
 
   useEffect(() => {
     ordersRef.current = orders;
@@ -552,25 +618,58 @@ function KitchenBoard({
   }, []);
 
   return (
-    <main className="font-condensed flex min-h-screen flex-col bg-shell text-fg">
+    <main
+      className="font-condensed flex min-h-screen flex-col bg-shell text-fg"
+      style={
+        {
+          fontFamily,
+          // CSS vars consumed by the four brand surfaces below via Tailwind
+          // arbitrary-value classes (`bg-[var(--brand-primary)]` etc.). The
+          // tint values are precomputed since Tailwind's alpha-modifier
+          // syntax (`bg-color/10`) does not work with CSS-var arbitrary
+          // values.
+          '--brand-primary': brandPrimary,
+          '--brand-secondary': brandSecondary,
+          '--brand-primary-tint-7': brandPrimaryTint07,
+          '--brand-primary-tint-14': brandPrimaryTint14,
+        } as React.CSSProperties
+      }
+    >
       <header className="border-b border-line bg-rail">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
           <div className="flex items-center gap-3">
             <span className="font-mono text-xs font-semibold uppercase tracking-[0.1em] text-fg-muted">
               DialTone <span className="text-fg-faint">·</span> Kitchen Display
             </span>
-            <span className="font-condensed text-base font-semibold tracking-wide text-fg">
-              {restaurantName}
+            {logoUrl && (
+              <img
+                src={logoUrl}
+                alt=""
+                aria-hidden="true"
+                className="h-6 w-6 rounded-sm object-cover"
+              />
+            )}
+            <span
+              className="font-condensed text-base font-semibold tracking-wide text-fg"
+              style={{ color: brandPrimary }}
+            >
+              {displayName}
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
-            {COLUMNS.map((column) => (
-              <span key={column.key} className="flex items-center gap-1.5 font-mono text-[11px] tracking-wider text-fg-muted">
-                <span className={`h-[7px] w-[7px] rounded-full ${column.accentDot}`} />
-                {groupedOrders[column.key].length} {column.statLabel}
-              </span>
-            ))}
+            {COLUMNS.map((column) => {
+              const isNew = column.key === 'new';
+              return (
+                <span key={column.key} className="flex items-center gap-1.5 font-mono text-[11px] tracking-wider text-fg-muted">
+                  <span
+                    className={isNew ? 'h-[7px] w-[7px] rounded-full' : `h-[7px] w-[7px] rounded-full ${column.accentDot}`}
+                    style={isNew ? { backgroundColor: brandPrimary } : undefined}
+                  />
+                  {groupedOrders[column.key].length} {column.statLabel}
+                </span>
+              );
+            })}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -597,11 +696,19 @@ function KitchenBoard({
       <div className="grid flex-1 gap-px bg-line grid-cols-1 min-[601px]:grid-cols-2 min-[901px]:grid-cols-3">
         {COLUMNS.map((column) => {
           const colOrders = groupedOrders[column.key];
+          const isNew = column.key === 'new';
 
           return (
             <section key={column.key} className="flex min-h-0 flex-col bg-shell">
               <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-rail px-4 py-2.5">
-                <span className={`font-mono text-[10px] font-bold uppercase tracking-[0.14em] ${column.accentText}`}>
+                <span
+                  className={
+                    isNew
+                      ? 'font-mono text-[10px] font-bold uppercase tracking-[0.14em]'
+                      : `font-mono text-[10px] font-bold uppercase tracking-[0.14em] ${column.accentText}`
+                  }
+                  style={isNew ? { color: brandPrimary } : undefined}
+                >
                   {column.title}
                 </span>
                 <span className="rounded-full border border-line bg-card px-2 py-0.5 font-mono text-[11px] text-fg-dim">
@@ -628,6 +735,10 @@ function KitchenBoard({
                       onAdvance={advanceOrder}
                       onSelect={(selected) => markOrderSeen(selected.id)}
                       unseen={unseenPaidOrderIds.includes(order.id)}
+                      brandPrimary={brandPrimary}
+                      brandPrimaryTint20={brandPrimaryTint20}
+                      brandPrimaryTint10={brandPrimaryTint10}
+                      brandPrimaryTint08={brandPrimaryTint08}
                     />
                   ))
                 )}
@@ -743,6 +854,10 @@ function OrderCard({
   onSelect,
   order,
   unseen,
+  brandPrimary,
+  brandPrimaryTint20,
+  brandPrimaryTint10,
+  brandPrimaryTint08,
 }: {
   isUpdating: boolean;
   items: OrderItem[];
@@ -750,20 +865,30 @@ function OrderCard({
   onSelect: (order: Order) => void;
   order: Order;
   unseen: boolean;
+  brandPrimary: string;
+  brandPrimaryTint20: string;
+  brandPrimaryTint10: string;
+  brandPrimaryTint08: string;
 }) {
   const timerStart = order.preparing_at ?? order.paid_at ?? order.created_at;
   const { display, urgency } = useElapsedTimer(timerStart, order.status);
   const actionLabel = getActionLabel(order.status);
 
-  // Left accent bar — cyan-blink on paid (regardless of timer urgency),
-  // otherwise follows the timer urgency. Ready stays solid green.
-  const accentBar = (() => {
-    if (order.status === 'paid') return 'before:bg-accent-cyan before:animate-accent-blink';
+  // Left accent bar — paid uses the brand primary (the "New column" accent
+  // per issue #71). Urgency / ready states stay on the urgency / safety
+  // tokens since those are non-brand by design (a red urgent bar must read
+  // red even when the brand is also red).
+  const isPaid = order.status === 'paid';
+  const accentBarClasses = (() => {
+    if (isPaid) return 'before:animate-accent-blink';
     if (order.status === 'ready') return 'before:bg-accent-green';
     if (urgency === 'urgent') return 'before:bg-accent-red before:animate-accent-blink-fast';
     if (urgency === 'warning') return 'before:bg-accent-amber';
     return 'before:bg-accent-green';
   })();
+  const accentBarStyle: React.CSSProperties | undefined = isPaid
+    ? ({ '--brand-primary': brandPrimary } as React.CSSProperties)
+    : undefined;
 
   // Timer color follows urgency directly. Urgent pulses.
   // Ready always shows solid green regardless of elapsed time —
@@ -776,10 +901,18 @@ function OrderCard({
     return 'text-accent-green';
   })();
 
-  const fulfillmentBadge =
-    order.fulfillment === 'delivery'
-      ? 'border-accent-orange/25 bg-accent-orange/10 text-accent-orange'
-      : 'border-accent-cyan/25 bg-accent-cyan/10 text-accent-cyan';
+  const isPickup = order.fulfillment !== 'delivery';
+  const fulfillmentBadgeClasses =
+    'rounded-sm border px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider' +
+    (isPickup ? '' : ' border-accent-orange/25 bg-accent-orange/10 text-accent-orange');
+  // Pickup is the brand-tinted variant; delivery keeps the orange token.
+  const fulfillmentBadgeStyle: React.CSSProperties | undefined = isPickup
+    ? {
+        color: brandPrimary,
+        borderColor: brandPrimaryTint20,
+        backgroundColor: brandPrimaryTint10,
+      }
+    : undefined;
 
   const itemCount = items.length;
   const orderNumberDisplay = `#${String(order.order_number).padStart(3, '0')}`;
@@ -797,7 +930,8 @@ function OrderCard({
         onSelect(order);
       }}
       aria-label={`Order ${orderNumberDisplay} for ${order.customer_name ?? order.customer_phone}`}
-      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${accentBar}`}
+      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${isPaid ? "before:bg-[var(--brand-primary)]" : ''} ${accentBarClasses}`}
+      style={accentBarStyle}
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2.5 border-b border-line px-3.5 py-2.5 pl-[18px]">
@@ -816,9 +950,7 @@ function OrderCard({
         </div>
 
         <div className="flex shrink-0 flex-col items-end gap-1">
-          <span
-            className={`rounded-sm border px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider ${fulfillmentBadge}`}
-          >
+          <span className={fulfillmentBadgeClasses} style={fulfillmentBadgeStyle}>
             {order.fulfillment === 'delivery' ? 'Delivery' : 'Pickup'}
           </span>
           <span className={`font-mono text-[13px] font-semibold tracking-wider tabular-nums ${timerClass}`}>
@@ -856,7 +988,12 @@ function OrderCard({
                     return (
                       <span
                         key={mod.id}
-                        className="inline-flex items-center gap-1 rounded-sm border border-accent-cyan/20 bg-accent-cyan/[0.08] px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wide text-accent-cyan"
+                        className="inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wide"
+                        style={{
+                          color: brandPrimary,
+                          borderColor: brandPrimaryTint20,
+                          backgroundColor: brandPrimaryTint08,
+                        }}
                       >
                         {mod.option_name}
                         {delta && <span className="text-[9px] text-fg-muted">{delta}</span>}
@@ -907,7 +1044,7 @@ function OrderCard({
             ? 'cursor-wait text-fg-faint'
             : order.status === 'ready'
               ? 'cursor-pointer text-fg-muted hover:bg-accent-green/[0.07] hover:text-accent-green focus-visible:bg-accent-green/[0.14] focus-visible:text-accent-green'
-              : 'cursor-pointer text-fg-muted hover:bg-accent-cyan/[0.07] hover:text-accent-cyan focus-visible:bg-accent-cyan/[0.14] focus-visible:text-accent-cyan'
+              : 'cursor-pointer text-fg-muted hover:bg-[var(--brand-primary-tint-7)] hover:text-[var(--brand-primary)] focus-visible:bg-[var(--brand-primary-tint-14)] focus-visible:text-[var(--brand-primary)]'
         }`}
       >
         {isUpdating ? 'Updating…' : actionLabel}
