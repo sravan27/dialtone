@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./branding": "./src/branding/index.ts",
     "./supabase": "./src/supabase/index.ts",
     "./utils": "./src/utils.ts"
   },

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BRAND_FALLBACKS,
   FALLBACK_PRIMARY,
   FALLBACK_SECONDARY,
   SYSTEM_FONT_STACK,
   googleFontHref,
   hexToRgba,
   safeFontFamily,
-} from '../src/lib/branding';
+} from '../../src/branding/branding';
 
 describe('branding fallback constants', () => {
   it('exposes a hex DialTone primary fallback', () => {
@@ -20,6 +21,12 @@ describe('branding fallback constants', () => {
   it('exposes a system font stack as a string', () => {
     expect(typeof SYSTEM_FONT_STACK).toBe('string');
     expect(SYSTEM_FONT_STACK.length).toBeGreaterThan(0);
+  });
+
+  it('exposes BRAND_FALLBACKS bundle with primary, secondary, and font_stack', () => {
+    expect(BRAND_FALLBACKS.primary).toBe(FALLBACK_PRIMARY);
+    expect(BRAND_FALLBACKS.secondary).toBe(FALLBACK_SECONDARY);
+    expect(BRAND_FALLBACKS.font_stack).toBe(SYSTEM_FONT_STACK);
   });
 });
 

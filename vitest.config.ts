@@ -16,6 +16,7 @@ export default defineConfig({
         'packages/shared/src/supabase/client.ts',
         'packages/shared/src/voice/*.ts',
         'packages/shared/src/payment/*.ts',
+        'packages/shared/src/branding/*.ts',
         'apps/admin/src/lib/*.ts',
         'apps/kitchen/src/lib/*.ts',
       ],
@@ -25,6 +26,10 @@ export default defineConfig({
         'packages/shared/src/supabase/types.ts',
         'packages/shared/src/voice/index.ts',
         'packages/shared/src/payment/index.ts',
+        'packages/shared/src/branding/index.ts',
+        // Admin's branding.ts is a one-line re-export shim. Implementation
+        // and tests live in packages/shared/branding.
+        'apps/admin/src/lib/branding.ts',
       ],
       thresholds: {
         lines: 85,
