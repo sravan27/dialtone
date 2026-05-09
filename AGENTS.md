@@ -144,11 +144,7 @@ Tracked here so a future agent can pick up without re-discovering. All are pre-l
 
 5. **Deploy workflow doesn't push migrations to cloud.** `.github/workflows/deploy.yml` ships admin + kitchen + Edge Functions but does NOT run `pnpm supabase db push --linked`. M10 (PR #14) merged with migration `0012_m10_knowledge_rpcs.sql` and the new Edge Function code went live, but the `knowledge_replace_chunks` and `knowledge_lookup` RPCs never landed in cloud — discovered when `knowledge_reindex` returned a generic 500 (OpenAI embed succeeded; the RPC call hit "function does not exist").
 
-<<<<<<< HEAD
-  **Latest status (May 6, 2026):** The same drift pattern hit M11 migration `0015_m11_suis_menu_backfill.sql` in staging (feature code deployed, DB change missing). Staging was fixed by running `.github/workflows/migrate.yml` with `environment=staging`; remote migration list now shows `0015` applied. Production still requires the same migrate workflow run (`environment=production`) before expecting the four live-call items there.
-=======
   **Latest status (May 8, 2026):** The same drift pattern hit M11 migration `0015_m11_suis_menu_backfill.sql` in staging (feature code deployed, DB change missing). Staging was fixed by running `.github/workflows/migrate.yml` with `environment=staging`; remote migration list now shows `0015` applied. **Production migration `0015` is still pending** — run `.github/workflows/migrate.yml` with `environment=production` before expecting the Sui's Sushi menu backfill in prod.
->>>>>>> origin/main
 
   For any PR that adds a file under `supabase/migrations/`, run `.github/workflows/migrate.yml` explicitly (staging first, prod second) and verify with `pnpm supabase migration list --linked` that local/remote are aligned.
 
