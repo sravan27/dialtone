@@ -34,17 +34,34 @@ comment on column public.orders.payment_short_code is
   '6-char URL-safe slug used in the SMS payment link (e.g. /p/k3m9xz). Null for cash orders. Generated atomically by generate_payment_short_code().';
 
 -- ===========================================================================
--- 2. Short-code allocator
+-- 2. Short-code allocator (atomic via reservation table)
 --
--- Why hand-rolled rather than nanoid: this runs server-side as part of
--- the same finalize transaction; staying in plpgsql avoids an extension
--- dep and keeps the allocation atomic with the order INSERT.
+-- Reservation pattern: codes are written to payment_short_codes_reserved
+-- via INSERT ... ON CONFLICT DO NOTHING. The unique primary-key check is
+-- atomic in PostgreSQL, so two concurrent callers cannot both observe
+-- the same candidate as available — the loser sees `inserted=false` and
+-- retries with a fresh candidate. The orders.payment_short_code unique
+-- index is still in place as a defence-in-depth invariant, but it never
+-- needs to fire under normal operation.
 --
--- Collision retry: 6 base62 chars give ~57e9 keyspace; collisions only
--- become probable at >50M orders per restaurant. The 10-attempt cap is
--- a hard guard against pathological collision storms (raises rather than
--- silently looping).
+-- Codes are kept here forever (one row per allocated code, ~6 bytes
+-- each). At 100k orders/year that's ~600 KB/year — orders of magnitude
+-- smaller than orders itself.
+--
+-- Charset: alphanumeric base64 minus the `+/=` runts, lowercased — 36
+-- effective characters (`[a-z0-9]`). 36⁶ ≈ 2.18 billion keyspace, which
+-- gives birthday-collision-probability ~1/2 billion per call at our
+-- scale. The 10-attempt cap is a hard guard against pathological
+-- collision storms (raises rather than silently looping).
 -- ===========================================================================
+create table public.payment_short_codes_reserved (
+  code       text primary key,
+  created_at timestamptz not null default now()
+);
+
+comment on table public.payment_short_codes_reserved is
+  'Reservation log for orders.payment_short_code. INSERT ... ON CONFLICT here is the atomic point of allocation; orders.payment_short_code unique index is a defence-in-depth invariant.';
+
 create or replace function public.generate_payment_short_code()
   returns text
   language plpgsql
@@ -56,19 +73,27 @@ as $function$
 declare
   candidate text;
   attempts  int := 0;
+  inserted  boolean;
 begin
   loop
-    -- gen_random_bytes is from pgcrypto (already enabled by 0001).
-    -- base64-encode → strip non-alphanum → lowercase → take 6 chars.
+    -- 9 bytes -> 12 base64 chars; strip non-alphanumerics (always leaves
+    -- ≥ 6 alphanumeric chars in practice — `+/=` only appear ~6% of
+    -- the time per char), lowercase, take the first 6.
     candidate := substr(
-      lower(translate(encode(gen_random_bytes(8), 'base64'), '+/=', '___')),
+      lower(regexp_replace(encode(gen_random_bytes(9), 'base64'), '[^a-zA-Z0-9]', '', 'g')),
       1,
       6
     );
 
-    if not exists (
-      select 1 from public.orders where payment_short_code = candidate
-    ) then
+    -- Atomic claim: succeeds only if no concurrent caller has reserved
+    -- this candidate. RETURNING true binds `inserted` only when the row
+    -- was actually inserted; on conflict the variable stays null.
+    insert into public.payment_short_codes_reserved (code)
+    values (candidate)
+    on conflict (code) do nothing
+    returning true into inserted;
+
+    if inserted is true then
       return candidate;
     end if;
 
@@ -84,7 +109,7 @@ revoke all on function public.generate_payment_short_code() from public, anon, a
 grant execute on function public.generate_payment_short_code() to service_role;
 
 comment on function public.generate_payment_short_code() is
-  'Returns a unique 6-char lowercase URL-safe slug for orders.payment_short_code. Service-role only.';
+  'Atomically allocates and returns a unique 6-char lowercase alphanumeric slug for orders.payment_short_code via INSERT ... ON CONFLICT on payment_short_codes_reserved. Service-role only.';
 
 -- ===========================================================================
 -- 3. finalize_voice_order — voice/Vapi path (always card)

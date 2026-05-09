@@ -926,6 +926,21 @@ export type Database = {
           },
         ]
       }
+      payment_short_codes_reserved: {
+        Row: {
+          code: string
+          created_at: string
+        }
+        Insert: {
+          code: string
+          created_at?: string
+        }
+        Update: {
+          code?: string
+          created_at?: string
+        }
+        Relationships: []
+      }
       reservation_rules: {
         Row: {
           created_at: string
@@ -1382,112 +1397,59 @@ export type Database = {
         }
         Returns: Json
       }
-      create_pending_card_order:
-        | {
-            Args: {
-              p_created_by_staff_id: string
-              p_customer_name: string
-              p_customer_phone: string
-              p_delivery_address: Json
-              p_delivery_fee_cents: number
-              p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
-              p_items: Json
-              p_location_id: string
-              p_notes: string
-              p_restaurant_id: string
-              p_subtotal_cents: number
-              p_tax_cents: number
-              p_total_cents: number
-            }
-            Returns: string
-          }
-        | {
-            Args: {
-              p_created_by_staff_id: string
-              p_customer_name: string
-              p_customer_phone: string
-              p_delivery_address: Json
-              p_delivery_fee_cents: number
-              p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
-              p_items: Json
-              p_location_id: string
-              p_notes: string
-              p_restaurant_id: string
-              p_subtotal_cents: number
-              p_tax_cents: number
-              p_tip_cents?: number
-              p_total_cents: number
-            }
-            Returns: string
-          }
-      finalize_cash_order:
-        | {
-            Args: {
-              p_created_by_staff_id: string
-              p_customer_name: string
-              p_customer_phone: string
-              p_delivery_address: Json
-              p_delivery_fee_cents: number
-              p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
-              p_items: Json
-              p_location_id: string
-              p_notes: string
-              p_restaurant_id: string
-              p_subtotal_cents: number
-              p_tax_cents: number
-              p_total_cents: number
-            }
-            Returns: string
-          }
-        | {
-            Args: {
-              p_created_by_staff_id: string
-              p_customer_name: string
-              p_customer_phone: string
-              p_delivery_address: Json
-              p_delivery_fee_cents: number
-              p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
-              p_items: Json
-              p_location_id: string
-              p_notes: string
-              p_restaurant_id: string
-              p_subtotal_cents: number
-              p_tax_cents: number
-              p_tip_cents?: number
-              p_total_cents: number
-            }
-            Returns: string
-          }
-      finalize_voice_order:
-        | {
-            Args: {
-              p_customer_name: string
-              p_delivery_address: Json
-              p_delivery_fee_cents: number
-              p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
-              p_items: Json
-              p_subtotal_cents: number
-              p_tax_cents: number
-              p_total_cents: number
-              p_vapi_call_id: string
-            }
-            Returns: string
-          }
-        | {
-            Args: {
-              p_customer_name: string
-              p_delivery_address: Json
-              p_delivery_fee_cents: number
-              p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
-              p_items: Json
-              p_subtotal_cents: number
-              p_tax_cents: number
-              p_tip_cents?: number
-              p_total_cents: number
-              p_vapi_call_id: string
-            }
-            Returns: string
-          }
+      create_pending_card_order: {
+        Args: {
+          p_created_by_staff_id: string
+          p_customer_name: string
+          p_customer_phone: string
+          p_delivery_address: Json
+          p_delivery_fee_cents: number
+          p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
+          p_items: Json
+          p_location_id: string
+          p_notes: string
+          p_restaurant_id: string
+          p_subtotal_cents: number
+          p_tax_cents: number
+          p_tip_cents?: number
+          p_total_cents: number
+        }
+        Returns: string
+      }
+      finalize_cash_order: {
+        Args: {
+          p_created_by_staff_id: string
+          p_customer_name: string
+          p_customer_phone: string
+          p_delivery_address: Json
+          p_delivery_fee_cents: number
+          p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
+          p_items: Json
+          p_location_id: string
+          p_notes: string
+          p_restaurant_id: string
+          p_subtotal_cents: number
+          p_tax_cents: number
+          p_tip_cents?: number
+          p_total_cents: number
+        }
+        Returns: string
+      }
+      finalize_voice_order: {
+        Args: {
+          p_customer_name: string
+          p_delivery_address: Json
+          p_delivery_fee_cents: number
+          p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
+          p_items: Json
+          p_subtotal_cents: number
+          p_tax_cents: number
+          p_tip_cents?: number
+          p_total_cents: number
+          p_vapi_call_id: string
+        }
+        Returns: string
+      }
       find_reservations_due_for_reminder: {
         Args: never
         Returns: {
