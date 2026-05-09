@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   CALIFORNIA_ROLL_ID,
+  RIVAL_RAMEN_ID,
   SUIS_SUSHI_ID,
   SUIS_SUSHI_LOCATION_ID,
   anonClient,
@@ -737,5 +738,53 @@ describe('kitchen_advance_order', () => {
     );
     expect(status).toBe(403);
     expect(json.status).toBe('forbidden');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// next_order_number — per-restaurant atomic allocation
+// ---------------------------------------------------------------------------
+
+describe('next_order_number', () => {
+  async function allocate(restaurantId: string): Promise<number> {
+    const { data, error } = await serviceClient.rpc('next_order_number', {
+      p_restaurant_id: restaurantId,
+    });
+    if (error) throw new Error(`next_order_number failed: ${error.message}`);
+    return data as number;
+  }
+
+  it('produces a contiguous, gap-free sequence under N parallel callers per restaurant', async () => {
+    const N = 20;
+
+    const [suisFirst, rivalFirst] = await Promise.all([
+      allocate(SUIS_SUSHI_ID),
+      allocate(RIVAL_RAMEN_ID),
+    ]);
+
+    const [suisBatch, rivalBatch] = await Promise.all([
+      Promise.all(Array.from({ length: N }, () => allocate(SUIS_SUSHI_ID))),
+      Promise.all(Array.from({ length: N }, () => allocate(RIVAL_RAMEN_ID))),
+    ]);
+
+    // Distinct within each tenant.
+    expect(new Set(suisBatch).size).toBe(N);
+    expect(new Set(rivalBatch).size).toBe(N);
+
+    // Contiguous, gap-free range starting one above the priming call.
+    const suisMin = Math.min(...suisBatch);
+    const suisMax = Math.max(...suisBatch);
+    expect(suisMin).toBe(suisFirst + 1);
+    expect(suisMax - suisMin + 1).toBe(N);
+
+    const rivalMin = Math.min(...rivalBatch);
+    const rivalMax = Math.max(...rivalBatch);
+    expect(rivalMin).toBe(rivalFirst + 1);
+    expect(rivalMax - rivalMin + 1).toBe(N);
+
+    // Cross-tenant isolation: Sui's and Rival counters advance independently.
+    // The two sets can overlap freely — they're scoped to different rows.
+    expect(suisFirst).toBeGreaterThanOrEqual(1);
+    expect(rivalFirst).toBeGreaterThanOrEqual(1);
   });
 });

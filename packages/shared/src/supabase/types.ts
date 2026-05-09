@@ -740,6 +740,7 @@ export type Database = {
           id: string
           location_id: string
           notes: string | null
+          order_number: number
           paid_at: string | null
           payment_method: Database["public"]["Enums"]["payment_method"]
           preparing_at: string | null
@@ -778,6 +779,7 @@ export type Database = {
           id?: string
           location_id: string
           notes?: string | null
+          order_number: number
           paid_at?: string | null
           payment_method?: Database["public"]["Enums"]["payment_method"]
           preparing_at?: string | null
@@ -816,6 +818,7 @@ export type Database = {
           id?: string
           location_id?: string
           notes?: string | null
+          order_number?: number
           paid_at?: string | null
           payment_method?: Database["public"]["Enums"]["payment_method"]
           preparing_at?: string | null
@@ -1077,6 +1080,35 @@ export type Database = {
             columns: ["table_id"]
             isOneToOne: false
             referencedRelation: "dining_tables"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurant_order_counters: {
+        Row: {
+          created_at: string
+          next_order_number: number
+          restaurant_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          next_order_number?: number
+          restaurant_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          next_order_number?: number
+          restaurant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_order_counters_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: true
+            referencedRelation: "restaurants"
             referencedColumns: ["id"]
           },
         ]
@@ -1444,6 +1476,7 @@ export type Database = {
         Args: { p_chunks: Json; p_source_id: string }
         Returns: number
       }
+      next_order_number: { Args: { p_restaurant_id: string }; Returns: number }
       user_owned_restaurant_ids: { Args: never; Returns: string[] }
       user_restaurant_ids: { Args: never; Returns: string[] }
       vapi_create_reservation: {
@@ -1674,3 +1707,4 @@ export const Constants = {
     },
   },
 } as const
+

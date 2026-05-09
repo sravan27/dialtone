@@ -782,7 +782,7 @@ function OrderCard({
       : 'border-accent-cyan/25 bg-accent-cyan/10 text-accent-cyan';
 
   const itemCount = items.length;
-  const orderNumberDisplay = formatOrderNumberPlaceholder(order.id);
+  const orderNumberDisplay = `#${String(order.order_number).padStart(3, '0')}`;
 
   return (
     // Card body is a non-button container so the advance <button> can
@@ -975,12 +975,6 @@ function formatPickupTime(iso: string) {
     minute: '2-digit',
     hour12: true,
   }).format(new Date(iso));
-}
-
-// Placeholder until per-restaurant order_number lands (issue #69).
-// Last 4 hex chars of the UUID, e.g. "#A3F2".
-function formatOrderNumberPlaceholder(orderId: string): string {
-  return `#${orderId.replace(/-/g, '').slice(-4).toUpperCase()}`;
 }
 
 function formatSource(source: string): string {
