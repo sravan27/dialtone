@@ -16,4 +16,5 @@ export {
   googleFontHref,
   hexToRgba,
   safeFontFamily,
+  safeLogoUrl,
 } from '@dialtone/shared/branding';

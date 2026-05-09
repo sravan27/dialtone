@@ -63,6 +63,23 @@ export function googleFontHref(font: string | null | undefined): string | null {
 }
 
 /**
+ * Returns the logo URL only when it uses an `http://` or `https://` scheme.
+ * Anything else (`data:`, `javascript:`, `mailto:`, malformed input, empty
+ * string) is rejected and `null` is returned, so the result can be used
+ * directly in `<img src={...}>` without a surrounding scheme check.
+ *
+ * Why: `logo_url` is tenant-controlled. Browsers don't execute scripts in
+ * `<img src>`, but a `data:image/svg+xml` payload would still load inline
+ * and could cause memory pressure or render arbitrary content in the chrome.
+ * Allowlisting http(s) keeps logos to genuine remote images.
+ */
+export function safeLogoUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  if (!/^https?:\/\//i.test(url)) return null;
+  return url;
+}
+
+/**
  * Convert a `#RRGGBB` hex color to an `rgba(r, g, b, alpha)` string.
  *
  * Used to derive subtle tinted backgrounds from a brand color (e.g.

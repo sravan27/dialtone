@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Database } from '@dialtone/shared';
 import {
-  FALLBACK_PRIMARY,
-  FALLBACK_SECONDARY,
   googleFontHref,
   hexToRgba,
   safeFontFamily,
+  safeLogoUrl,
 } from '@dialtone/shared/branding';
+
+// Kitchen-context fallbacks for restaurants without explicit brand colors.
+// These match the kitchen's existing accent tokens (apps/kitchen/src/index.css
+// `--color-accent-cyan` / `--color-accent-amber`) so an unbranded restaurant
+// retains the kitchen's pre-branding visual identity. Distinct from
+// `@dialtone/shared/branding`'s FALLBACK_PRIMARY (DialTone navy) which is
+// meant for admin chrome and customer-facing pages.
+const KITCHEN_FALLBACK_PRIMARY = '#22D3EE';
+const KITCHEN_FALLBACK_SECONDARY = '#F59E0B';
 import {
   createOptimisticAdvance,
   getConnectionStateForNetworkChange,
@@ -245,15 +253,14 @@ function KitchenBoard({
   const audioContextRef = useRef<AudioContext | null>(null);
   const ordersRef = useRef<Order[]>([]);
 
-  // Brand-derived values. Null brand columns fall through to design tokens —
-  // primary uses the kitchen's existing accent-cyan, secondary the gold
-  // accent. The four brand surfaces (header name, "new" column accents,
-  // modifier chip, pickup fulfillment badge, paid-card left bar, advance-button
-  // hover) get the resolved value via inline style + CSS-var threading; all
-  // other surfaces (urgency, system status, structural lines) stay on Tailwind
-  // tokens by design.
-  const brandPrimary = branding.primary_color ?? FALLBACK_PRIMARY;
-  const brandSecondary = branding.secondary_color ?? FALLBACK_SECONDARY;
+  // Brand-derived values. Null/empty brand columns fall through to the
+  // kitchen's existing accent-cyan / amber tokens (KITCHEN_FALLBACK_*) so an
+  // unbranded restaurant retains the kitchen's pre-branding visual identity:
+  // paid-card left bar stays cyan blink, modifier chips stay cyan, etc.
+  // `||` (not `??`) so an empty-string value from the database — same shape
+  // as null in this context — also falls through cleanly.
+  const brandPrimary = branding.primary_color || KITCHEN_FALLBACK_PRIMARY;
+  const brandSecondary = branding.secondary_color || KITCHEN_FALLBACK_SECONDARY;
   const brandPrimaryTint20 = hexToRgba(brandPrimary, 0.2);
   const brandPrimaryTint10 = hexToRgba(brandPrimary, 0.1);
   const brandPrimaryTint08 = hexToRgba(brandPrimary, 0.08);
@@ -261,7 +268,8 @@ function KitchenBoard({
   const brandPrimaryTint14 = hexToRgba(brandPrimary, 0.14);
   const fontFamily = safeFontFamily(branding.font);
   const fontHref = googleFontHref(branding.font);
-  const displayName = branding.display_name ?? branding.name;
+  const displayName = branding.display_name || branding.name;
+  const logoUrl = safeLogoUrl(branding.logo_url);
 
   // Inject Google Font link tag into <head> when the restaurant's font is set.
   // Cleanup on unmount or when the href changes (e.g. restaurant switch).
@@ -633,9 +641,9 @@ function KitchenBoard({
             <span className="font-mono text-xs font-semibold uppercase tracking-[0.1em] text-fg-muted">
               DialTone <span className="text-fg-faint">·</span> Kitchen Display
             </span>
-            {branding.logo_url && (
+            {logoUrl && (
               <img
-                src={branding.logo_url}
+                src={logoUrl}
                 alt=""
                 aria-hidden="true"
                 className="h-6 w-6 rounded-sm object-cover"

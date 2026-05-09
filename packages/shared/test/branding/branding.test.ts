@@ -7,6 +7,7 @@ import {
   googleFontHref,
   hexToRgba,
   safeFontFamily,
+  safeLogoUrl,
 } from '../../src/branding/branding';
 
 describe('branding fallback constants', () => {
@@ -184,5 +185,64 @@ describe('hexToRgba', () => {
     expect(hexToRgba('not a color', 0.5)).toBe('not a color');
     expect(hexToRgba('#GGHHII', 0.5)).toBe('#GGHHII');
     expect(hexToRgba('', 0.5)).toBe('');
+  });
+});
+
+describe('safeLogoUrl', () => {
+  it('returns null for null', () => {
+    expect(safeLogoUrl(null)).toBeNull();
+  });
+
+  it('returns null for undefined', () => {
+    expect(safeLogoUrl(undefined)).toBeNull();
+  });
+
+  it('returns null for empty string', () => {
+    expect(safeLogoUrl('')).toBeNull();
+  });
+
+  it('returns the URL unchanged for an https:// scheme', () => {
+    expect(safeLogoUrl('https://cdn.example.com/logo.png')).toBe(
+      'https://cdn.example.com/logo.png',
+    );
+  });
+
+  it('returns the URL unchanged for an http:// scheme', () => {
+    expect(safeLogoUrl('http://example.com/logo.png')).toBe(
+      'http://example.com/logo.png',
+    );
+  });
+
+  it('accepts uppercase HTTPS:// scheme', () => {
+    expect(safeLogoUrl('HTTPS://cdn.example.com/logo.png')).toBe(
+      'HTTPS://cdn.example.com/logo.png',
+    );
+  });
+
+  it('rejects data: URLs (memory pressure / arbitrary content vector)', () => {
+    expect(safeLogoUrl('data:image/svg+xml;base64,PHN2Zw==')).toBeNull();
+  });
+
+  it('rejects javascript: URLs even though img src does not execute them', () => {
+    expect(safeLogoUrl('javascript:alert(1)')).toBeNull();
+  });
+
+  it('rejects mailto: URLs', () => {
+    expect(safeLogoUrl('mailto:foo@example.com')).toBeNull();
+  });
+
+  it('rejects scheme-relative URLs', () => {
+    // `//cdn.example.com/logo.png` — relies on the page scheme. Reject so
+    // the helper produces deterministic, fully-qualified URLs.
+    expect(safeLogoUrl('//cdn.example.com/logo.png')).toBeNull();
+  });
+
+  it('rejects relative paths', () => {
+    expect(safeLogoUrl('/logos/foo.png')).toBeNull();
+    expect(safeLogoUrl('logo.png')).toBeNull();
+  });
+
+  it('rejects malformed input', () => {
+    expect(safeLogoUrl('not a url')).toBeNull();
   });
 });

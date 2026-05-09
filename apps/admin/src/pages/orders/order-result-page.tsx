@@ -7,6 +7,7 @@ import {
   googleFontHref,
   hexToRgba,
   safeFontFamily,
+  safeLogoUrl,
 } from '../../lib/branding';
 
 /**
@@ -134,9 +135,9 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
           lineHeight: 1.5,
         }}
       >
-        {branding?.logo_url ? (
+        {safeLogoUrl(branding?.logo_url) ? (
           <img
-            src={branding.logo_url}
+            src={safeLogoUrl(branding?.logo_url) ?? undefined}
             alt={`${displayName} logo`}
             style={{ maxHeight: 64, maxWidth: 240, marginBottom: '2rem' }}
           />
