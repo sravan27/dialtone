@@ -6,15 +6,6 @@ import {
   safeFontFamily,
   safeLogoUrl,
 } from '@dialtone/shared/branding';
-
-// Kitchen-context fallbacks for restaurants without explicit brand colors.
-// These match the kitchen's existing accent tokens (apps/kitchen/src/index.css
-// `--color-accent-cyan` / `--color-accent-amber`) so an unbranded restaurant
-// retains the kitchen's pre-branding visual identity. Distinct from
-// `@dialtone/shared/branding`'s FALLBACK_PRIMARY (DialTone navy) which is
-// meant for admin chrome and customer-facing pages.
-const KITCHEN_FALLBACK_PRIMARY = '#22D3EE';
-const KITCHEN_FALLBACK_SECONDARY = '#F59E0B';
 import {
   createOptimisticAdvance,
   getConnectionStateForNetworkChange,
@@ -30,6 +21,15 @@ import {
 } from './lib/board';
 import { useElapsedTimer } from './hooks/useElapsedTimer';
 import { supabase } from './lib/supabase';
+
+// Kitchen-context fallbacks for restaurants without explicit brand colors.
+// These match the kitchen's existing accent tokens (apps/kitchen/src/index.css
+// `--color-accent-cyan` / `--color-accent-amber`) so an unbranded restaurant
+// retains the kitchen's pre-branding visual identity. Distinct from
+// `@dialtone/shared/branding`'s FALLBACK_PRIMARY (DialTone navy) which is
+// meant for admin chrome and customer-facing pages.
+const KITCHEN_FALLBACK_PRIMARY = '#22D3EE';
+const KITCHEN_FALLBACK_SECONDARY = '#F59E0B';
 
 type RestaurantBranding = {
   name: string;
