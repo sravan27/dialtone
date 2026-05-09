@@ -743,6 +743,7 @@ export type Database = {
           order_number: number
           paid_at: string | null
           payment_method: Database["public"]["Enums"]["payment_method"]
+          payment_short_code: string | null
           preparing_at: string | null
           ready_at: string | null
           requested_for: string | null
@@ -782,6 +783,7 @@ export type Database = {
           order_number: number
           paid_at?: string | null
           payment_method?: Database["public"]["Enums"]["payment_method"]
+          payment_short_code?: string | null
           preparing_at?: string | null
           ready_at?: string | null
           requested_for?: string | null
@@ -821,6 +823,7 @@ export type Database = {
           order_number?: number
           paid_at?: string | null
           payment_method?: Database["public"]["Enums"]["payment_method"]
+          payment_short_code?: string | null
           preparing_at?: string | null
           ready_at?: string | null
           requested_for?: string | null
@@ -922,6 +925,21 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      payment_short_codes_reserved: {
+        Row: {
+          code: string
+          created_at: string
+        }
+        Insert: {
+          code: string
+          created_at?: string
+        }
+        Update: {
+          code?: string
+          created_at?: string
+        }
+        Relationships: []
       }
       reservation_rules: {
         Row: {
@@ -1393,6 +1411,7 @@ export type Database = {
           p_restaurant_id: string
           p_subtotal_cents: number
           p_tax_cents: number
+          p_tip_cents?: number
           p_total_cents: number
         }
         Returns: string
@@ -1411,6 +1430,7 @@ export type Database = {
           p_restaurant_id: string
           p_subtotal_cents: number
           p_tax_cents: number
+          p_tip_cents?: number
           p_total_cents: number
         }
         Returns: string
@@ -1424,6 +1444,7 @@ export type Database = {
           p_items: Json
           p_subtotal_cents: number
           p_tax_cents: number
+          p_tip_cents?: number
           p_total_cents: number
           p_vapi_call_id: string
         }
@@ -1443,6 +1464,7 @@ export type Database = {
           restaurant_id: string
         }[]
       }
+      generate_payment_short_code: { Args: never; Returns: string }
       get_restaurant_branding: {
         Args: { p_order_id: string }
         Returns: {
