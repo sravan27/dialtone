@@ -491,6 +491,7 @@ describe('vapi_finalize_order', () => {
       wait_time_text: string;
       estimated_ready_minutes: number;
       payment_link_url: string;
+      payment_short_code: string;
       totals: { subtotal_cents: number; tax_cents: number; total_cents: number };
     }>('vapi_finalize_order', {
       call_id: callId,
@@ -509,7 +510,14 @@ describe('vapi_finalize_order', () => {
     expect(json.wait_time_text).toContain('ready in about');
     expect(json.wait_time_text).toContain('minutes');
     expect(typeof json.estimated_ready_minutes).toBe('number');
-    expect(json.payment_link_url).toBe(`https://buy.stripe.test/pending/${json.order_id}`);
+    // Stripe Checkout Session creation is deferred to the tip-selection
+    // page (#91); finalize now returns a DialTone-hosted short URL that
+    // points at /p/<short_code>, where the customer picks a tip and the
+    // page kicks off the Stripe session.
+    expect(json.payment_short_code).toMatch(/^[a-z0-9]{6}$/);
+    expect(json.payment_link_url).toBe(
+      `https://admin.dialtone.menu/p/${json.payment_short_code}`,
+    );
     expect(json.totals.subtotal_cents).toBe(999);
     // Chicago tax @ 10.25% on 999 = 102.3975 → 102
     expect(json.totals.tax_cents).toBe(102);

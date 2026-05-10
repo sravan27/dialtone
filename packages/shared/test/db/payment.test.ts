@@ -206,14 +206,14 @@ describe('admin_create_manual_order — card path', () => {
     }
   });
 
-  it('creates a pending order, Stripe session (mock), and outbound SMS row', async () => {
+  it('creates a pending order with a payment_short_code and an SMS pointing at /p/<code>', async () => {
     const accessToken = await accessTokenFor('staff@suissushi.test');
 
     const { json } = await callFn<{
       status: string;
       order_id: string;
       payment_url: string;
-      stripe_mode: 'live' | 'mock';
+      payment_short_code: string;
       sms_outcome: { mode: 'live' | 'mock' } | null;
     }>(
       'admin_create_manual_order',
@@ -237,25 +237,31 @@ describe('admin_create_manual_order — card path', () => {
       `Bearer ${accessToken}`,
     );
 
+    // Stripe Checkout Session creation is deferred to the tip-selection
+    // page (#91); admin_create_manual_order's card path now persists
+    // the order with a payment_short_code and SMSes a DialTone-hosted
+    // /p/<code> URL. The Stripe session id and URL are NOT populated
+    // until the customer picks a tip and create_payment_session fires.
     expect(json.status).toBe('ok');
     createdOrderIds.push(json.order_id);
-    expect(json.stripe_mode).toBe('mock');
-    expect(json.payment_url).toBe(`https://buy.stripe.test/pending/${json.order_id}`);
+    expect(json.payment_short_code).toMatch(/^[a-z0-9]{6}$/);
+    expect(json.payment_url).toBe(
+      `https://admin.dialtone.menu/p/${json.payment_short_code}`,
+    );
     expect(json.sms_outcome?.mode).toBe('mock');
 
     const { data: order } = await serviceClient
       .from('orders')
       .select(
-        'status, payment_method, stripe_checkout_session_id, stripe_payment_url, paid_at',
+        'status, payment_method, payment_short_code, stripe_checkout_session_id, stripe_payment_url, paid_at',
       )
       .eq('id', json.order_id)
       .single();
     expect(order?.status).toBe('pending_payment');
     expect(order?.payment_method).toBe('card');
-    expect(order?.stripe_checkout_session_id).toBe(`cs_mock_${json.order_id}`);
-    expect(order?.stripe_payment_url).toBe(
-      `https://buy.stripe.test/pending/${json.order_id}`,
-    );
+    expect(order?.payment_short_code).toBe(json.payment_short_code);
+    expect(order?.stripe_checkout_session_id).toBeNull();
+    expect(order?.stripe_payment_url).toBeNull();
     expect(order?.paid_at).toBeNull();
 
     const { data: sms } = await serviceClient
@@ -265,7 +271,7 @@ describe('admin_create_manual_order — card path', () => {
     expect(sms).toHaveLength(1);
     expect(sms![0].direction).toBe('outbound');
     expect(sms![0].purpose).toBe('payment_link');
-    expect(sms![0].body).toContain(`buy.stripe.test/pending/${json.order_id}`);
+    expect(sms![0].body).toContain(`/p/${json.payment_short_code}`);
     expect(sms![0].twilio_sid).toMatch(/^TX_mock_/);
   });
 });

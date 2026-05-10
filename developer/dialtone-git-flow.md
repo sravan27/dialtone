@@ -13,14 +13,21 @@ flowchart TD
     E -->|PASS| F["✅ All checks green"]
     F --> G["Merge PR to main<br/>(--merge --delete-branch)"]
     G --> H["Auto-deploy to staging<br/>(admin-staging, kitchen-staging)"]
-    H --> I["pnpm release:prod<br/>(scripts/release-to-prod.sh)<br/>Creates release/* branch,<br/>squash-syncs main, opens PR"]
+    H --> H2{"PR adds<br/>supabase/migrations/<br/>00XX_*.sql?"}
+    H2 -->|Yes| H3["⚠️ MANUAL<br/>gh workflow run migrate.yml<br/>-f environment=staging<br/>-f confirm=staging"]
+    H2 -->|No| I
+    H3 --> I["pnpm release:prod<br/>(scripts/release-to-prod.sh)<br/>Creates release/* branch,<br/>squash-syncs main, opens PR"]
     I --> J["CI runs on release branch<br/>(same gates as feature PR)"]
     J -->|FAIL| K["⚠️ Fix in new PR<br/>back to main first"]
     K --> B
     J -->|PASS| L["✅ Release PR green"]
     L --> M["gh pr merge &lt;n&gt; --squash<br/>(only squash allowed on prod)"]
     M --> N["Auto-deploy to production<br/>(admin.dialtone.menu,<br/>kitchen.dialtone.menu)"]
-    
+    N --> N2{"Release contained<br/>a migration?"}
+    N2 -->|Yes| N3["⚠️ MANUAL<br/>gh workflow run migrate.yml<br/>-f environment=production<br/>-f confirm=production"]
+    N2 -->|No| Z["Done"]
+    N3 --> Z
+
     style A fill:#0277bd,color:#fff
     style F fill:#388e3c,color:#fff
     style L fill:#388e3c,color:#fff
@@ -28,6 +35,8 @@ flowchart TD
     style N fill:#f57f17,color:#fff
     style D fill:#d84315,color:#fff
     style K fill:#d84315,color:#fff
+    style H3 fill:#c2185b,color:#fff
+    style N3 fill:#c2185b,color:#fff
 ```
 
 ## Stages
@@ -63,6 +72,64 @@ flowchart TD
 > every release (same 3 files conflict each time). The release script handles that
 > automatically. Rebase and auto-merge are both disabled on this repo.
 
+## Migrations (manual gate)
+
+Migrations are the one piece of the deploy chain that is **not** automated.
+`.github/workflows/migrate.yml` is `workflow_dispatch`-only — auto-deploy never
+runs it. This is intentional: schema changes are one-way and can lose data, so
+they're gated by explicit human action.
+
+### When to run
+
+Run `migrate.yml` whenever a PR adds a new file under `supabase/migrations/`.
+Otherwise: don't.
+
+| Diff includes | Run migrate.yml? |
+| --- | --- |
+| New file `supabase/migrations/00XX_*.sql` | **Yes — staging then prod** |
+| Edits to an already-applied migration file | No (don't edit applied migrations — write a new one) |
+| Only TypeScript / React / Edge Functions / tests / docs | No |
+| Only `packages/shared/src/supabase/types.ts` regen | No (the regen is the local view of an already-applied migration) |
+
+### Per-environment commands
+
+Staging (after merge to `main`):
+
+```bash
+gh workflow run migrate.yml -f environment=staging -f confirm=staging
+```
+
+Production (after merge to `prod`):
+
+```bash
+gh workflow run migrate.yml -f environment=production -f confirm=production
+```
+
+The `confirm=` value must literally match the environment name — typo guard
+against accidental prod migrations.
+
+### Order of operations
+
+Per environment, the safe order is:
+
+1. PR merges → Deploy auto-fires → admin / kitchen / Edge Functions land on cloud
+2. **At this moment** the new code expects the new schema, but the database is
+   still on the old schema. Voice/manual orders may 5xx until step 3 completes.
+3. Run `migrate.yml` against that environment
+4. Smoke-test
+
+The gap between step 1 and step 3 is short (minutes). For changes where the new
+code immediately exercises the new schema (e.g. an Edge Function calling a new
+RPC parameter), get steps 1 and 3 done in quick succession.
+
+### Why not auto
+
+This pattern has bitten the project several times — see AGENTS.md follow-up #5.
+The trade-off: an auto-migrate-on-merge would mean any accidentally-merged
+broken migration immediately corrupts staging or prod. The manual gate forces
+a human to read the SQL diff before firing it. Future hardening options
+(dry-run report, PR-label-gated auto-apply) are tracked but not yet implemented.
+
 ## Key Points
 
 - **Protected branches**: `main` and `prod` require all changes via PR, all checks to pass
@@ -70,5 +137,5 @@ flowchart TD
 - **prod merge strategy**: squash only (rebase and merge-commit are both disabled)
 - **Idempotent CI**: re-running checks on the same commit produces the same result
 - **Staging validates first**: always test in staging before production release
-- **Migrations**: NOT auto-deployed — run `.github/workflows/migrate.yml` manually (staging first, then prod) before the matching function deploy
+- **Migrations**: see [Migrations (manual gate)](#migrations-manual-gate) above — run `migrate.yml` manually (staging first, then prod) for any PR adding a new `supabase/migrations/00XX_*.sql` file
 - **Hotfix pattern**: `hotfix/*` branches PR to `prod`, cherry-pick back to `main` after merge

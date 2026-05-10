@@ -43,7 +43,6 @@ import {
   serverError,
 } from '../_shared/http.ts';
 import { serviceClient } from '../_shared/supabase.ts';
-import { createCheckoutSession } from '../_shared/stripe.ts';
 import { dispatchSms } from '../_shared/sms.ts';
 
 const ItemSchema = z.object({
@@ -199,12 +198,29 @@ Deno.serve(async (req) => {
     }
 
     // ---- Card path ---------------------------------------------------
+    //
+    // Stripe Checkout Session creation is deferred to the tip-selection
+    // page (`create_payment_session`, issue #91). We persist the order
+    // and let the customer pick a tip on /p/<short_code>; the page
+    // creates the Stripe session at that point and writes the session
+    // id back. Until #91 lands, /p/<short_code> 404s — the SMS is
+    // delivered with a working route only once both #90 and #91 ship.
     const { data: orderId, error: rpcErr } = await service.rpc(
       'create_pending_card_order',
       rpcArgs,
     );
     if (rpcErr) throw rpcErr;
     if (!orderId) throw new Error('create_pending_card_order returned no order_id');
+
+    const { data: orderRow, error: orderErr } = await service
+      .from('orders')
+      .select('payment_short_code')
+      .eq('id', orderId as string)
+      .single();
+    if (orderErr) throw orderErr;
+    if (!orderRow?.payment_short_code) {
+      throw new Error('create_pending_card_order did not allocate a payment_short_code');
+    }
 
     const { data: restaurant } = await service
       .from('restaurants')
@@ -213,49 +229,21 @@ Deno.serve(async (req) => {
       .single();
 
     // The post-payment landing pages (`/orders/:id/paid` + `/cancel`)
-    // live in the admin app, served from admin.dialtone.menu — they
-    // need to be public so customers without an admin session can land
-    // on them after Stripe Checkout, but the routes belong to the
-    // admin Vite bundle (NOT the marketing site at dialtone.menu,
-    // which has no /orders/... routes). Default reflects that. Set
-    // DIALTONE_PUBLIC_BASE_URL to override (e.g. for staging).
+    // and the new tip-selection page (`/p/<short_code>`) all live in
+    // the admin app at admin.dialtone.menu — public routes the customer
+    // can hit without an admin session. NOT the marketing site at
+    // dialtone.menu (separate repo, no /p or /orders routes). Set
+    // DIALTONE_PUBLIC_BASE_URL to override for staging.
     const publicBaseUrl =
       optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
-
-    const checkout = await createCheckoutSession({
-      restaurant_id: body.restaurant_id,
-      restaurant_name: restaurant?.name ?? 'your order',
-      order_id: orderId as string,
-      customer_phone: body.customer_phone,
-      items: body.items.map((i) => ({
-        name: formatLineName(i.name, i.modifiers),
-        quantity: i.quantity,
-        // line_total = unit * quantity in our math, so the division is
-        // mathematically integer. Math.round guards against IEEE-754
-        // drift — Stripe rejects fractional cents with a 400.
-        unit_amount_cents: Math.round(i.line_total_cents / i.quantity),
-      })),
-      tax_cents: tax,
-      delivery_fee_cents: deliveryFee,
-      success_url: `${publicBaseUrl}/orders/${orderId}/paid`,
-      cancel_url: `${publicBaseUrl}/orders/${orderId}/cancel`,
-    });
-
-    const { error: patchErr } = await service
-      .from('orders')
-      .update({
-        stripe_checkout_session_id: checkout.session.id,
-        stripe_payment_url: checkout.session.url,
-      })
-      .eq('id', orderId as string);
-    if (patchErr) throw patchErr;
+    const paymentUrl = `${publicBaseUrl}/p/${orderRow.payment_short_code}`;
 
     let sms_outcome: { mode: 'live' | 'mock' } | null = null;
     try {
       const smsBody = paymentLinkSms({
         restaurant_name: restaurant?.name ?? 'Your order',
         total_cents: total,
-        payment_url: checkout.session.url,
+        payment_url: paymentUrl,
       });
       const outcome = await dispatchSms(service, {
         restaurant_id: body.restaurant_id,
@@ -273,8 +261,8 @@ Deno.serve(async (req) => {
       status: 'ok',
       payment_method: 'card',
       order_id: orderId,
-      payment_url: checkout.session.url,
-      stripe_mode: checkout.mode,
+      payment_url: paymentUrl,
+      payment_short_code: orderRow.payment_short_code,
       sms_outcome,
       totals: {
         subtotal_cents: subtotal,
@@ -288,13 +276,3 @@ Deno.serve(async (req) => {
   }
 });
 
-function formatLineName(
-  name: string,
-  modifiers: ReadonlyArray<{ option_name: string }>,
-): string {
-  const mods = modifiers
-    .map((m) => m.option_name)
-    .filter((n) => n.toLowerCase() !== 'none');
-  if (mods.length === 0) return name;
-  return `${name} (${mods.join(', ')})`;
-}

@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
 import { loadCallState } from '../_shared/call-state.ts';
+import { optionalEnv } from '../_shared/env.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { dispatchSms } from '../_shared/sms.ts';
 import { serviceClient } from '../_shared/supabase.ts';
@@ -82,7 +83,7 @@ Deno.serve(async (req) => {
 
     const { data: order, error: orderErr } = await client
       .from('orders')
-      .select('id, customer_id, status, total_cents, stripe_payment_url')
+      .select('id, customer_id, status, total_cents, payment_short_code')
       .eq('id', voiceCall.order_id)
       .single();
     if (orderErr) throw orderErr;
@@ -95,11 +96,11 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (!order.stripe_payment_url) {
+    if (!order.payment_short_code) {
       return jsonResponse({
         status: 'validation_error',
-        error: 'missing_payment_url',
-        message: 'Order has no payment URL yet. Try finalize_order again.',
+        error: 'missing_payment_short_code',
+        message: 'Order has no payment_short_code yet. Try finalize_order again.',
       });
     }
 
@@ -110,10 +111,19 @@ Deno.serve(async (req) => {
       .single();
     if (restaurantErr) throw restaurantErr;
 
+    // Stripe Checkout Session creation has been deferred to the
+    // tip-selection page (`create_payment_session`, issue #91). The SMS
+    // body now points to admin.dialtone.menu/p/<short_code>; the
+    // customer picks a tip there, which triggers the actual Stripe
+    // session creation, then the page redirects to Stripe Checkout.
+    const publicBaseUrl =
+      optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
+    const paymentUrl = `${publicBaseUrl}/p/${order.payment_short_code}`;
+
     const body = paymentLinkSms({
       restaurant_name: restaurant.name,
       total_cents: order.total_cents,
-      payment_url: order.stripe_payment_url,
+      payment_url: paymentUrl,
     });
 
     const outcome = await dispatchSms(client, {
