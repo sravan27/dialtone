@@ -242,6 +242,11 @@ export function OrdersPage() {
                 <span>Delivery fee</span><span>{formatCents(selected.delivery_fee_cents)}</span>
               </div>
             )}
+            {selected.tip_cents > 0 && (
+              <div className="flex justify-between text-stone-400">
+                <span>Tip</span><span>{formatCents(selected.tip_cents)}</span>
+              </div>
+            )}
             <div className="flex justify-between font-medium text-stone-100">
               <span>Total</span><span>{formatCents(selected.total_cents)}</span>
             </div>

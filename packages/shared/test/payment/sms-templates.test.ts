@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   orderCompletedSms,
+  orderConfirmedSms,
   orderPreparingSms,
   orderReadySms,
   paymentLinkSms,
@@ -10,44 +11,36 @@ import {
 } from '../../src/payment/sms-templates';
 
 describe('paymentLinkSms', () => {
-  it('includes restaurant name, dollar total, and payment URL', () => {
+  // Issue #95 — body no longer includes the dollar total. The customer
+  // sees subtotal/tax/tip/total live on the tip-selection page, so
+  // duplicating it in the SMS adds noise without value and pushes the
+  // body toward the 160-char single-segment boundary.
+  it('includes restaurant name + payment URL, no dollar total', () => {
     const body = paymentLinkSms({
       restaurant_name: "Sui's Sushi",
-      total_cents: 2280,
-      payment_url: 'https://buy.stripe.com/test_abc',
+      payment_url: 'https://admin.dialtone.menu/p/abc123',
     });
     expect(body).toContain("Sui's Sushi");
-    expect(body).toContain('$22.80');
-    expect(body).toContain('https://buy.stripe.com/test_abc');
+    expect(body).toContain('https://admin.dialtone.menu/p/abc123');
+    expect(body).not.toMatch(/\$\d/); // no dollar amount anywhere
   });
 
-  it('formats correctly when optional tagline is supplied but not rendered', () => {
-    const body = paymentLinkSms({
-      restaurant_name: "Sui's Sushi",
-      total_cents: 500,
-      payment_url: 'https://x',
-    });
-    expect(body).toContain("Sui's Sushi");
-    expect(body).toContain('$5.00');
-    expect(body).toContain('https://x');
-  });
-
-  it('formats sub-dollar totals with leading zero', () => {
+  it('mentions the tip+pay action so the recipient knows what to expect', () => {
     const body = paymentLinkSms({
       restaurant_name: 'R',
-      total_cents: 50,
       payment_url: 'https://x',
     });
-    expect(body).toContain('$0.50');
+    expect(body.toLowerCase()).toContain('tip');
+    expect(body.toLowerCase()).toContain('pay');
   });
 
-  it('pads cents to two digits', () => {
+  it('stays within a single SMS segment (160 chars) for typical inputs', () => {
     const body = paymentLinkSms({
-      restaurant_name: 'R',
-      total_cents: 2005,
-      payment_url: 'https://x',
+      restaurant_name: "Sui's Sushi Wicker Park",
+      payment_url: 'https://admin.dialtone.menu/p/k3m9xz',
     });
-    expect(body).toContain('$20.05');
+    // Single GSM-7 segment max is 160; allow some headroom.
+    expect(body.length).toBeLessThanOrEqual(160);
   });
 });
 
@@ -76,6 +69,50 @@ describe('order status SMS templates', () => {
     expect(orderCompletedSms({ restaurant_name: 'R' })).toContain(
       'thanks for ordering',
     );
+  });
+
+  // Issue #95 — orderConfirmedSms now includes the dollar total, with a
+  // "(incl. tip)" annotation when the customer added a tip on the
+  // payment page so they can verify the amount they see in this SMS
+  // matches the amount they were just charged.
+  describe('orderConfirmedSms', () => {
+    it('includes restaurant name and total', () => {
+      const body = orderConfirmedSms({
+        restaurant_name: "Sui's Sushi",
+        total_cents: 1317,
+      });
+      expect(body).toContain("Sui's Sushi");
+      expect(body).toContain('$13.17');
+      expect(body).toContain('received');
+    });
+
+    it('annotates total with "(incl. tip)" when tip_cents > 0', () => {
+      const body = orderConfirmedSms({
+        restaurant_name: 'R',
+        total_cents: 1317,
+        tip_cents: 200,
+      });
+      expect(body).toContain('$13.17');
+      expect(body).toContain('(incl. tip)');
+    });
+
+    it('omits the tip annotation when tip_cents is 0', () => {
+      const body = orderConfirmedSms({
+        restaurant_name: 'R',
+        total_cents: 1101,
+        tip_cents: 0,
+      });
+      expect(body).not.toContain('(incl. tip)');
+      expect(body).toContain('$11.01');
+    });
+
+    it('omits the tip annotation when tip_cents is undefined', () => {
+      const body = orderConfirmedSms({
+        restaurant_name: 'R',
+        total_cents: 1101,
+      });
+      expect(body).not.toContain('(incl. tip)');
+    });
   });
 });
 

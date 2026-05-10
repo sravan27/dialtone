@@ -12,15 +12,20 @@ import { centsToSpokenDollars } from '../voice/numbers.ts';
 
 export interface PaymentLinkSmsInput {
   restaurant_name: string;
-  total_cents: number;
   payment_url: string;
 }
 
+/**
+ * Compact SMS body for the payment link. The total is no longer included
+ * in the body — the customer sees subtotal/tax/tip/total live on the
+ * tip-selection page (issue #92), so duplicating it here adds noise and
+ * pushes the message toward the 160-char single-segment boundary.
+ *
+ * Body is intentionally short to maximize single-segment delivery and
+ * minimize carrier filtering on transactional messages.
+ */
 export function paymentLinkSms(input: PaymentLinkSmsInput): string {
-  const total = formatUsdShort(input.total_cents);
-  // Keep payment-link SMS compact to reduce multipart delivery failures
-  // and carrier filtering on long transactional messages.
-  return `${input.restaurant_name}: total ${total}. Pay: ${input.payment_url}`;
+  return `${input.restaurant_name}: tap to add a tip and pay → ${input.payment_url}`;
 }
 
 export interface OrderStatusSmsInput {
@@ -39,8 +44,19 @@ export function orderReadySms(input: { restaurant_name: string }): string {
   return `${input.restaurant_name}: your order is ready for pickup!`;
 }
 
-export function orderConfirmedSms(input: { restaurant_name: string }): string {
-  return `${input.restaurant_name}: payment received! We're working on your order and will text you when it's ready.`;
+export interface OrderConfirmedSmsInput {
+  restaurant_name: string;
+  total_cents: number;
+  /** Tip portion of total_cents. When > 0, the body annotates the
+   *  total with "(incl. tip)" so the customer knows the displayed
+   *  amount already includes the gratuity they selected on the page. */
+  tip_cents?: number;
+}
+
+export function orderConfirmedSms(input: OrderConfirmedSmsInput): string {
+  const total = formatUsdShort(input.total_cents);
+  const tipNote = input.tip_cents && input.tip_cents > 0 ? ' (incl. tip)' : '';
+  return `${input.restaurant_name}: ${total}${tipNote} received! We're working on your order and will text you when it's ready.`;
 }
 
 export function orderCompletedSms(input: { restaurant_name: string }): string {

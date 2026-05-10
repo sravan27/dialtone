@@ -148,7 +148,7 @@ async function dispatchOrderPaymentSms(
 ): Promise<{ mode: 'live' | 'mock'; purpose: string }> {
   const { data: order, error: orderErr } = await client
     .from('orders')
-    .select('id, customer_id, total_cents, payment_short_code')
+    .select('id, customer_id, payment_short_code')
     .eq('id', orderId)
     .single();
   if (orderErr) throw orderErr;
@@ -174,7 +174,6 @@ async function dispatchOrderPaymentSms(
 
   const body = paymentLinkSms({
     restaurant_name: restaurant?.name ?? 'Your order',
-    total_cents: order.total_cents,
     payment_url: paymentUrl,
   });
 
