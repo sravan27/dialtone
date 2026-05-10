@@ -144,6 +144,25 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).not.toContain('Does that\n         look right?');
   });
 
+  it('requires stating price deltas when listing modifier options (informed-consent rule)', () => {
+    // Issue #126 — caught live 2026-05-10: three identical calls
+    // placed back-to-back, only one mentioned the $0.50 brown-rice
+    // surcharge. The prompt was silent on whether to state the
+    // delta, so the LLM decided per-conversation. Fix: explicit
+    // rule that ALWAYS surfaces non-zero deltas, with options at
+    // 0 left unannotated to keep the common case short.
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).toContain('ALWAYS state the price');
+    expect(rendered).toContain('natural currency, not raw cents');
+    // The example phrasing is part of the prompt so the LLM picks
+    // up the cadence directly rather than re-deriving it.
+    expect(rendered).toContain('brown is fifty cents extra');
+    // The zero-delta carve-out keeps "white rice, brown rice"
+    // readable instead of "white rice, no charge, brown rice, fifty
+    // cents extra."
+    expect(rendered).toContain('do NOT need a price\n      mention');
+  });
+
   it('locks the item after add_item_to_order succeeds (prevents duplicate-line bug)', () => {
     // Issue #102 — caught live in staging on 2026-05-09: agent asked "would
     // you like a sauce drizzle?" AFTER add_item_to_order succeeded for a
