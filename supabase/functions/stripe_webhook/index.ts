@@ -151,7 +151,7 @@ Deno.serve(async (req) => {
         try {
           const { data: orderRow } = await client
             .from('orders')
-            .select('customer_phone, restaurant_id, restaurants(name)')
+            .select('customer_phone, restaurant_id, total_cents, tip_cents, restaurants(name)')
             .eq('id', orderId)
             .single();
           if (orderRow?.customer_phone) {
@@ -160,7 +160,11 @@ Deno.serve(async (req) => {
             await dispatchSms(client, {
               restaurant_id: orderRow.restaurant_id,
               to: orderRow.customer_phone,
-              body: orderConfirmedSms({ restaurant_name: restaurantName }),
+              body: orderConfirmedSms({
+                restaurant_name: restaurantName,
+                total_cents: orderRow.total_cents,
+                tip_cents: orderRow.tip_cents,
+              }),
               purpose: 'order_confirmed',
               order_id: orderId,
             });

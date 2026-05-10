@@ -70,11 +70,15 @@ describe('joinSpoken', () => {
 });
 
 describe('formatPhoneForSpeech', () => {
-  it('formats US E.164 with country-code stripped', () => {
-    expect(formatPhoneForSpeech('+19015551234')).toBe('(901) 555-1234');
+  it('formats US E.164 as comma-separated digit groups (3-3-4)', () => {
+    // Issue #119 — commas trigger ElevenLabs natural pauses
+    // consistently; the earlier "(901) 555-1234" relied on TTS to
+    // interpret parens/hyphens as pauses and that grouped
+    // inconsistently across calls.
+    expect(formatPhoneForSpeech('+19015551234')).toBe('901, 555, 1234');
   });
   it('formats bare 10-digit US the same way', () => {
-    expect(formatPhoneForSpeech('9015551234')).toBe('(901) 555-1234');
+    expect(formatPhoneForSpeech('9015551234')).toBe('901, 555, 1234');
   });
   it('keeps + and country code for international numbers', () => {
     expect(formatPhoneForSpeech('+447911123456')).toBe('+447911123456');

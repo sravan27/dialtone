@@ -72,15 +72,24 @@ export function joinSpoken(parts: readonly string[]): string {
 /**
  * Format an E.164 phone for natural TTS readback.
  *
- *   "+19015551234" → "(901) 555-1234"      (US — strip the +1)
- *   "+447911123456" → "+447911123456"      (international — return raw
+ *   "+19015551234" → "901, 555, 1234"       (US — strip the +1, comma
+ *                                            groups for natural pause)
+ *   "+447911123456" → "+447911123456"       (international — return raw
  *                                            E.164; TTS handles it)
- *   ""             → ""                    (no caller ID)
+ *   ""             → ""                     (no caller ID)
  *
- * ElevenLabs reads "+1 nine zero one..." as "plus one nine zero one"
- * which sounds robotic. Stripping +1 lets the TTS pronounce US numbers
- * the way a human would speak them. We keep + for non-US numbers since
- * the country code is load-bearing for the caller's mental model.
+ * Why commas, not parens/dashes: ElevenLabs (and most modern TTS)
+ * interprets commas as ~250-400ms pauses consistently — that's what
+ * we need to make the agent say "nine oh one … five five five … one
+ * two three four" instead of running digits together or grouping
+ * them in inconsistent threes. The earlier "(901) 555-1234" format
+ * relied on TTS to interpret parens/hyphens as pauses, which it did
+ * inconsistently across calls (Issue #119, caught live 2026-05-10).
+ *
+ * Why we still strip the "+1": ElevenLabs reads "+1 nine zero one..."
+ * as "plus one nine zero one" which sounds robotic. We keep + for
+ * non-US numbers since the country code is load-bearing for the
+ * caller's mental model.
  */
 export function formatPhoneForSpeech(e164: string): string {
   if (!e164) return '';
@@ -89,13 +98,13 @@ export function formatPhoneForSpeech(e164: string): string {
     const a = digits.slice(1, 4);
     const b = digits.slice(4, 7);
     const c = digits.slice(7);
-    return `(${a}) ${b}-${c}`;
+    return `${a}, ${b}, ${c}`;
   }
   if (digits.length === 10) {
     const a = digits.slice(0, 3);
     const b = digits.slice(3, 6);
     const c = digits.slice(6);
-    return `(${a}) ${b}-${c}`;
+    return `${a}, ${b}, ${c}`;
   }
   // Best-effort international fallback: country code (1-3 digits) +
   // remainder. We can't deterministically partition without a country

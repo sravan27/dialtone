@@ -242,7 +242,6 @@ Deno.serve(async (req) => {
     try {
       const smsBody = paymentLinkSms({
         restaurant_name: restaurant?.name ?? 'Your order',
-        total_cents: total,
         payment_url: paymentUrl,
       });
       const outcome = await dispatchSms(service, {

@@ -25,7 +25,7 @@ function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
     min_lead_time_minutes: 60,
     max_lead_time_days: 30,
     caller_phone: '+19015551234',
-    caller_phone_spoken: '(901) 555-1234',
+    caller_phone_spoken: '901, 555, 1234',
     known_customer_name: '',
     returning_customer: false,
     current_date: '2026-04-19 (Sunday)',
@@ -132,6 +132,18 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('Do NOT go silent');
   });
 
+  it('uses audio-friendly phrasing for cart readback confirmation (no visual bias)', () => {
+    // Issue #107 — caught during #102 verification on 2026-05-09. The
+    // earlier "Does that look right?" line presumes a visual artifact
+    // the customer doesn't have over the phone. Swapped to "Is that
+    // correct?". Audited the rest of the prompt for similar bias and
+    // only this one customer-facing line had it (other "look"/"see"
+    // hits are agent-internal instructions).
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).toContain('Is that\n         correct?');
+    expect(rendered).not.toContain('Does that\n         look right?');
+  });
+
   it('locks the item after add_item_to_order succeeds (prevents duplicate-line bug)', () => {
     // Issue #102 — caught live in staging on 2026-05-09: agent asked "would
     // you like a sauce drizzle?" AFTER add_item_to_order succeeded for a
@@ -183,12 +195,14 @@ describe('renderPrompt — branching sections', () => {
   it('captures customer name and confirms phone number with spoken-form readback', () => {
     const ctx = baseContext({
       caller_phone: '+19015551234',
-      caller_phone_spoken: '(901) 555-1234',
+      caller_phone_spoken: '901, 555, 1234',
     });
     const rendered = renderPrompt(ctx);
     expect(rendered).toContain('what name should I put this order under');
-    // Phone confirmation reads back the SPOKEN form (no +1 prefix).
-    expect(rendered).toContain('I have your number as (901) 555-1234');
+    // Phone confirmation reads back the SPOKEN form (no +1 prefix,
+    // comma-separated 3-3-4 digit groups so TTS pauses naturally —
+    // see Issue #119).
+    expect(rendered).toContain('I have your number as 901, 555, 1234');
     // Confirmation phrasing in the prompt:
     //   "Is that the\n best number to text the payment link to?"
     // (line-wrapped). Assert each side of the wrap separately.

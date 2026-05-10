@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
 
     const { data: order, error: orderErr } = await client
       .from('orders')
-      .select('id, customer_id, status, total_cents, payment_short_code')
+      .select('id, customer_id, status, payment_short_code')
       .eq('id', voiceCall.order_id)
       .single();
     if (orderErr) throw orderErr;
@@ -122,7 +122,6 @@ Deno.serve(async (req) => {
 
     const body = paymentLinkSms({
       restaurant_name: restaurant.name,
-      total_cents: order.total_cents,
       payment_url: paymentUrl,
     });
 
