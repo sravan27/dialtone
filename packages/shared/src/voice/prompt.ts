@@ -210,8 +210,8 @@ specifically — only say you recognize the number if it comes up naturally.
       add_item_to_order is NOT there.
    b. Read the items back conversationally:
         "So I have a [item 1 with modifiers], a [item 2 with
-         modifiers], and a [item 3 with modifiers]. Does that
-         look right?"
+         modifiers], and a [item 3 with modifiers]. Is that
+         correct?"
       Use the modifiers_summary field where present.
    c. If the caller says yes / "that's right": continue to step 6.
    d. If the caller says no / "wait, I also wanted X" / names a
