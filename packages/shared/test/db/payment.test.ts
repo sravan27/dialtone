@@ -277,6 +277,192 @@ describe('admin_create_manual_order — card path', () => {
 });
 
 // ---------------------------------------------------------------------------
+// create_payment_session — embedded-mode Stripe session allocator (issue #91)
+// ---------------------------------------------------------------------------
+
+describe('create_payment_session', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  // Set up a real pending_payment order via the admin manual-card path.
+  // create_payment_session is the next step a customer would take after
+  // tapping the SMS link, so this mirrors the production sequence.
+  async function createPendingOrder(): Promise<string> {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550030',
+        customer_name: 'Tip Customer',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    if (json.status !== 'ok') throw new Error(`setup failed: ${JSON.stringify(json)}`);
+    createdOrderIds.push(json.order_id);
+    return json.order_id;
+  }
+
+  it('returns a client_secret and updates tip_cents + total_cents on a pending order', async () => {
+    const orderId = await createPendingOrder();
+
+    const { status, json } = await callFn<{
+      status: string;
+      client_secret: string;
+      total_cents: number;
+      tip_cents: number;
+      stripe_mode: 'live' | 'mock';
+    }>('create_payment_session', { order_id: orderId, tip_cents: 200 });
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.tip_cents).toBe(200);
+    // Subtotal 999 + tax 102 (10.25% Chicago, rounded) + 0 delivery + 200 tip = 1301
+    expect(json.total_cents).toBe(1301);
+    expect(json.client_secret).toMatch(/^cs_mock_.*_secret_mock$/);
+    expect(json.stripe_mode).toBe('mock');
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('tip_cents, total_cents, stripe_checkout_session_id, stripe_payment_url')
+      .eq('id', orderId)
+      .single();
+    expect(order?.tip_cents).toBe(200);
+    expect(order?.total_cents).toBe(1301);
+    expect(order?.stripe_checkout_session_id).toBe(`cs_mock_${orderId}`);
+    // Embedded mode: no hosted URL.
+    expect(order?.stripe_payment_url).toBeNull();
+  });
+
+  it('omits the tip column update when tip_cents is 0', async () => {
+    const orderId = await createPendingOrder();
+
+    const { status, json } = await callFn<{
+      status: string;
+      tip_cents: number;
+      total_cents: number;
+    }>('create_payment_session', { order_id: orderId, tip_cents: 0 });
+
+    expect(status).toBe(200);
+    expect(json.tip_cents).toBe(0);
+    expect(json.total_cents).toBe(1101); // 999 + 102 + 0 + 0
+  });
+
+  it('is idempotent on re-call with a different tip — patches the row and creates a new session', async () => {
+    const orderId = await createPendingOrder();
+
+    const { json: first } = await callFn<{ tip_cents: number; client_secret: string }>(
+      'create_payment_session',
+      { order_id: orderId, tip_cents: 100 },
+    );
+    const { json: second } = await callFn<{ tip_cents: number; client_secret: string }>(
+      'create_payment_session',
+      { order_id: orderId, tip_cents: 250 },
+    );
+
+    expect(first.tip_cents).toBe(100);
+    expect(second.tip_cents).toBe(250);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('tip_cents, total_cents')
+      .eq('id', orderId)
+      .single();
+    expect(order?.tip_cents).toBe(250);
+    expect(order?.total_cents).toBe(1351); // 999 + 102 + 250
+  });
+
+  it('returns 404 when the order does not exist', async () => {
+    const { status, json } = await callFn<{ status: string }>(
+      'create_payment_session',
+      { order_id: '00000000-0000-0000-0000-000000000000', tip_cents: 200 },
+    );
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+  });
+
+  it('returns 409 when the order has already been paid', async () => {
+    const orderId = await createPendingOrder();
+    // Flip to paid out-of-band to simulate a webhook racing in.
+    await serviceClient
+      .from('orders')
+      .update({ status: 'paid', paid_at: new Date().toISOString() })
+      .eq('id', orderId);
+
+    const { status, json } = await callFn<{
+      status: string;
+      code: string;
+    }>('create_payment_session', { order_id: orderId, tip_cents: 200 });
+
+    expect(status).toBe(409);
+    expect(json.status).toBe('conflict');
+    expect(json.code).toBe('order_not_pending_payment');
+  });
+
+  it('returns 409 when the order has been cancelled', async () => {
+    const orderId = await createPendingOrder();
+    await serviceClient
+      .from('orders')
+      .update({ status: 'cancelled', cancelled_at: new Date().toISOString() })
+      .eq('id', orderId);
+
+    const { status, json } = await callFn<{ status: string; code: string }>(
+      'create_payment_session',
+      { order_id: orderId, tip_cents: 200 },
+    );
+
+    expect(status).toBe(409);
+    expect(json.status).toBe('conflict');
+  });
+
+  it('rejects negative tip_cents with 400', async () => {
+    const orderId = await createPendingOrder();
+    const { status, json } = await callFn<{ status: string }>(
+      'create_payment_session',
+      { order_id: orderId, tip_cents: -50 },
+    );
+    expect(status).toBe(400);
+    expect(json.status).toBe('bad_request');
+  });
+
+  it('rejects non-integer tip_cents with 400', async () => {
+    const orderId = await createPendingOrder();
+    const { status, json } = await callFn<{ status: string }>(
+      'create_payment_session',
+      { order_id: orderId, tip_cents: 1.5 },
+    );
+    expect(status).toBe(400);
+    expect(json.status).toBe('bad_request');
+  });
+
+  it('responds 204 to CORS preflight (browser callable)', async () => {
+    const res = await fetch(`${FUNCTIONS_BASE}/create_payment_session`, {
+      method: 'OPTIONS',
+    });
+    expect(res.status).toBe(204);
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // stripe_webhook
 // ---------------------------------------------------------------------------
 
