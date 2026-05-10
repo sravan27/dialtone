@@ -1,5 +1,5 @@
 /**
- * Stripe Checkout Session builder + form encoder.
+ * Stripe Embedded Checkout Session builder + form encoder.
  *
  * The builder is pure — takes an order-shaped payload, returns the
  * plain-object request shape Stripe expects. The encoder flattens that
@@ -8,84 +8,25 @@
  * it to keep the Deno bundle small and the encoding deterministically
  * testable).
  *
- * Deliberately not a full Stripe client — only the Checkout Session
- * create path, since that's the only Stripe write we do in M7.
+ * Embedded-mode only — the hosted-mode Checkout Session path was
+ * removed in #117 after the payment funnel migrated to embedded
+ * (#91/#92/#93). The customer never leaves admin.dialtone.menu.
  */
 
 import type {
-  CheckoutSessionInput,
   EmbeddedCheckoutSessionInput,
-  StripeCheckoutSessionRequest,
   StripeEmbeddedCheckoutSessionRequest,
 } from './types.ts';
 
-export function buildCheckoutSessionRequest(
-  input: CheckoutSessionInput,
-): StripeCheckoutSessionRequest {
-  if (input.items.length === 0) {
-    throw new Error('buildCheckoutSessionRequest: items must be non-empty');
-  }
-
-  const line_items = input.items.map((item) => ({
-    price_data: {
-      currency: 'usd' as const,
-      unit_amount: item.unit_amount_cents,
-      product_data: { name: truncateName(item.name) },
-    },
-    quantity: item.quantity,
-  }));
-
-  if (input.tax_cents > 0) {
-    line_items.push({
-      price_data: {
-        currency: 'usd' as const,
-        unit_amount: input.tax_cents,
-        product_data: { name: 'Tax' },
-      },
-      quantity: 1,
-    });
-  }
-
-  if (input.delivery_fee_cents > 0) {
-    line_items.push({
-      price_data: {
-        currency: 'usd' as const,
-        unit_amount: input.delivery_fee_cents,
-        product_data: { name: 'Delivery fee' },
-      },
-      quantity: 1,
-    });
-  }
-
-  return {
-    mode: 'payment',
-    payment_method_types: ['card'],
-    line_items,
-    success_url: input.success_url,
-    cancel_url: input.cancel_url,
-    metadata: {
-      order_id: input.order_id,
-      restaurant_id: input.restaurant_id,
-      restaurant_name: input.restaurant_name,
-    },
-    payment_intent_data: {
-      metadata: {
-        order_id: input.order_id,
-        restaurant_id: input.restaurant_id,
-      },
-    },
-  };
-}
-
 /**
- * Embedded-mode counterpart to `buildCheckoutSessionRequest`. Same line
- * item layout (food rows + tax + delivery_fee), with three differences:
- *   - `ui_mode='embedded_page'` and `return_url` instead of success/cancel
- *     (Stripe renamed the original `'embedded'` value; the legacy name
- *     now returns a 400 on /v1/checkout/sessions.)
- *   - tip is included as its own line item when > 0
- *   - `payment_method_types` omitted so Stripe surfaces card +
- *     Apple Pay + Google Pay (once #94's domain registration lands)
+ * Build a Stripe Embedded Checkout Session request shape:
+ *   - `ui_mode='embedded_page'` and `return_url` (Stripe renamed the
+ *     legacy `'embedded'` value; using the old name returns a 400 on
+ *     /v1/checkout/sessions.)
+ *   - line items: food rows + tax + delivery_fee + tip when > 0
+ *   - `payment_method_types` intentionally omitted so Stripe surfaces
+ *     all methods enabled on the account (Card, Apple Pay, Google Pay,
+ *     Link, etc.) based on the customer's device
  */
 export function buildEmbeddedCheckoutSessionRequest(
   input: EmbeddedCheckoutSessionInput,
@@ -213,12 +154,12 @@ export function flattenForStripe(value: unknown, prefix = ''): Array<[string, st
 }
 
 /**
- * Serializes a Stripe Checkout Session request (hosted or embedded) to
- * the `application/x-www-form-urlencoded` body Stripe's
+ * Serializes a Stripe Embedded Checkout Session request to the
+ * `application/x-www-form-urlencoded` body Stripe's
  * `/v1/checkout/sessions` endpoint expects.
  */
 export function stripeFormBody(
-  request: StripeCheckoutSessionRequest | StripeEmbeddedCheckoutSessionRequest,
+  request: StripeEmbeddedCheckoutSessionRequest,
 ): string {
   const params = new URLSearchParams();
   for (const [k, v] of flattenForStripe(request)) {

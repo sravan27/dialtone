@@ -9,33 +9,22 @@ export interface CheckoutLineInput {
   unit_amount_cents: number; // per-unit price including modifier deltas
 }
 
-export interface CheckoutSessionInput {
-  restaurant_id: string;
-  restaurant_name: string;
-  order_id: string;
-  customer_phone?: string;   // E.164; Stripe prefills the receipt field
-  items: CheckoutLineInput[];
-  tax_cents: number;
-  delivery_fee_cents: number;
-  success_url: string;
-  cancel_url: string;
-}
-
 /**
- * Embedded Checkout Session input (issue #91). Differs from
- * `CheckoutSessionInput` in three ways:
- *   1. `ui_mode='embedded_page'` — Stripe renders the form inline via
- *      `<EmbeddedCheckout>` instead of redirecting to checkout.stripe.com.
- *      Response carries a `client_secret` that the React component
- *      consumes; there is no `url`. (Stripe renamed the original
- *      `'embedded'` value to `'embedded_page'` — caught live in
- *      staging on 2026-05-10 with a 400 from `/v1/checkout/sessions`.)
- *   2. Single `return_url` (post-payment redirect) instead of
- *      `success_url`/`cancel_url` — embedded checkout has no cancel
- *      flow distinct from the customer closing the page.
- *   3. `tip_cents` is its own line so the customer sees it itemized
- *      in Stripe's confirmation UI; the page collected it separately
- *      and passes it through here.
+ * Embedded Checkout Session input (issue #91). The payment funnel
+ * uses embedded mode exclusively as of #117 — the customer never
+ * leaves admin.dialtone.menu.
+ *
+ *   - `ui_mode='embedded_page'` — Stripe renders the form inline via
+ *     `<EmbeddedCheckout>` instead of redirecting to checkout.stripe.com.
+ *     Response carries a `client_secret` that the React component
+ *     consumes; there is no `url`. (Stripe renamed the original
+ *     `'embedded'` value to `'embedded_page'` — caught live in
+ *     staging on 2026-05-10 with a 400 from `/v1/checkout/sessions`.)
+ *   - Single `return_url` (post-payment redirect) — embedded checkout
+ *     has no cancel flow distinct from the customer closing the page.
+ *   - `tip_cents` is its own line so the customer sees it itemized
+ *     in Stripe's confirmation UI; the page collected it separately
+ *     and passes it through here.
  */
 export interface EmbeddedCheckoutSessionInput {
   restaurant_id: string;
@@ -59,26 +48,13 @@ interface StripeLineItem {
 }
 
 /**
- * Plain-object shape of the Stripe Checkout Session create request.
- * Intentionally matches Stripe's API field names so the form encoder
- * can serialize it directly with no name mapping.
- */
-export interface StripeCheckoutSessionRequest {
-  mode: 'payment';
-  payment_method_types: readonly ['card'];
-  line_items: StripeLineItem[];
-  success_url: string;
-  cancel_url: string;
-  metadata: Record<string, string>;
-  payment_intent_data: {
-    metadata: Record<string, string>;
-  };
-}
-
-/**
  * Embedded Checkout request shape. `payment_method_types` is omitted
  * so Stripe surfaces whatever methods the account has enabled
- * (card + Apple Pay + Google Pay once domain registration lands in #94).
+ * (card + Apple Pay + Google Pay + Link + Cash App + etc., based on
+ * dashboard config and the customer's device).
+ *
+ * Intentionally matches Stripe's API field names so the form encoder
+ * can serialize it directly with no name mapping.
  */
 export interface StripeEmbeddedCheckoutSessionRequest {
   mode: 'payment';
@@ -93,9 +69,11 @@ export interface StripeEmbeddedCheckoutSessionRequest {
 
 export interface CheckoutSessionResponse {
   id: string;
-  /** Hosted-mode redirect URL. Null for embedded sessions. */
+  /** Always null for embedded-mode sessions; kept for shape parity
+   *  with Stripe's raw response (which has this field on hosted
+   *  Sessions, just not on embedded). */
   url: string | null;
-  /** Embedded-mode secret for `<EmbeddedCheckout>`. Null for hosted. */
+  /** Embedded-mode secret consumed by `<EmbeddedCheckout>` in the page. */
   client_secret: string | null;
   payment_intent: string | null;
   status: 'open' | 'complete' | 'expired';
