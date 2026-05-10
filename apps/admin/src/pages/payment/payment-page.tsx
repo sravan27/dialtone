@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
+import {
+  EmbeddedCheckout,
+  EmbeddedCheckoutProvider,
+} from '@stripe/react-stripe-js';
+import { loadStripe, type Stripe } from '@stripe/stripe-js';
 
 import { supabase } from '../../lib/supabase';
 import {
@@ -16,6 +21,18 @@ import {
   tipCentsForPreset,
   type TipPresetKey,
 } from '../../lib/tip';
+
+// Stripe.js singleton — loadStripe is documented to be called at module
+// scope so the same Promise is reused across re-renders. Returning null
+// when the publishable key is missing keeps the page from crashing on
+// dev environments without the env var; the EmbeddedCheckoutProvider
+// gracefully shows nothing in that case.
+const stripePublishableKey = import.meta.env['VITE_STRIPE_PUBLISHABLE_KEY'] as
+  | string
+  | undefined;
+const stripePromise: Promise<Stripe | null> | null = stripePublishableKey
+  ? loadStripe(stripePublishableKey)
+  : null;
 
 /**
  * Customer-facing tip-selection page (issue #92).
@@ -216,9 +233,15 @@ export function PaymentPage() {
     );
   }
 
-  // Embedded checkout placeholder — #93 replaces this with the real
-  // <EmbeddedCheckout> component. For now, prove the round-trip works
-  // by surfacing the client_secret.
+  // Embedded checkout step. Once `create_payment_session` returns a
+  // client_secret, mount Stripe's prebuilt card form inline. The
+  // customer enters card details (or Apple Pay / Google Pay once #94's
+  // domain registration lands) and Stripe redirects to the `return_url`
+  // configured server-side, which is /orders/:id/paid.
+  //
+  // If the publishable key is missing (local dev without the env var),
+  // we surface the client_secret instead so the round-trip is still
+  // observable — the page won't render Stripe but it won't crash either.
   if (clientSecret) {
     return (
       <PageShell
@@ -228,13 +251,39 @@ export function PaymentPage() {
         tagline={tagline}
         logoSrc={logoSrc}
       >
-        <h1 style={{ fontSize: '1.4rem', margin: 0, fontWeight: 600 }}>Loading payment form…</h1>
-        <p style={{ color: '#6B7280', marginTop: '0.5rem' }}>
-          Stripe checkout will mount here once #93 ships. Session is allocated.
-        </p>
-        <p style={{ marginTop: '1.5rem', fontFamily: 'monospace', fontSize: '0.75rem', color: '#9CA3AF', wordBreak: 'break-all' }}>
-          client_secret: {clientSecret}
-        </p>
+        {stripePromise ? (
+          <div id="stripe-embedded-checkout">
+            <EmbeddedCheckoutProvider
+              stripe={stripePromise}
+              options={{ clientSecret }}
+            >
+              <EmbeddedCheckout />
+            </EmbeddedCheckoutProvider>
+          </div>
+        ) : (
+          <>
+            <h1 style={{ fontSize: '1.4rem', margin: 0, fontWeight: 600 }}>
+              Stripe publishable key missing
+            </h1>
+            <p style={{ color: '#6B7280', marginTop: '0.5rem' }}>
+              Set <code>VITE_STRIPE_PUBLISHABLE_KEY</code> to enable the
+              embedded card form. The session was allocated successfully
+              — the round-trip works, the bundle just can't render Stripe
+              without a publishable key.
+            </p>
+            {/*
+              Truncated prefix only — the full client_secret is enough
+              to confirm payment from anywhere it leaks (screenshot,
+              shared error log, etc.). The prefix lets a developer see
+              the round-trip worked and which Stripe env they're in
+              (`cs_test_` vs `cs_live_`) without exposing the bearer
+              token itself.
+            */}
+            <p style={{ marginTop: '1.5rem', fontFamily: 'monospace', fontSize: '0.75rem', color: '#9CA3AF', wordBreak: 'break-all' }}>
+              client_secret: {clientSecret.slice(0, 16)}…
+            </p>
+          </>
+        )}
       </PageShell>
     );
   }

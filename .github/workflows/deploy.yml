@@ -124,19 +124,23 @@ jobs:
           PROD_SUPABASE_URL: ${{ secrets.PROD_VITE_SUPABASE_URL }}
           PROD_SUPABASE_ANON_KEY: ${{ secrets.PROD_VITE_SUPABASE_ANON_KEY }}
           PROD_PROJECT_REF: ${{ secrets.PROD_SUPABASE_PROJECT_REF }}
+          PROD_STRIPE_PUBLISHABLE_KEY: ${{ secrets.PROD_STRIPE_PUBLISHABLE_KEY }}
           STAGING_SUPABASE_URL: ${{ secrets.STAGING_VITE_SUPABASE_URL }}
           STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_VITE_SUPABASE_ANON_KEY }}
           STAGING_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
+          STAGING_STRIPE_PUBLISHABLE_KEY: ${{ secrets.STAGING_STRIPE_PUBLISHABLE_KEY }}
         run: |
           fail() { echo "::error::$1 is empty — refusing to deploy to $ENV with a missing secret"; exit 1; }
           if [[ "$ENV" == "production" ]]; then
-            [[ -n "$PROD_SUPABASE_URL"      ]] || fail "PROD_VITE_SUPABASE_URL"
-            [[ -n "$PROD_SUPABASE_ANON_KEY" ]] || fail "PROD_VITE_SUPABASE_ANON_KEY"
-            [[ -n "$PROD_PROJECT_REF"       ]] || fail "PROD_SUPABASE_PROJECT_REF"
+            [[ -n "$PROD_SUPABASE_URL"           ]] || fail "PROD_VITE_SUPABASE_URL"
+            [[ -n "$PROD_SUPABASE_ANON_KEY"      ]] || fail "PROD_VITE_SUPABASE_ANON_KEY"
+            [[ -n "$PROD_PROJECT_REF"            ]] || fail "PROD_SUPABASE_PROJECT_REF"
+            [[ -n "$PROD_STRIPE_PUBLISHABLE_KEY" ]] || fail "PROD_STRIPE_PUBLISHABLE_KEY"
           else
-            [[ -n "$STAGING_SUPABASE_URL"      ]] || fail "STAGING_VITE_SUPABASE_URL"
-            [[ -n "$STAGING_SUPABASE_ANON_KEY" ]] || fail "STAGING_VITE_SUPABASE_ANON_KEY"
-            [[ -n "$STAGING_PROJECT_REF"       ]] || fail "STAGING_SUPABASE_PROJECT_REF"
+            [[ -n "$STAGING_SUPABASE_URL"           ]] || fail "STAGING_VITE_SUPABASE_URL"
+            [[ -n "$STAGING_SUPABASE_ANON_KEY"      ]] || fail "STAGING_VITE_SUPABASE_ANON_KEY"
+            [[ -n "$STAGING_PROJECT_REF"            ]] || fail "STAGING_SUPABASE_PROJECT_REF"
+            [[ -n "$STAGING_STRIPE_PUBLISHABLE_KEY" ]] || fail "STAGING_STRIPE_PUBLISHABLE_KEY"
           fi
           echo "All required $ENV secrets are populated."
 
@@ -170,11 +174,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build admin (env-specific Supabase credentials)
+      - name: Build admin (env-specific Supabase + Stripe credentials)
         working-directory: apps/admin
         env:
           VITE_SUPABASE_URL: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_URL || secrets.STAGING_VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_ANON_KEY || secrets.STAGING_VITE_SUPABASE_ANON_KEY }}
+          # Stripe publishable key — baked into the browser bundle so the
+          # Embedded Checkout component on /p/<short_code> can mount.
+          # Publishable keys are safe to expose; the SECRET key stays
+          # server-side in supabase secrets, never goes through Vite.
+          VITE_STRIPE_PUBLISHABLE_KEY: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_STRIPE_PUBLISHABLE_KEY || secrets.STAGING_STRIPE_PUBLISHABLE_KEY }}
           VITE_DIALTONE_ENV: ${{ needs.guard.outputs.env }}
           VITE_SENTRY_ENVIRONMENT: ${{ needs.guard.outputs.sentry_environment }}
         run: pnpm build
