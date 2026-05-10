@@ -12,6 +12,8 @@
     "@dialtone/shared": "workspace:*",
     "@hookform/resolvers": "^5.2.2",
     "@sentry/react": "^9.19.0",
+    "@stripe/react-stripe-js": "^6.3.0",
+    "@stripe/stripe-js": "^9.4.0",
     "@supabase/supabase-js": "^2.103.3",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

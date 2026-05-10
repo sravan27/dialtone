@@ -132,6 +132,21 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('Do NOT go silent');
   });
 
+  it('locks the item after add_item_to_order succeeds (prevents duplicate-line bug)', () => {
+    // Issue #102 — caught live in staging on 2026-05-09: agent asked "would
+    // you like a sauce drizzle?" AFTER add_item_to_order succeeded for a
+    // California Roll, then called add_item_to_order again with just the
+    // drizzle, producing two cart lines billed as two rolls. The fix is a
+    // prompt rule: collect ALL modifiers (required + optional) BEFORE the
+    // first add. After add succeeds, the item is locked — no further
+    // modifier prompts on it.
+    const rendered = renderPrompt(baseContext());
+    expect(rendered).toContain('the item is LOCKED');
+    expect(rendered).toContain('Do NOT prompt for any additional modifiers');
+    expect(rendered).toContain('duplicate line items');
+    expect(rendered).toContain('there is no in-place edit');
+  });
+
   it('treats implicit "no" answers as done-signals for finalize_order', () => {
     const rendered = renderPrompt(baseContext());
     expect(rendered).toContain('"no thanks"');

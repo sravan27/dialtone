@@ -9,6 +9,7 @@ import { HoursPage } from './pages/hours/hours-page';
 import { OrdersPage } from './pages/orders/orders-page';
 import { NewOrderPage } from './pages/orders/new-order-page';
 import { OrderResultPage } from './pages/orders/order-result-page';
+import { PaymentPage } from './pages/payment/payment-page';
 import { PaymentsSettingsPage } from './pages/settings/payments-page';
 import { TablesPage } from './pages/settings/tables-page';
 import { ReservationRulesPage } from './pages/settings/reservation-rules-page';
@@ -85,6 +86,15 @@ function AppRoutes() {
       */}
       <Route path="/orders/:id/paid" element={<OrderResultPage kind="paid" />} />
       <Route path="/orders/:id/cancel" element={<OrderResultPage kind="cancel" />} />
+      {/*
+        Customer-facing tip-selection page. Public — reached via the
+        SMS payment link (admin.dialtone.menu/p/<short_code>) sent
+        after voice / admin manual-card finalize. Loads the order via
+        the get_order_for_payment SECURITY DEFINER RPC scoped by
+        short_code, then transitions to the embedded checkout (#93)
+        once the customer picks a tip and Stripe returns a client_secret.
+      */}
+      <Route path="/p/:short_code" element={<PaymentPage />} />
 
       {/* Protected */}
       <Route

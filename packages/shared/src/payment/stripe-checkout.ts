@@ -14,7 +14,9 @@
 
 import type {
   CheckoutSessionInput,
+  EmbeddedCheckoutSessionInput,
   StripeCheckoutSessionRequest,
+  StripeEmbeddedCheckoutSessionRequest,
 } from './types.ts';
 
 export function buildCheckoutSessionRequest(
@@ -61,6 +63,87 @@ export function buildCheckoutSessionRequest(
     line_items,
     success_url: input.success_url,
     cancel_url: input.cancel_url,
+    metadata: {
+      order_id: input.order_id,
+      restaurant_id: input.restaurant_id,
+      restaurant_name: input.restaurant_name,
+    },
+    payment_intent_data: {
+      metadata: {
+        order_id: input.order_id,
+        restaurant_id: input.restaurant_id,
+      },
+    },
+  };
+}
+
+/**
+ * Embedded-mode counterpart to `buildCheckoutSessionRequest`. Same line
+ * item layout (food rows + tax + delivery_fee), with three differences:
+ *   - `ui_mode='embedded_page'` and `return_url` instead of success/cancel
+ *     (Stripe renamed the original `'embedded'` value; the legacy name
+ *     now returns a 400 on /v1/checkout/sessions.)
+ *   - tip is included as its own line item when > 0
+ *   - `payment_method_types` omitted so Stripe surfaces card +
+ *     Apple Pay + Google Pay (once #94's domain registration lands)
+ */
+export function buildEmbeddedCheckoutSessionRequest(
+  input: EmbeddedCheckoutSessionInput,
+): StripeEmbeddedCheckoutSessionRequest {
+  if (input.items.length === 0) {
+    throw new Error('buildEmbeddedCheckoutSessionRequest: items must be non-empty');
+  }
+  if (!Number.isInteger(input.tip_cents) || input.tip_cents < 0) {
+    throw new Error('buildEmbeddedCheckoutSessionRequest: tip_cents must be a non-negative integer');
+  }
+
+  const line_items = input.items.map((item) => ({
+    price_data: {
+      currency: 'usd' as const,
+      unit_amount: item.unit_amount_cents,
+      product_data: { name: truncateName(item.name) },
+    },
+    quantity: item.quantity,
+  }));
+
+  if (input.tax_cents > 0) {
+    line_items.push({
+      price_data: {
+        currency: 'usd' as const,
+        unit_amount: input.tax_cents,
+        product_data: { name: 'Tax' },
+      },
+      quantity: 1,
+    });
+  }
+
+  if (input.delivery_fee_cents > 0) {
+    line_items.push({
+      price_data: {
+        currency: 'usd' as const,
+        unit_amount: input.delivery_fee_cents,
+        product_data: { name: 'Delivery fee' },
+      },
+      quantity: 1,
+    });
+  }
+
+  if (input.tip_cents > 0) {
+    line_items.push({
+      price_data: {
+        currency: 'usd' as const,
+        unit_amount: input.tip_cents,
+        product_data: { name: 'Tip' },
+      },
+      quantity: 1,
+    });
+  }
+
+  return {
+    mode: 'payment',
+    ui_mode: 'embedded_page',
+    line_items,
+    return_url: input.return_url,
     metadata: {
       order_id: input.order_id,
       restaurant_id: input.restaurant_id,
@@ -130,11 +213,13 @@ export function flattenForStripe(value: unknown, prefix = ''): Array<[string, st
 }
 
 /**
- * Serializes a Stripe Checkout Session request to the
- * `application/x-www-form-urlencoded` body Stripe's `/v1/checkout/sessions`
- * endpoint expects.
+ * Serializes a Stripe Checkout Session request (hosted or embedded) to
+ * the `application/x-www-form-urlencoded` body Stripe's
+ * `/v1/checkout/sessions` endpoint expects.
  */
-export function stripeFormBody(request: StripeCheckoutSessionRequest): string {
+export function stripeFormBody(
+  request: StripeCheckoutSessionRequest | StripeEmbeddedCheckoutSessionRequest,
+): string {
   const params = new URLSearchParams();
   for (const [k, v] of flattenForStripe(request)) {
     params.append(k, v);
