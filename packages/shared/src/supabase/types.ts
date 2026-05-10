@@ -1465,6 +1465,7 @@ export type Database = {
         }[]
       }
       generate_payment_short_code: { Args: never; Returns: string }
+      get_order_for_payment: { Args: { p_short_code: string }; Returns: Json }
       get_restaurant_branding: {
         Args: { p_order_id: string }
         Returns: {
