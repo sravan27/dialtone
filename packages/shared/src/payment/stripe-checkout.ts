@@ -80,7 +80,9 @@ export function buildCheckoutSessionRequest(
 /**
  * Embedded-mode counterpart to `buildCheckoutSessionRequest`. Same line
  * item layout (food rows + tax + delivery_fee), with three differences:
- *   - `ui_mode='embedded'` and `return_url` instead of success/cancel
+ *   - `ui_mode='embedded_page'` and `return_url` instead of success/cancel
+ *     (Stripe renamed the original `'embedded'` value; the legacy name
+ *     now returns a 400 on /v1/checkout/sessions.)
  *   - tip is included as its own line item when > 0
  *   - `payment_method_types` omitted so Stripe surfaces card +
  *     Apple Pay + Google Pay (once #94's domain registration lands)
@@ -139,7 +141,7 @@ export function buildEmbeddedCheckoutSessionRequest(
 
   return {
     mode: 'payment',
-    ui_mode: 'embedded',
+    ui_mode: 'embedded_page',
     line_items,
     return_url: input.return_url,
     metadata: {

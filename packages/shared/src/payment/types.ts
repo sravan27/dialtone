@@ -24,10 +24,12 @@ export interface CheckoutSessionInput {
 /**
  * Embedded Checkout Session input (issue #91). Differs from
  * `CheckoutSessionInput` in three ways:
- *   1. `ui_mode='embedded'` — Stripe renders the form inline via
+ *   1. `ui_mode='embedded_page'` — Stripe renders the form inline via
  *      `<EmbeddedCheckout>` instead of redirecting to checkout.stripe.com.
  *      Response carries a `client_secret` that the React component
- *      consumes; there is no `url`.
+ *      consumes; there is no `url`. (Stripe renamed the original
+ *      `'embedded'` value to `'embedded_page'` — caught live in
+ *      staging on 2026-05-10 with a 400 from `/v1/checkout/sessions`.)
  *   2. Single `return_url` (post-payment redirect) instead of
  *      `success_url`/`cancel_url` — embedded checkout has no cancel
  *      flow distinct from the customer closing the page.
@@ -80,7 +82,7 @@ export interface StripeCheckoutSessionRequest {
  */
 export interface StripeEmbeddedCheckoutSessionRequest {
   mode: 'payment';
-  ui_mode: 'embedded';
+  ui_mode: 'embedded_page';
   line_items: StripeLineItem[];
   return_url: string;
   metadata: Record<string, string>;

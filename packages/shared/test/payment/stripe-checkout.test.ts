@@ -183,9 +183,11 @@ function embeddedInput(
 }
 
 describe('buildEmbeddedCheckoutSessionRequest', () => {
-  it('sets ui_mode=embedded and a single return_url instead of success/cancel', () => {
+  it('sets ui_mode=embedded_page and a single return_url instead of success/cancel', () => {
+    // Stripe renamed `embedded` → `embedded_page` (caught live in staging
+    // on 2026-05-10 with a 400 from /v1/checkout/sessions).
     const req = buildEmbeddedCheckoutSessionRequest(embeddedInput());
-    expect(req.ui_mode).toBe('embedded');
+    expect(req.ui_mode).toBe('embedded_page');
     expect(req.return_url).toBe('https://admin.dialtone.menu/orders/order-abc/paid');
     expect((req as unknown as Record<string, unknown>)['success_url']).toBeUndefined();
     expect((req as unknown as Record<string, unknown>)['cancel_url']).toBeUndefined();
@@ -274,7 +276,7 @@ describe('buildEmbeddedCheckoutSessionRequest', () => {
     );
     const params = new URLSearchParams(stripeFormBody(req));
     expect(params.get('mode')).toBe('payment');
-    expect(params.get('ui_mode')).toBe('embedded');
+    expect(params.get('ui_mode')).toBe('embedded_page');
     expect(params.get('return_url')).toBe(
       'https://admin.dialtone.menu/orders/order-abc/paid',
     );
