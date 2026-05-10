@@ -3,16 +3,15 @@
  * rule #3). The agent never computes money; we read the cart persisted
  * on `voice_calls.raw_payload`, compute tax + delivery against the
  * location's `tax_rate_bps` and `delivery_fee_cents`, write the order
- * tree atomically via `finalize_voice_order()` SQL, create a Stripe
- * Checkout Session for payment, and return the readback text the
- * agent speaks verbatim.
+ * tree atomically via `finalize_voice_order()` SQL, and return the
+ * readback text the agent speaks verbatim.
  *
- * M7 delta vs M6: the payment link is now a real Stripe Checkout
- * Session URL (or a deterministic mock when STRIPE_SECRET_KEY is
- * unset — see `_shared/stripe.ts` for the mock-mode rules). The
- * `stripe_checkout_session_id` is persisted on the orders row so the
- * webhook handler can correlate `checkout.session.completed` back to
- * the order.
+ * Payment-funnel delta (issue #90): Stripe Checkout Session creation
+ * is deferred to `create_payment_session` (#91), invoked by the
+ * customer-facing tip-selection page after the caller picks a tip.
+ * Finalize now writes only the order tree and a `payment_short_code`
+ * (allocated by the SQL RPC); the SMS body points to
+ * `admin.dialtone.menu/p/<short_code>` rather than directly to Stripe.
  */
 
 import { z } from 'zod';
@@ -22,7 +21,6 @@ import type { Fulfillment } from '../../../packages/shared/src/voice/types.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { loadCallState } from '../_shared/call-state.ts';
-import { createCheckoutSession } from '../_shared/stripe.ts';
 import { optionalEnv } from '../_shared/env.ts';
 
 const DeliveryAddressSchema = z.object({
@@ -53,18 +51,6 @@ const RequestSchema = z.object({
 /** Simple pickup-time heuristic; refined when kitchen ack lands. */
 function estimatedReadyMinutes(fulfillment: Fulfillment): number {
   return fulfillment === 'delivery' ? 45 : 20;
-}
-
-/**
- * Human-readable line name for a cart item with modifiers. The Stripe
- * Checkout page renders this verbatim, so it's worth making it scannable.
- */
-function formatLineName(item: { name: string; modifiers: Array<{ option_name: string }> }): string {
-  const mods = item.modifiers
-    .map((m) => m.option_name)
-    .filter((n) => n.toLowerCase() !== 'none');
-  if (mods.length === 0) return item.name;
-  return `${item.name} (${mods.join(', ')})`;
 }
 
 Deno.serve(async (req) => {
@@ -162,48 +148,26 @@ Deno.serve(async (req) => {
     if (rpcErr) throw rpcErr;
     if (!orderId) throw new Error('finalize_voice_order returned no order_id');
 
-    // Stripe Checkout Session creation. In mock mode the URL is a
-    // deterministic placeholder; in live mode it's the real hosted URL.
-    const { data: restaurant } = await client
-      .from('restaurants')
-      .select('name')
-      .eq('id', state.restaurant_id)
+    // Read back the short code the SQL allocator wrote on the order so
+    // the SMS body can point at our tip-selection page instead of a
+    // raw Stripe URL. Stripe session creation is deferred to
+    // `create_payment_session` (#91), invoked when the caller picks a
+    // tip on /p/<code>.
+    const { data: orderRow, error: orderErr } = await client
+      .from('orders')
+      .select('payment_short_code')
+      .eq('id', orderId as string)
       .single();
+    if (orderErr) throw orderErr;
+    if (!orderRow?.payment_short_code) {
+      throw new Error('finalize_voice_order did not allocate a payment_short_code');
+    }
 
     // See comment in admin_create_manual_order — landing pages live in
     // the admin app at admin.dialtone.menu, NOT the marketing site.
     const publicBaseUrl =
       optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
-
-    const checkout = await createCheckoutSession({
-      restaurant_id: state.restaurant_id,
-      restaurant_name: restaurant?.name ?? 'your order',
-      order_id: orderId as string,
-      customer_phone: args.sms_phone ?? state.caller_phone,
-      items: state.cart.items.map((i) => ({
-        name: formatLineName(i),
-        quantity: i.quantity,
-        // `line_total_cents = unit * quantity` in our cart math, so the
-        // division is mathematically an integer. Math.round guards
-        // against IEEE-754 drift — Stripe rejects fractional cents.
-        unit_amount_cents: Math.round(i.line_total_cents / i.quantity),
-      })),
-      tax_cents: totals.tax_cents,
-      delivery_fee_cents: totals.delivery_fee_cents,
-      success_url: `${publicBaseUrl}/orders/${orderId}/paid`,
-      cancel_url: `${publicBaseUrl}/orders/${orderId}/cancel`,
-    });
-
-    // Persist the session id + URL so the webhook can correlate and
-    // the post-call SMS can be sent without a second Stripe round-trip.
-    const { error: patchErr } = await client
-      .from('orders')
-      .update({
-        stripe_checkout_session_id: checkout.session.id,
-        stripe_payment_url: checkout.session.url,
-      })
-      .eq('id', orderId as string);
-    if (patchErr) throw patchErr;
+    const paymentLinkUrl = `${publicBaseUrl}/p/${orderRow.payment_short_code}`;
 
     const readback = readbackText(state.cart, args.fulfillment, totals);
     const waitMinutes = estimatedReadyMinutes(args.fulfillment);
@@ -220,9 +184,8 @@ Deno.serve(async (req) => {
       readback_text: readback,
       wait_time_text: waitTimeText,
       estimated_ready_minutes: waitMinutes,
-      payment_link_url: checkout.session.url,
-      stripe_checkout_session_id: checkout.session.id,
-      stripe_mode: checkout.mode,
+      payment_link_url: paymentLinkUrl,
+      payment_short_code: orderRow.payment_short_code,
       totals,
     });
   } catch (e) {

@@ -18,6 +18,7 @@ import { z } from 'zod';
 
 import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
 import { serviceClient } from '../_shared/supabase.ts';
+import { optionalEnv } from '../_shared/env.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { dispatchSms } from '../_shared/sms.ts';
 
@@ -147,13 +148,13 @@ async function dispatchOrderPaymentSms(
 ): Promise<{ mode: 'live' | 'mock'; purpose: string }> {
   const { data: order, error: orderErr } = await client
     .from('orders')
-    .select('id, customer_id, total_cents, stripe_payment_url')
+    .select('id, customer_id, total_cents, payment_short_code')
     .eq('id', orderId)
     .single();
   if (orderErr) throw orderErr;
 
-  if (!order.stripe_payment_url) {
-    throw new Error(`Order ${orderId} has no stripe_payment_url persisted`);
+  if (!order.payment_short_code) {
+    throw new Error(`Order ${orderId} has no payment_short_code persisted`);
   }
 
   const { data: restaurant } = await client
@@ -162,10 +163,19 @@ async function dispatchOrderPaymentSms(
     .eq('id', restaurantId)
     .single();
 
+  // Stripe Checkout Session creation is deferred to the tip-selection
+  // page (`create_payment_session`, issue #91). The SMS body now points
+  // to admin.dialtone.menu/p/<short_code>; the customer picks a tip
+  // there, which triggers the actual Stripe session creation, then the
+  // page redirects to Stripe Checkout.
+  const publicBaseUrl =
+    optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
+  const paymentUrl = `${publicBaseUrl}/p/${order.payment_short_code}`;
+
   const body = paymentLinkSms({
     restaurant_name: restaurant?.name ?? 'Your order',
     total_cents: order.total_cents,
-    payment_url: order.stripe_payment_url,
+    payment_url: paymentUrl,
   });
 
   const outcome = await dispatchSms(client, {
