@@ -5,6 +5,7 @@ import {
   formatDate,
   formatDateTime,
   formatDateTimeInTz,
+  formatPhoneE164,
   formatTimeInTz,
 } from '../src/lib/format';
 
@@ -76,6 +77,27 @@ describe('formatTimeInTz', () => {
     // 03:30 UTC -> 22:30 previous day in Chicago (CDT, UTC-5 in May)
     const result = formatTimeInTz('2026-05-08T03:30:00.000Z', 'America/Chicago');
     expect(result).toMatch(/\d{1,2}:\d{2}\s?(AM|PM)/i);
+  });
+});
+
+describe('formatPhoneE164', () => {
+  it('formats a US E.164 number as +1 (XXX) XXX-XXXX', () => {
+    expect(formatPhoneE164('+19015551234')).toBe('+1 (901) 555-1234');
+  });
+
+  it('returns the input unchanged for non-US numbers', () => {
+    expect(formatPhoneE164('+447911123456')).toBe('+447911123456');
+  });
+
+  it('returns the input unchanged for malformed input', () => {
+    expect(formatPhoneE164('19015551234')).toBe('19015551234');
+    expect(formatPhoneE164('not a phone')).toBe('not a phone');
+  });
+
+  it('returns empty string for null or undefined', () => {
+    expect(formatPhoneE164(null)).toBe('');
+    expect(formatPhoneE164(undefined)).toBe('');
+    expect(formatPhoneE164('')).toBe('');
   });
 });
 

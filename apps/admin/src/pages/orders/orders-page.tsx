@@ -4,7 +4,7 @@ import type { Database } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
 import { canCancelOrder } from '../../lib/role';
-import { formatCents, formatDateTime } from '../../lib/format';
+import { formatCents, formatPhoneE164 } from '../../lib/format';
 import { Button } from '../../components/ui/button';
 import { OrderStatusBadge } from '../../components/ui/badge';
 import { Spinner } from '../../components/ui/spinner';
@@ -14,7 +14,20 @@ type OrderStatus = Database['public']['Enums']['order_status'];
 type Fulfillment = Database['public']['Enums']['fulfillment_type'];
 type OrderItem = Database['public']['Tables']['order_items']['Row'];
 
-const CANCELLABLE: OrderStatus[] = ['paid', 'preparing', 'ready'];
+// Statuses from which a manager can still cancel the order. `completed` is
+// excluded — once an order has been fulfilled, "cancel" is no longer the
+// right verb (it's a refund decision, and the lifecycle has moved past
+// the kitchen). `cancelled` and `failed` are terminal.
+const CANCELLABLE_STATUSES: readonly OrderStatus[] = [
+  'pending_payment',
+  'paid',
+  'preparing',
+  'ready',
+];
+
+type ItemWithModifiers = OrderItem & {
+  modifiers: { option_name: string }[];
+};
 
 type FilterKey = 'all' | 'pending_payment' | 'paid' | 'completed' | 'failed' | 'cancelled';
 
@@ -55,7 +68,7 @@ function restaurantLocalToday(tz: string | null | undefined): string {
   }).format(new Date());
 }
 
-/** Same-day check using the restaurant's IANA tz, with the restaurant's "today" memoized at fetch time. */
+/** Same-day check using the restaurant's IANA tz. */
 function isSameRestaurantDay(iso: string, tz: string | null | undefined, today: string): boolean {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: tz || undefined,
@@ -95,18 +108,13 @@ export function OrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [statusFilter, setStatusFilter] = useState<FilterKey>('all');
   const [selected, setSelected] = useState<Order | null>(null);
-  const [items, setItems] = useState<OrderItem[]>([]);
+  const [items, setItems] = useState<ItemWithModifiers[]>([]);
   const [loading, setLoading] = useState(true);
-  const [cancelling, setCancelling] = useState(false);
 
   const load = useCallback(async () => {
     if (!restaurantId) return;
     setLoading(true);
 
-    // Fetch all orders whose created_at falls in the restaurant-local day.
-    // The DB column is UTC, so we widen the window to today ± 1 day in UTC
-    // and filter in JS by the tz-aware day match — covers every UTC day
-    // that could contain a restaurant-local "today" timestamp.
     const dayStart = new Date(`${today}T00:00:00Z`);
     const windowStart = new Date(dayStart.getTime() - 24 * 60 * 60 * 1000).toISOString();
     const windowEnd = new Date(dayStart.getTime() + 48 * 60 * 60 * 1000).toISOString();
@@ -126,7 +134,6 @@ export function OrdersPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  // Realtime subscription on orders for this restaurant.
   useEffect(() => {
     if (!restaurantId) return;
 
@@ -166,15 +173,15 @@ export function OrdersPage() {
     return () => { void supabase.removeChannel(channel); };
   }, [restaurantId, tz, today]);
 
-  // Load items when an order is selected.
+  // Load items + modifiers when an order is selected.
   useEffect(() => {
     if (!selected) { setItems([]); return; }
     supabase
       .from('order_items')
-      .select('*')
+      .select('*, modifiers:order_item_modifiers(option_name)')
       .eq('order_id', selected.id)
       .order('sort_order')
-      .then(({ data }) => setItems(data ?? []));
+      .then(({ data }) => setItems((data ?? []) as ItemWithModifiers[]));
   }, [selected]);
 
   const counts = useMemo(() => {
@@ -188,25 +195,30 @@ export function OrdersPage() {
     return orders.filter((o) => o.status === statusFilter);
   }, [orders, statusFilter]);
 
-  const cancelOrder = async (order: Order) => {
-    setCancelling(true);
-    await supabase
-      .from('orders')
-      .update({ status: 'cancelled', cancelled_at: new Date().toISOString() })
-      .eq('id', order.id);
-    setCancelling(false);
-    setSelected(null);
-    void load();
+  // Action stubs — Edge Functions land in #86 / #87 / #88. Until then these
+  // log a TODO so the wire-up is obvious during spot-check.
+  const handleCancel = (order: Order) => {
+    // TODO: wire when #86 (admin_cancel_order Edge Function) lands.
+    console.warn('[orders] cancel not yet wired — Edge Function pending #86', order.id);
   };
 
-  const canCancel = staffRole && canCancelOrder(staffRole);
+  const handleResendPaymentLink = (order: Order) => {
+    // TODO: wire when #87 (admin_resend_payment_link Edge Function) lands.
+    console.warn('[orders] resend payment link not yet wired — Edge Function pending #87', order.id);
+  };
+
+  const handleResendSms = (order: Order) => {
+    // TODO: wire when #88 (admin_resend_sms Edge Function) lands.
+    console.warn('[orders] resend SMS not yet wired — Edge Function pending #88', order.id);
+  };
+
+  const canCancel = staffRole ? canCancelOrder(staffRole) : false;
 
   return (
     <div className="flex h-full">
       {/* Left: header + pills + table */}
       <div className="flex flex-1 flex-col overflow-hidden">
         <div className="flex flex-col gap-4 border-b border-white/10 px-6 py-5">
-          {/* Page header */}
           <div className="flex items-center justify-between gap-4">
             <div>
               <h1 className="text-2xl font-medium tracking-tight text-stone-100">Orders</h1>
@@ -227,7 +239,6 @@ export function OrdersPage() {
             </Link>
           </div>
 
-          {/* Filter pills */}
           <div className="flex flex-wrap items-center gap-1.5">
             {FILTERS.map(({ key, label }) => {
               const active = statusFilter === key;
@@ -252,7 +263,6 @@ export function OrdersPage() {
           </div>
         </div>
 
-        {/* Table */}
         <div className="flex-1 overflow-auto px-6 py-5">
           {loading ? (
             <div className="flex h-full items-center justify-center">
@@ -264,7 +274,6 @@ export function OrdersPage() {
             </div>
           ) : (
             <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-900">
-              {/* Column header */}
               <div
                 className="grid items-center gap-3 border-b border-stone-800 bg-stone-900/80 px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-stone-500"
                 style={{ gridTemplateColumns: GRID_TEMPLATE }}
@@ -277,7 +286,6 @@ export function OrdersPage() {
                 <div>Date</div>
               </div>
 
-              {/* Rows */}
               <div>
                 {filteredOrders.map((order, idx) => {
                   const isSelected = order.id === selected?.id;
@@ -326,111 +334,234 @@ export function OrdersPage() {
         </div>
       </div>
 
-      {/* Right: existing detail panel — replaced in #85 */}
-      {selected && (
-        <aside className="w-96 shrink-0 overflow-auto border-l border-white/10 bg-stone-900 p-6 space-y-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-xs uppercase tracking-wide text-stone-500">Order</p>
-              <p className="font-mono text-sm text-stone-300">{selected.id}</p>
-            </div>
-            <button
-              onClick={() => setSelected(null)}
-              className="text-stone-500 hover:text-stone-300"
-              aria-label="Close"
-            >
-              ✕
-            </button>
-          </div>
-
-          <div className="space-y-2 text-sm">
-            <Row label="Status"><OrderStatusBadge status={selected.status} /></Row>
-            <Row label="Customer">{selected.customer_name ?? '—'}</Row>
-            <Row label="Phone">{selected.customer_phone}</Row>
-            <Row label="Type" capitalize>{selected.fulfillment}</Row>
-            <Row label="Source" capitalize>{selected.source}</Row>
-            <Row label="Created">{formatDateTime(selected.created_at)}</Row>
-            {selected.notes && <Row label="Notes">{selected.notes}</Row>}
-          </div>
-
-          <div>
-            <p className="mb-2 text-xs uppercase tracking-wide text-stone-500">Items</p>
-            {items.length === 0 ? (
-              <p className="text-xs text-stone-500">No items.</p>
-            ) : (
-              <div className="space-y-1">
-                {items.map((item) => (
-                  <div key={item.id} className="flex justify-between text-sm">
-                    <span className="text-stone-300">
-                      {item.quantity > 1 && <span className="mr-1 text-stone-500">{item.quantity}×</span>}
-                      {item.name}
-                    </span>
-                    <span className="text-stone-400">{formatCents(item.line_total_cents)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-1 border-t border-white/10 pt-3 text-sm">
-            <div className="flex justify-between text-stone-400">
-              <span>Subtotal</span><span>{formatCents(selected.subtotal_cents)}</span>
-            </div>
-            {selected.tax_cents > 0 && (
-              <div className="flex justify-between text-stone-400">
-                <span>Tax</span><span>{formatCents(selected.tax_cents)}</span>
-              </div>
-            )}
-            {selected.delivery_fee_cents > 0 && (
-              <div className="flex justify-between text-stone-400">
-                <span>Delivery fee</span><span>{formatCents(selected.delivery_fee_cents)}</span>
-              </div>
-            )}
-            {selected.tip_cents > 0 && (
-              <div className="flex justify-between text-stone-400">
-                <span>Tip</span><span>{formatCents(selected.tip_cents)}</span>
-              </div>
-            )}
-            <div className="flex justify-between font-medium text-stone-100">
-              <span>Total</span><span>{formatCents(selected.total_cents)}</span>
-            </div>
-          </div>
-
-          {selected.status === 'cancelled' && selected.paid_at && (
-            <div className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-              This order was paid. Refund must be processed manually in Stripe.
-            </div>
-          )}
-
-          {canCancel && CANCELLABLE.includes(selected.status) && (
-            <Button
-              variant="danger"
-              className="w-full"
-              loading={cancelling}
-              onClick={() => cancelOrder(selected)}
-            >
-              Cancel order
-            </Button>
-          )}
-        </aside>
-      )}
+      {/* Right: detail panel — always rendered, shows empty state when no row selected */}
+      <aside className="w-[360px] shrink-0 overflow-auto border-l border-white/10 bg-stone-950 p-5">
+        <OrderDetailPanel
+          order={selected}
+          items={items}
+          canCancel={canCancel}
+          onCancel={handleCancel}
+          onResendPaymentLink={handleResendPaymentLink}
+          onResendSms={handleResendSms}
+        />
+      </aside>
     </div>
   );
 }
 
-function Row({
-  label,
-  children,
-  capitalize,
-}: {
-  label: string;
-  children: React.ReactNode;
-  capitalize?: boolean;
-}) {
+interface OrderDetailPanelProps {
+  order: Order | null;
+  items: ItemWithModifiers[];
+  canCancel: boolean;
+  onCancel: (order: Order) => void;
+  onResendPaymentLink: (order: Order) => void;
+  onResendSms: (order: Order) => void;
+}
+
+function OrderDetailPanel({
+  order,
+  items,
+  canCancel,
+  onCancel,
+  onResendPaymentLink,
+  onResendSms,
+}: OrderDetailPanelProps) {
+  const [copied, setCopied] = useState(false);
+
+  // Reset the copy-confirmation checkmark when a different order is selected,
+  // otherwise the green check from order A briefly shows on order B's button.
+  useEffect(() => { setCopied(false); }, [order?.id]);
+
+  if (!order) {
+    return (
+      <div className="rounded-xl border border-dashed border-stone-800 p-12 text-center">
+        <div className="mb-3 flex justify-center text-stone-700">
+          <svg
+            width="32"
+            height="32"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+          </svg>
+        </div>
+        <p className="text-sm text-stone-500">Select an order to view details</p>
+      </div>
+    );
+  }
+
+  const copyOrderId = async () => {
+    try {
+      await navigator.clipboard.writeText(order.id);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (e) {
+      console.error('Copy failed', e);
+    }
+  };
+
+  const isPending = order.status === 'pending_payment';
+  const showCancel = canCancel && CANCELLABLE_STATUSES.includes(order.status);
+
   return (
-    <div className="flex justify-between gap-4">
-      <span className="text-stone-500">{label}</span>
-      <span className={`text-right text-stone-200 ${capitalize ? 'capitalize' : ''}`}>{children}</span>
+    <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-900">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-3 border-b border-stone-800 px-5 py-4">
+        <div className="min-w-0">
+          <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-stone-500">
+            Order
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="font-mono text-2xl font-medium tabular-nums text-stone-50">
+              #{String(order.order_number).padStart(3, '0')}
+            </span>
+          </div>
+          <button
+            onClick={copyOrderId}
+            className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-stone-600 transition-colors hover:text-stone-400"
+            title={`Copy full ID: ${order.id}`}
+          >
+            <span>{order.id.slice(0, 8)}…</span>
+            {copied ? (
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-400">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            ) : (
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+            )}
+          </button>
+        </div>
+        <OrderStatusBadge status={order.status} size="lg" />
+      </div>
+
+      {/* Items */}
+      <div className="px-5 py-4">
+        <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-stone-500">
+          Items
+        </div>
+        {items.length === 0 ? (
+          <p className="text-xs text-stone-500">No items.</p>
+        ) : (
+          <div className="space-y-1.5">
+            {items.map((item) => {
+              const modifierLabels = item.modifiers
+                .map((m) => m.option_name)
+                .filter((s) => s && s.length > 0);
+              return (
+                <div key={item.id}>
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <span className="mr-2 tabular-nums text-stone-500">{item.quantity}×</span>
+                      <span className="text-stone-100">{item.name}</span>
+                    </div>
+                    <span className="tabular-nums text-stone-300">{formatCents(item.line_total_cents)}</span>
+                  </div>
+                  {modifierLabels.length > 0 && (
+                    <div className="ml-6 mt-0.5 text-xs text-stone-500">
+                      {modifierLabels.join(', ')}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Totals */}
+      <div className="space-y-1 border-t border-stone-800 bg-stone-950/40 px-5 py-3">
+        <div className="flex justify-between text-xs text-stone-400">
+          <span>Subtotal</span>
+          <span className="tabular-nums">{formatCents(order.subtotal_cents)}</span>
+        </div>
+        {order.tax_cents > 0 && (
+          <div className="flex justify-between text-xs text-stone-400">
+            <span>Tax</span>
+            <span className="tabular-nums">{formatCents(order.tax_cents)}</span>
+          </div>
+        )}
+        {order.delivery_fee_cents > 0 && (
+          <div className="flex justify-between text-xs text-stone-400">
+            <span>Delivery fee</span>
+            <span className="tabular-nums">{formatCents(order.delivery_fee_cents)}</span>
+          </div>
+        )}
+        {order.tip_cents > 0 && (
+          <div className="flex justify-between text-xs text-stone-400">
+            <span>Tip</span>
+            <span className="tabular-nums">{formatCents(order.tip_cents)}</span>
+          </div>
+        )}
+        <div className="flex justify-between border-t border-stone-800 pt-2 text-sm font-medium text-stone-100">
+          <span>Total</span>
+          <span className="tabular-nums">{formatCents(order.total_cents)}</span>
+        </div>
+      </div>
+
+      {/* Metadata */}
+      <div className="border-t border-stone-800 px-5 py-4">
+        <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-stone-500">
+          Details
+        </div>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+          <dt className="text-stone-500">Customer</dt>
+          <dd className="text-right text-stone-200">{order.customer_name ?? '—'}</dd>
+
+          <dt className="text-stone-500">Phone</dt>
+          <dd className="text-right tabular-nums text-stone-200">
+            <a href={`tel:${order.customer_phone}`} className="hover:text-amber-400">
+              {formatPhoneE164(order.customer_phone)}
+            </a>
+          </dd>
+
+          <dt className="text-stone-500">Type</dt>
+          <dd className="text-right capitalize text-stone-200">{order.fulfillment}</dd>
+
+          <dt className="text-stone-500">Source</dt>
+          <dd className="text-right capitalize text-stone-200">{order.source}</dd>
+
+          <dt className="text-stone-500">Created</dt>
+          <dd className="text-right text-xs text-stone-400">
+            {ROW_FORMATTER.format(new Date(order.created_at))}
+          </dd>
+        </dl>
+      </div>
+
+      {/* Actions */}
+      <div className="flex gap-2 border-t border-stone-800 px-5 py-3">
+        {isPending ? (
+          <button
+            onClick={() => onResendPaymentLink(order)}
+            className="flex-1 rounded-md bg-amber-500 px-3 py-2 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-400"
+          >
+            Resend payment link
+          </button>
+        ) : (
+          <button
+            onClick={() => onResendSms(order)}
+            className="flex-1 rounded-md bg-stone-800 px-3 py-2 text-xs font-medium text-stone-200 ring-1 ring-stone-700 transition-colors hover:bg-stone-700"
+          >
+            Resend SMS
+          </button>
+        )}
+        {showCancel && (
+          <button
+            onClick={() => onCancel(order)}
+            className="flex-1 rounded-md px-3 py-2 text-xs font-medium text-red-400 ring-1 ring-red-950 transition-colors hover:bg-red-950/40 hover:text-red-300"
+          >
+            Cancel order
+          </button>
+        )}
+      </div>
     </div>
   );
 }
