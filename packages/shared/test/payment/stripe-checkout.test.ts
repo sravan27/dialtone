@@ -1,106 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  buildCheckoutSessionRequest,
   buildEmbeddedCheckoutSessionRequest,
   flattenForStripe,
   stripeFormBody,
 } from '../../src/payment/stripe-checkout';
-import type {
-  CheckoutSessionInput,
-  EmbeddedCheckoutSessionInput,
-} from '../../src/payment/types';
-
-function baseInput(overrides: Partial<CheckoutSessionInput> = {}): CheckoutSessionInput {
-  return {
-    restaurant_id: 'rest-123',
-    restaurant_name: "Sui's Sushi",
-    order_id: 'order-abc',
-    items: [
-      { name: 'California Roll', quantity: 1, unit_amount_cents: 999 },
-    ],
-    tax_cents: 0,
-    delivery_fee_cents: 0,
-    success_url: 'https://dialtone.menu/thanks',
-    cancel_url: 'https://dialtone.menu/cancel',
-    ...overrides,
-  };
-}
-
-describe('buildCheckoutSessionRequest', () => {
-  it('emits one line item per order item with correct amount + quantity', () => {
-    const req = buildCheckoutSessionRequest(
-      baseInput({
-        items: [
-          { name: 'California Roll', quantity: 2, unit_amount_cents: 999 },
-          { name: 'Green Tea', quantity: 1, unit_amount_cents: 299 },
-        ],
-      }),
-    );
-    expect(req.line_items).toHaveLength(2);
-    expect(req.line_items[0]).toMatchObject({
-      price_data: {
-        currency: 'usd',
-        unit_amount: 999,
-        product_data: { name: 'California Roll' },
-      },
-      quantity: 2,
-    });
-    expect(req.line_items[1]?.quantity).toBe(1);
-  });
-
-  it('adds a Tax line item when tax_cents > 0', () => {
-    const req = buildCheckoutSessionRequest(baseInput({ tax_cents: 102 }));
-    expect(req.line_items).toHaveLength(2);
-    expect(req.line_items[1]).toMatchObject({
-      price_data: { unit_amount: 102, product_data: { name: 'Tax' } },
-      quantity: 1,
-    });
-  });
-
-  it('adds a Delivery fee line item when delivery_fee_cents > 0', () => {
-    const req = buildCheckoutSessionRequest(
-      baseInput({ tax_cents: 102, delivery_fee_cents: 399 }),
-    );
-    expect(req.line_items).toHaveLength(3);
-    expect(req.line_items[2]?.price_data.product_data.name).toBe('Delivery fee');
-    expect(req.line_items[2]?.price_data.unit_amount).toBe(399);
-  });
-
-  it('omits Tax and Delivery lines when zero', () => {
-    const req = buildCheckoutSessionRequest(baseInput());
-    expect(req.line_items).toHaveLength(1);
-  });
-
-  it('puts order_id and restaurant_id in both top-level and payment_intent metadata', () => {
-    const req = buildCheckoutSessionRequest(baseInput());
-    expect(req.metadata).toMatchObject({
-      order_id: 'order-abc',
-      restaurant_id: 'rest-123',
-      restaurant_name: "Sui's Sushi",
-    });
-    expect(req.payment_intent_data.metadata).toMatchObject({
-      order_id: 'order-abc',
-      restaurant_id: 'rest-123',
-    });
-  });
-
-  it('throws when items is empty', () => {
-    expect(() => buildCheckoutSessionRequest(baseInput({ items: [] }))).toThrow(
-      /items must be non-empty/,
-    );
-  });
-
-  it("truncates long names to stay under Stripe's product_data.name cap", () => {
-    const longName = 'A'.repeat(500);
-    const req = buildCheckoutSessionRequest(
-      baseInput({ items: [{ name: longName, quantity: 1, unit_amount_cents: 500 }] }),
-    );
-    const emitted = req.line_items[0]?.price_data.product_data.name ?? '';
-    expect(emitted.length).toBeLessThanOrEqual(250);
-    expect(emitted.endsWith('…')).toBe(true);
-  });
-});
+import type { EmbeddedCheckoutSessionInput } from '../../src/payment/types';
 
 describe('flattenForStripe', () => {
   it('flattens simple string/number/boolean values', () => {
@@ -137,32 +42,6 @@ describe('flattenForStripe', () => {
     expect(() => flattenForStripe('string')).toThrow();
     expect(() => flattenForStripe(42)).toThrow();
     expect(() => flattenForStripe([])).toThrow();
-  });
-});
-
-describe('stripeFormBody', () => {
-  it('produces Stripe-compatible URL-encoded form body for a full request', () => {
-    const req = buildCheckoutSessionRequest(
-      baseInput({ tax_cents: 50, items: [{ name: 'Roll', quantity: 1, unit_amount_cents: 999 }] }),
-    );
-    const body = stripeFormBody(req);
-
-    // Parse back with URLSearchParams and assert key pairs exist.
-    const params = new URLSearchParams(body);
-    expect(params.get('mode')).toBe('payment');
-    expect(params.get('line_items[0][price_data][currency]')).toBe('usd');
-    expect(params.get('line_items[0][price_data][unit_amount]')).toBe('999');
-    expect(params.get('line_items[0][price_data][product_data][name]')).toBe('Roll');
-    expect(params.get('line_items[0][quantity]')).toBe('1');
-    expect(params.get('line_items[1][price_data][product_data][name]')).toBe('Tax');
-    expect(params.get('metadata[order_id]')).toBe('order-abc');
-    expect(params.get('payment_intent_data[metadata][order_id]')).toBe('order-abc');
-  });
-
-  it('uses payment_method_types[0]=card (Stripe requires the bracket-index form)', () => {
-    const req = buildCheckoutSessionRequest(baseInput());
-    const params = new URLSearchParams(stripeFormBody(req));
-    expect(params.get('payment_method_types[0]')).toBe('card');
   });
 });
 
@@ -257,6 +136,16 @@ describe('buildEmbeddedCheckoutSessionRequest', () => {
     );
   });
 
+  it("truncates long names to stay under Stripe's product_data.name cap", () => {
+    const longName = 'A'.repeat(500);
+    const req = buildEmbeddedCheckoutSessionRequest(
+      embeddedInput({ items: [{ name: longName, quantity: 1, unit_amount_cents: 500 }] }),
+    );
+    const emitted = req.line_items[0]?.price_data.product_data.name ?? '';
+    expect(emitted.length).toBeLessThanOrEqual(250);
+    expect(emitted.endsWith('…')).toBe(true);
+  });
+
   it('attaches metadata so stripe_webhook can correlate session to order', () => {
     const req = buildEmbeddedCheckoutSessionRequest(embeddedInput());
     expect(req.metadata).toMatchObject({
@@ -280,6 +169,15 @@ describe('buildEmbeddedCheckoutSessionRequest', () => {
     expect(params.get('return_url')).toBe(
       'https://admin.dialtone.menu/orders/order-abc/paid',
     );
-    expect(params.get('payment_method_types[0]')).toBeNull(); // omitted
+    // payment_method_types is intentionally omitted from embedded
+    // requests so Stripe surfaces all account-enabled methods
+    // (card, Apple Pay, Google Pay, Link, Cash App, etc.).
+    expect(params.get('payment_method_types[0]')).toBeNull();
+    // Line items serialize with the bracket-index form Stripe expects.
+    expect(params.get('line_items[0][price_data][currency]')).toBe('usd');
+    expect(params.get('line_items[0][price_data][unit_amount]')).toBe('999');
+    expect(params.get('line_items[0][price_data][product_data][name]')).toBe(
+      'California Roll',
+    );
   });
 });

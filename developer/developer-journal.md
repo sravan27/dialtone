@@ -4,6 +4,134 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 10, 2026 — Payment funnel end-to-end + voice polish + script hardening
+
+Long day. Shipped the full embedded-checkout payment funnel to prod, plus a stack of voice/SMS/script polish on top. Captured several real-world lessons along the way.
+
+**Payment funnel — PRs #104 / #106 / #108+#109 / #110 / #114 (issues #89/#90/#91/#92/#93):**
+
+- **Architectural pivot from hosted to embedded Stripe Checkout.** Original M7 design (April) used Stripe's hosted Checkout — SMS link pointed at `checkout.stripe.com/...`, customer paid on Stripe's domain, redirected back. The funnel work replaces that with embedded mode: SMS link points at `admin.dialtone.menu/p/<short_code>` → page renders branded summary + tip presets → on Continue, `create_payment_session` Edge Function (#91) allocates a Stripe Session with `ui_mode='embedded_page'` → React `<EmbeddedCheckout>` mounts the card form inline on our domain → customer pays without leaving DialTone. Stripe redirects to `/orders/:id/paid` on success; existing webhook flips status to `paid`.
+- **Why embedded over hosted:** customer never sees a `checkout.stripe.com` URL, the page is fully branded (logo, primary color, font), and the tip-selection step (#92) only makes sense pre-Stripe — the customer needs to pick a tip on a page WE control before Stripe gets the line items.
+- **Schema delta:** migration 0017 adds `payment_short_code text` (6-char `[a-z0-9]` slug, atomic allocator via `payment_short_codes_reserved` reservation table) and updates the three finalize RPCs to take `p_tip_cents int default 0`. Migration 0018 adds `get_order_for_payment(p_short_code)` SECURITY DEFINER → anon for the page's read path. Migrations applied to staging on May 10, then to prod via `migrate.yml` after the release merged.
+- **Deferred Stripe session creation (#90):** voice / manual-card finalize no longer creates a Stripe Session at order-finalize time. Order persists with `payment_short_code` and null `stripe_*` columns; Stripe Session created on demand inside `create_payment_session` when the customer picks a tip. Means customers who never tap the SMS link never create an orphan Stripe Session — cleaner, and the tip is in the Session line items from the start.
+- **Apple Pay + Google Wallet (#94 → #118):** Stripe domain-verified `admin.dialtone.menu` + `admin-staging.dialtone.menu` automatically via Stripe.js (no `.well-known` file needed — `js.stripe.com` in the registered-domains list confirms the auto-verification path). Real-device verification deferred to a prod-tier issue (#118) since Stripe test mode + real wallets is unreliable.
+
+**Stripe API trap — `ui_mode='embedded'` → `'embedded_page'` (PR #112):**
+
+Initial PR #114 (embedded checkout integration) shipped with `ui_mode: 'embedded'`. CI passed in mock mode. First real Stripe call on staging returned a 400: "The ui_mode value `embedded` is no longer supported. Use `embedded_page` instead." Stripe renamed the value at some point recently — every doc I'd seen still said `embedded`, but the live API only accepts `embedded_page` now. Fixed in PR #112 with a one-word swap across the type, builder, and tests. Lesson logged: **mock-mode tests can't catch live-API rejections**; live-mode smoke is the only signal that catches API contract drift.
+
+**SMS polish (#95, PR #123):**
+
+- `paymentLinkSms` body trimmed — dropped the dollar total since the page renders subtotal/tax/tip/total live. New body is just `${restaurant_name}: tap to add a tip and pay → ${url}`. Keeps SMS well under 160-char single-segment limit.
+- `orderConfirmedSms` now includes total with `(incl. tip)` annotation when `tip_cents > 0` — customer's payment confirmation matches the dollar amount they were charged.
+- Admin order detail panel: Tip row added between Delivery fee and Total, conditional on `tip_cents > 0`. Mirrors the existing tax/delivery-fee row pattern.
+
+**Voice polish batch (PR #120 = #107+#119 cart + phone, PR #128 = #121+#126 goodbye + price-delta):**
+
+- **Cart readback wording** (#107): "Does that look right?" → "Is that correct?". The "look" implies a screen the caller doesn't have.
+- **Phone readback formatting** (#119): `formatPhoneForSpeech` emits `"901, 555, 1234"` (comma-separated digit groups) instead of `"(901) 555-1234"`. Commas trigger consistent ~250-400ms TTS pauses across engines; parens/hyphens were interpreted inconsistently by ElevenLabs across calls.
+- **Flow-aware goodbye** (#121): the hardcoded `"Thank you for calling. Goodbye."` is now restaurant-branded and reason-aware. Order placement → `"${restaurant} thanks you for your order. Goodbye."`. Reservation booking → `"${restaurant} thanks you. We'll see you then. Goodbye."`. Other → `"Thank you for calling ${restaurant}. Goodbye."` Same string flows through both the Vapi `say` control-API path AND the LLM-fallback hint so the audio outcome is identical regardless of path.
+- **Modifier price-delta consistency** (#126): step 4b in the prompt now requires stating non-zero `price_delta_cents` in natural currency ("brown is fifty cents extra"). Caught from staging where three identical calls produced three different mention behaviors — LLM had no rule and was deciding per-call.
+
+**The #126 → #102 regression (still open at end of day):**
+
+Adding the price-delta rule to step 4b inflated that section by ~8 lines. On the very next staging call after deployment, the duplicate-line-item bug from #102 returned: the agent asked rice (with delta — #126 worked), then volunteered the drizzle modifier (which #102's lock rule was supposed to prevent), then called `add_item_to_order` twice = two California Rolls. Real-world demonstration that **LLM prompt rule additions can dilute the attention salience of adjacent rules** — the lock rule in step 4f was still there, just less salient relative to the now-longer step 4b. Memory entry filed (`feedback_prompt_rule_dilution.md`). Fix path TBD — likely either tighten #126's wording to be smaller OR re-emphasize the lock rule near the price-delta block.
+
+**Release script hardening — PR #124 (issue #116):**
+
+Earlier this week the `release-to-prod.sh` script silently committed unresolved conflict markers twice — once on May 9 with `apps/kitchen/src/app.tsx` (caught by eslint at PR-CI level on the TS file), and once on May 10 with `developer/dialtone-git-flow.md` + `supabase/functions/vapi_send_payment_link/index.ts` (the markdown one would have shipped silently because markdown isn't linted). Root cause: `git merge --squash origin/main || true` swallowed conflict errors, the hardcoded list of three "recurring conflict" files only auto-resolved those three, and `git add -A && git commit` happily committed files with markers in them. Fixed by:
+
+- Switching to `git merge --squash -X theirs origin/main` (auto-resolves all content conflicts toward main — for a release squash, main is always the right answer since prod can't semantically diverge).
+- `git checkout origin/main -- .` as a belt-and-suspenders for tree-level edge cases (-X theirs misses add/add and rename/rename).
+- Fail-loud guard: `git diff --name-only --diff-filter=U` after auto-resolve. Exit 1 with a clear error message if anything is still unresolved. Catches the silent-commit-markers failure mode.
+
+The very next release (PR #125) was the first real exercise of the new script. Worked perfectly — eight files in `Auto-merging` output, zero CONFLICT lines, guard verified clean state, PR opened. Confidence-building.
+
+**Dead code cleanup — PR #127 (issue #117):**
+
+After the funnel landed in prod, deleted ~230 lines of unused hosted-mode Stripe Checkout code: `createCheckoutSession`, `buildCheckoutSessionRequest`, `CheckoutSessionInput`, `StripeCheckoutSessionRequest`, and 9 associated unit tests. Kept `CheckoutSessionResponse` (used by both modes), `flattenForStripe` + `stripeFormBody` (embedded still uses them), `stripe_webhook` (handles `checkout.session.completed` regardless of `ui_mode`). Clean negative diff, TypeScript catches any forgotten callers, no behavior change.
+
+**Voice ID prod incident (issue #113):**
+
+Vapi payment-info update on May 10 silently re-keyed the ElevenLabs integration to an account that doesn't have the custom voice `bV3civijDnnLVEWjz09W` in its library. Every prod call started failing with Vapi log entry `attributes.error: voice_id_does_not_exist`. Staging unaffected (different config). Mitigated by copying staging's working `voice_id` (a stock ID that the new ElevenLabs account CAN resolve) into prod's `restaurants` row via Supabase Dashboard SQL Editor. Long-term fix tracked in #113.
+
+**Open queue at end of day:**
+
+- #126 → #102 regression (above) — needs prompt-tightening pass
+- #111 — configurable tip presets (post-launch polish)
+- #122 — receipt page totals breakdown (extends #95)
+- #113 — voice_id permanent fix
+- #118 — prod Apple Pay + Google Wallet real-device smoke
+
+---
+
+## May 9, 2026 — Per-restaurant order_number, voice cart fix, kitchen branding, admin design
+
+**Three substantive ships + one project setup.**
+
+**Per-restaurant order_number (issue #69, migration 0016):**
+
+Replaced the placeholder `#<uuid-tail>` order display on the kitchen ticket with a real per-restaurant counter (`#001`, `#002`, ...). Each restaurant's numbering is independent (Sui's Sushi `#001` and Rival Ramen `#001` coexist). Implementation:
+
+- New table `restaurant_order_counters (restaurant_id PK, next_order_number int)` — one row per restaurant, row-level lock serializes concurrent finalize calls per tenant.
+- New SECURITY DEFINER RPC `next_order_number(p_restaurant_id)` — `INSERT ... ON CONFLICT DO NOTHING` lazy-creates, `UPDATE ... RETURNING` atomically claims the next value.
+- `orders.order_number int NOT NULL` added with stable backfill (`row_number() OVER (PARTITION BY restaurant_id ORDER BY created_at)` for existing orders).
+- The three finalize RPCs (`finalize_voice_order`, `finalize_cash_order`, `create_pending_card_order`) rewritten to call `next_order_number()` inside their existing transaction so allocation is atomic with the order INSERT.
+- Concurrency test: 20 parallel `next_order_number` calls per tenant produce 20 distinct contiguous values, no duplicates.
+
+Why counter table over a Postgres sequence: sequences are global (can't partition per tenant), can gap on rollback, and don't play well with multi-tenant RLS. The counter row is a natural per-tenant single-row-per-location sentinel.
+
+**Voice cart locked-after-add (issue #102, PR #103):**
+
+Caught on staging: customer ordered a California Roll → agent asked rice → customer picked white → agent then asked about a sauce drizzle → customer picked one → result was TWO California Rolls in the cart, billed twice. Root cause: agent volunteered the optional drizzle modifier after `add_item_to_order` already fired for the rice. Since there's no `modify_cart_item` tool, the only thing the agent could do with the drizzle answer was call `add_item_to_order` again — which the cart records as a separate line.
+
+Fix is a prompt rule (no code change to the tool catalog): added step 4f to the cart flow saying "Once add_item_to_order returns success, the item is LOCKED. Do NOT prompt for any additional modifiers." Plus an instruction to collect ALL modifiers (required + any volunteered optional) BEFORE the add. Plus a fallback if the caller asks for a post-add modifier change ("can't change items already added — I can remove and re-add").
+
+Verified end-to-end on staging the next day: clean single-line cart even when caller adds modifiers mid-flow. Live transcript showed the agent following the new rule precisely.
+
+**Kitchen restaurant branding (issue #71, PR #98):**
+
+Per-restaurant branding (`display_name`, `logo_url`, `primary_color`, `secondary_color`, `font`, `tagline`) applied to the kitchen tablet header + four brand surfaces (the "New" column accent, modifier chips, fulfillment pickup badge, paid-card left accent bar, advance-button hover). Urgency colors, system status (live dot), and structural lines stay on the design's industrial-dark tokens — non-brand by design.
+
+Implementation:
+
+- Promoted the branding helpers (`safeFontFamily`, `googleFontHref`, `hexToRgba`, `FALLBACK_*`, `safeLogoUrl`) from `apps/admin/src/lib/branding.ts` to `@dialtone/shared/branding` so both apps consume the same canonical impl. Admin keeps a re-export shim for existing import paths.
+- Added `safeLogoUrl` helper (new): allowlists `http(s)://` schemes only. Defensive — `logo_url` is tenant-controlled, and rendering a `data:image/svg+xml` payload in an `<img>` could cause memory pressure or display arbitrary content even though browsers don't execute scripts in img src.
+- Kitchen uses inline `style={{ color: brandPrimary, ... }}` at the four surfaces; CSS vars on the `<main>` root let Tailwind arbitrary-value classes (`before:bg-[var(--brand-primary)]`) cover the pseudo-element cases. No Tailwind theme retrofit.
+- Fallback color for unbranded restaurants is the kitchen's `--color-accent-cyan` (`#22D3EE`), NOT the shared `FALLBACK_PRIMARY` (DialTone navy `#06234B`). Shared fallback is for admin chrome; kitchen's "no brand set" baseline should look like the kitchen's existing design.
+
+**Admin Orders redesign project + 6 issues:**
+
+Created [Admin Orders redesign — visual port](https://github.com/users/ByteStreams-AI/projects/2) project (#2) and filed 6 issues (#83–#88) decomposing the design spec at `developer/design/dialtone-admin/`. Decisions baked in:
+
+- Use existing `order_number` (lifetime per-restaurant) — drop the design's `daily_number` (per-day reset) concept since #69 just shipped lifetime numbering.
+- Keep manual order as page navigation (`/orders/new`), don't build a modal (design said modal; we chose nav for less scope).
+- Cut `dine_in` fulfillment from this project — flagged as a separate follow-up scoping conversation since it touches voice prompts, reservations integration, and possibly tax handling. Saved as memory.
+
+Project is currently paused per user direction — payment funnel took priority on May 10. Resumes after the funnel polish is done.
+
+---
+
+## May 8, 2026 — Kitchen redesign visual port + design system foundation
+
+**What was done:**
+
+Five-PR kitchen redesign batch landed on `main` between the morning prod release (PRs #60 + #62 → #63) and end-of-day. PRs #64 (Tailwind foundation), #65 (header redesign + 3-column shell), #66 (KitchenTicket card redesign + urgency states + count-up timer), #67 (modifier chips), #68 (special-instruction amber alert block). Filed and worked from the [Kitchen redesign — visual port](https://github.com/users/ByteStreams-AI/projects/1) project board.
+
+**Decisions and rationale:**
+
+- **Self-hosted Barlow Condensed instead of Google Fonts CDN** — kitchen tablets are deployed on customer premises; CDN dependency at boot is a latency risk we don't need. Fonts ship in the Vite bundle.
+- **Tailwind theme tokens > arbitrary hex everywhere** — the design's industrial-dark palette (zinc-900 shell, accent-cyan/amber/green for status) is centralized as theme tokens so future tweaks don't require sweeping the codebase. CSS variables on `:root` so the same tokens are reachable from inline-style for the pseudo-element cases.
+- **Count-up timer over count-down** — kitchen staff care about "how long has this order been waiting" more than "how long until ready." The urgency states (warning at 8 min, urgent at 12 min for pickup, longer for delivery) are computed in `useElapsedTimer` based on `paid_at`/`preparing_at`/`created_at` waterfall.
+- **Modifier chips visually distinct from item line** — keeps the eye scanning items first, modifiers second. Color matches the column accent (cyan for "New" status, amber for "Preparing", etc.).
+- **Special-instruction notes get the strongest visual emphasis** — amber alert block with bold prefix `!`. Staff need to see "no peanuts" or "extra crispy" immediately, not buried in a chip row.
+
+**Architecture note that carried through:**
+
+- The redesign was a pure visual port — no schema changes, no realtime contract changes, no new tools. The kitchen still subscribes to `orders` via `postgres_changes` and renders whatever's there. This made the redesign safe to ship piecemeal across 5 PRs without breaking realtime behavior at any intermediate state.
+
+---
+
 ## May 8, 2026 — Production release: PRs #60 + #62 shipped via PR #63
 
 **What was done:**

@@ -23,7 +23,7 @@ import {
   lookupCustomer,
   lookupRestaurantByDestination,
 } from '../_shared/context.ts';
-import { toJson } from '../_shared/call-state.ts';
+import { loadCallState, toJson } from '../_shared/call-state.ts';
 
 interface VapiToolCall {
   id?: string;
@@ -271,6 +271,60 @@ function envFlagEnabled(name: string): boolean {
   if (!raw) return false;
   const normalized = raw.trim().toLowerCase();
   return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+}
+
+/**
+ * Build the spoken goodbye for the end_call tool. Flow-aware via the
+ * `reason` argument the model passes; restaurant name interpolated
+ * from the call's persisted context.
+ *
+ * Falls back to a generic "Thank you for calling" wording when:
+ *   - The reason isn't one of the order/reservation cases
+ *   - The restaurant lookup fails for any reason (network, missing
+ *     row) — better to say something safe than nothing
+ *
+ * The same string is used by the Vapi `say` control-API path AND by
+ * the LLM-fallback message returned to the model when control fails,
+ * so the caller's audio outcome is identical regardless of path.
+ */
+async function resolveGoodbyeContent(
+  callId: string,
+  reason: string | null,
+): Promise<string> {
+  let restaurantName = 'us';
+  try {
+    const client = serviceClient();
+    const state = await loadCallState(client, callId);
+    if (state?.restaurant_id) {
+      const { data: r } = await client
+        .from('restaurants')
+        .select('name, display_name')
+        .eq('id', state.restaurant_id)
+        .maybeSingle();
+      // Branding rule: prefer display_name, fall back to name. Matches
+      // how the kitchen, admin chrome, and payment page render the
+      // restaurant identity elsewhere.
+      const resolved = r?.display_name ?? r?.name;
+      if (typeof resolved === 'string' && resolved.trim().length > 0) {
+        restaurantName = resolved.trim();
+      }
+    }
+  } catch (e) {
+    // Non-fatal: if we can't look up the restaurant, ship a generic
+    // goodbye rather than block the hangup. The end_call path is the
+    // last thing in the call; a bad goodbye is annoying, a no-goodbye
+    // is worse.
+    console.warn('[vapi_call_start] goodbye lookup failed; using generic wording', e);
+  }
+
+  switch (reason) {
+    case 'order_placed':
+      return `${restaurantName} thanks you for your order. Goodbye.`;
+    case 'reservation_placed':
+      return `${restaurantName} thanks you. We'll see you then. Goodbye.`;
+    default:
+      return `Thank you for calling ${restaurantName}. Goodbye.`;
+  }
 }
 
 async function requestVapiCallControl(
@@ -532,9 +586,17 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
       const { id, name, parameters } = extractToolCall(toolCall);
 
       if (name === 'end_call') {
+        // Issue #121 — flow-aware, restaurant-branded goodbye.
+        // The same spoken line is used by both the Vapi `say` control
+        // path AND the LLM-fallback hint below so the audio outcome is
+        // identical regardless of which path actually fires.
+        const goodbyeContent = await resolveGoodbyeContent(
+          callId,
+          (parameters['reason'] as string | undefined) ?? null,
+        );
         const goodbye = await requestVapiCallControl(call, {
           type: 'say',
-          content: 'Thank you for calling. Goodbye.',
+          content: goodbyeContent,
           endCallAfterSpoken: true,
         });
         console.log(
@@ -573,7 +635,7 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
             ? 'end_call acknowledged; goodbye requested and call will end after spoken audio finishes'
             : fallbackHangup?.status === 'ok'
               ? 'end_call acknowledged; goodbye request failed so immediate hangup was requested'
-              : 'end_call system hangup unavailable — say "Thank you for calling. Goodbye!" to the caller now, then stop speaking';
+              : `end_call system hangup unavailable — say "${goodbyeContent}" to the caller now, then stop speaking`;
 
         return {
           name,
