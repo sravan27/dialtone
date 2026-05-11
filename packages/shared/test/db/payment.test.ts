@@ -1640,10 +1640,83 @@ describe('get_paid_order_totals', () => {
     expect(data).toBeNull();
   });
 
-  it('does not leak cross-tenant: returns only the order matching the id, not all orders', async () => {
-    // Create one order at Sui's and one at Rival. The anon caller has only
-    // the Sui's order_id; the RPC must NOT return the Rival order even
-    // though it's reachable via the same function with a different id.
+  it('returns null for a pending_payment order (security gate: paid_at IS NOT NULL)', async () => {
+    // The card path creates a pending_payment order — paid_at is null
+    // until stripe_webhook flips it after Stripe confirms. The RPC must
+    // not leak totals for an order in this state, even though the
+    // order_id is technically present in the table.
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json: pendingOrder } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: '+14155557010',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    createdOrderIds.push(pendingOrder.order_id);
+
+    const { data, error } = await anonClient.rpc('get_paid_order_totals', {
+      p_order_id: pendingOrder.order_id,
+    });
+    expect(error).toBeNull();
+    expect(data).toBeNull();
+  });
+
+  it('returns null for a cancelled order', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json: order } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155557011',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    createdOrderIds.push(order.order_id);
+
+    // Cancel via the Edge Function so paid_at stays set but status flips.
+    await callFn(
+      'admin_cancel_order',
+      { order_id: order.order_id },
+      `Bearer ${accessToken}`,
+    );
+
+    const { data } = await anonClient.rpc('get_paid_order_totals', {
+      p_order_id: order.order_id,
+    });
+    expect(data).toBeNull();
+  });
+
+  it('does not pollute cross-tenant: each restaurant\'s order_id returns only its own totals', async () => {
+    // Create a Sui's order AND a Rival order. Query each via the anon
+    // client (which is the page's trust boundary) and confirm each
+    // response carries only its own restaurant's data — no row mixing,
+    // no join-explosion, no leakage between concurrent orders.
     const suisToken = await accessTokenFor('staff@suissushi.test');
     const { json: suisOrder } = await callFn<{ status: string; order_id: string }>(
       'admin_create_manual_order',
@@ -1667,17 +1740,46 @@ describe('get_paid_order_totals', () => {
     );
     createdOrderIds.push(suisOrder.order_id);
 
+    // Rival's owner placing an order at their own restaurant.
+    const rivalToken = await accessTokenFor('owner@rivalramen.test');
+    const { json: rivalOrder } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: RIVAL_RAMEN_ID,
+        location_id: '44444444-4444-4444-4444-444444444444',
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155557003',
+        items: [
+          {
+            menu_item_id: 'b2000000-0000-0000-0000-000000000001',
+            name: 'Tonkotsu Ramen',
+            base_price_cents: 1599,
+            quantity: 1,
+            line_total_cents: 1599,
+          },
+        ],
+      },
+      `Bearer ${rivalToken}`,
+    );
+    createdOrderIds.push(rivalOrder.order_id);
+
     const { data: suisTotals } = await anonClient.rpc('get_paid_order_totals', {
       p_order_id: suisOrder.order_id,
     });
-    expect(suisTotals).toBeTruthy();
-
-    // The Rival order_id is a different UUID — querying with it returns
-    // only that order's row, not Sui's. (Trust-model assertion: scope is
-    // strictly by id.)
-    const { data: stranger } = await anonClient.rpc('get_paid_order_totals', {
-      p_order_id: '11111111-1111-1111-1111-111111111111',
+    const { data: rivalTotals } = await anonClient.rpc('get_paid_order_totals', {
+      p_order_id: rivalOrder.order_id,
     });
-    expect(stranger).toBeNull();
+
+    expect(suisTotals).toBeTruthy();
+    expect(rivalTotals).toBeTruthy();
+    expect((suisTotals as Record<string, unknown>)['order_id']).toBe(suisOrder.order_id);
+    expect((rivalTotals as Record<string, unknown>)['order_id']).toBe(rivalOrder.order_id);
+    // The two restaurants have different menu prices → different subtotals.
+    // If the RPC joined incorrectly or returned a wrong row, the subtotal
+    // would mix up; this guards against any future SQL rewrite that
+    // accidentally cross-pollinates.
+    expect((suisTotals as Record<string, unknown>)['subtotal_cents']).toBe(999);
+    expect((rivalTotals as Record<string, unknown>)['subtotal_cents']).toBe(1599);
   });
 });
