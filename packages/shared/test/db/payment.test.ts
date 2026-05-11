@@ -980,3 +980,190 @@ describe('next_order_number', () => {
     expect(rivalFirst).toBeGreaterThanOrEqual(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// admin_resend_sms (issue #88)
+// ---------------------------------------------------------------------------
+
+describe('admin_resend_sms', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  /** Set up a paid order via the cash path so we have a real DB row to resend against. */
+  async function createPaidOrder(): Promise<string> {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: SUIS_DESTINATION,
+        customer_name: 'Resend Test',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    if (json.status !== 'ok') throw new Error(`setup failed: ${JSON.stringify(json)}`);
+    createdOrderIds.push(json.order_id);
+    return json.order_id;
+  }
+
+  /** Set up a pending_payment order via the card path. */
+  async function createPendingOrder(): Promise<string> {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: SUIS_DESTINATION,
+        customer_name: 'Resend Pending',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    if (json.status !== 'ok') throw new Error(`setup failed: ${JSON.stringify(json)}`);
+    createdOrderIds.push(json.order_id);
+    return json.order_id;
+  }
+
+  it('rejects without an Authorization header', async () => {
+    const { status, json } = await callFn<{ status: string }>('admin_resend_sms', {
+      order_id: uniqueId('no-such-order'),
+    });
+    expect(status).toBe(401);
+    expect(json.status).toBe('unauthorized');
+  });
+
+  it('returns 403 when the staff user is from a different restaurant', async () => {
+    const orderId = await createPaidOrder();
+    const accessToken = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_resend_sms',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+  });
+
+  it('returns 404 when the order does not exist', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_resend_sms',
+      { order_id: '00000000-0000-0000-0000-000000000000' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+  });
+
+  it('resends the order_confirmed SMS for a paid order', async () => {
+    const orderId = await createPaidOrder();
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      sms_id: string;
+      purpose: string;
+      mode: string;
+    }>('admin_resend_sms', { order_id: orderId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.purpose).toBe('order_confirmed');
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, direction, body, order_id')
+      .eq('id', json.sms_id)
+      .single();
+    expect(sms?.purpose).toBe('order_confirmed');
+    expect(sms?.direction).toBe('outbound');
+    expect(sms?.order_id).toBe(orderId);
+    expect(sms?.body).toContain('received');
+  });
+
+  it('returns 409 for a pending_payment order and points at the payment-link action', async () => {
+    const orderId = await createPendingOrder();
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      code: string;
+      message: string;
+    }>('admin_resend_sms', { order_id: orderId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(409);
+    expect(json.status).toBe('invalid_state');
+    expect(json.code).toBe('pending_payment');
+    expect(json.message).toMatch(/resend-payment-link/);
+  });
+
+  it('returns 409 for a cancelled order', async () => {
+    const orderId = await createPaidOrder();
+    await serviceClient
+      .from('orders')
+      .update({ status: 'cancelled', cancelled_at: new Date().toISOString() })
+      .eq('id', orderId);
+
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string; code: string }>(
+      'admin_resend_sms',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(409);
+    expect(json.status).toBe('invalid_state');
+    expect(json.code).toBe('cancelled');
+  });
+
+  it('returns 429 on a second resend within the 60s rate-limit window', async () => {
+    const orderId = await createPaidOrder();
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    // First resend succeeds.
+    const first = await callFn<{ status: string; sms_id: string }>(
+      'admin_resend_sms',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+    expect(first.status).toBe(200);
+
+    // Immediate second resend trips the 60s soft guard.
+    const { status, json } = await callFn<{
+      status: string;
+      retry_after_seconds: number;
+    }>('admin_resend_sms', { order_id: orderId }, `Bearer ${accessToken}`);
+    expect(status).toBe(429);
+    expect(json.status).toBe('too_soon');
+    expect(json.retry_after_seconds).toBeGreaterThan(0);
+    expect(json.retry_after_seconds).toBeLessThanOrEqual(60);
+  });
+});

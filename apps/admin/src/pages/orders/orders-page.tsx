@@ -14,6 +14,12 @@ type OrderStatus = Database['public']['Enums']['order_status'];
 type Fulfillment = Database['public']['Enums']['fulfillment_type'];
 type OrderItem = Database['public']['Tables']['order_items']['Row'];
 
+type ActionResult = { ok: true; message: string } | { ok: false; message: string };
+
+const FUNCTIONS_URL =
+  (import.meta.env['VITE_SUPABASE_FUNCTIONS_URL'] as string | undefined) ??
+  `${(import.meta.env['VITE_SUPABASE_URL'] as string | undefined) ?? 'http://127.0.0.1:54321'}/functions/v1`;
+
 // Statuses from which a manager can still cancel the order. `completed` is
 // excluded — once an order has been fulfilled, "cancel" is no longer the
 // right verb (it's a refund decision, and the lifecycle has moved past
@@ -195,21 +201,44 @@ export function OrdersPage() {
     return orders.filter((o) => o.status === statusFilter);
   }, [orders, statusFilter]);
 
-  // Action stubs — Edge Functions land in #86 / #87 / #88. Until then these
-  // log a TODO so the wire-up is obvious during spot-check.
-  const handleCancel = (order: Order) => {
+  // Action handlers. Cancel + resend payment link are stubbed until
+  // #86 / #87 ship; resend SMS hits the live admin_resend_sms function.
+  const handleCancel = async (order: Order): Promise<ActionResult> => {
     // TODO: wire when #86 (admin_cancel_order Edge Function) lands.
     console.warn('[orders] cancel not yet wired — Edge Function pending #86', order.id);
+    return { ok: false, message: 'Cancel action not yet available (#86 pending).' };
   };
 
-  const handleResendPaymentLink = (order: Order) => {
+  const handleResendPaymentLink = async (order: Order): Promise<ActionResult> => {
     // TODO: wire when #87 (admin_resend_payment_link Edge Function) lands.
     console.warn('[orders] resend payment link not yet wired — Edge Function pending #87', order.id);
+    return { ok: false, message: 'Resend payment link not yet available (#87 pending).' };
   };
 
-  const handleResendSms = (order: Order) => {
-    // TODO: wire when #88 (admin_resend_sms Edge Function) lands.
-    console.warn('[orders] resend SMS not yet wired — Edge Function pending #88', order.id);
+  const handleResendSms = async (order: Order): Promise<ActionResult> => {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) {
+      return { ok: false, message: 'Not signed in. Please sign in again.' };
+    }
+    try {
+      const res = await fetch(`${FUNCTIONS_URL}/admin_resend_sms`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ order_id: order.id }),
+      });
+      const json = (await res.json()) as { status: string; message?: string };
+      if (res.ok && json.status === 'ok') {
+        return { ok: true, message: 'SMS sent.' };
+      }
+      return { ok: false, message: json.message ?? `Resend failed (${res.status}).` };
+    } catch (e) {
+      console.error('[orders] resend SMS failed', e);
+      return { ok: false, message: 'Resend failed — network or server error.' };
+    }
   };
 
   const canCancel = staffRole ? canCancelOrder(staffRole) : false;
@@ -353,9 +382,9 @@ interface OrderDetailPanelProps {
   order: Order | null;
   items: ItemWithModifiers[];
   canCancel: boolean;
-  onCancel: (order: Order) => void;
-  onResendPaymentLink: (order: Order) => void;
-  onResendSms: (order: Order) => void;
+  onCancel: (order: Order) => Promise<ActionResult>;
+  onResendPaymentLink: (order: Order) => Promise<ActionResult>;
+  onResendSms: (order: Order) => Promise<ActionResult>;
 }
 
 function OrderDetailPanel({
@@ -367,10 +396,33 @@ function OrderDetailPanel({
   onResendSms,
 }: OrderDetailPanelProps) {
   const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<ActionResult | null>(null);
 
   // Reset the copy-confirmation checkmark when a different order is selected,
   // otherwise the green check from order A briefly shows on order B's button.
-  useEffect(() => { setCopied(false); }, [order?.id]);
+  useEffect(() => {
+    setCopied(false);
+    setFeedback(null);
+  }, [order?.id]);
+
+  // Auto-dismiss feedback banners after 4s.
+  useEffect(() => {
+    if (!feedback) return;
+    const t = window.setTimeout(() => setFeedback(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [feedback]);
+
+  const runAction = async (fn: (o: Order) => Promise<ActionResult>) => {
+    if (!order || busy) return;
+    setBusy(true);
+    try {
+      const result = await fn(order);
+      setFeedback(result);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   if (!order) {
     return (
@@ -536,27 +588,45 @@ function OrderDetailPanel({
         </dl>
       </div>
 
+      {/* Feedback banner — shown briefly after an action completes. */}
+      {feedback && (
+        <div
+          className={
+            'border-t px-5 py-2 text-xs ' +
+            (feedback.ok
+              ? 'border-emerald-900/60 bg-emerald-950/40 text-emerald-300'
+              : 'border-red-900/60 bg-red-950/40 text-red-300')
+          }
+          role="status"
+        >
+          {feedback.message}
+        </div>
+      )}
+
       {/* Actions */}
       <div className="flex gap-2 border-t border-stone-800 px-5 py-3">
         {isPending ? (
           <button
-            onClick={() => onResendPaymentLink(order)}
-            className="flex-1 rounded-md bg-amber-500 px-3 py-2 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-400"
+            onClick={() => void runAction(onResendPaymentLink)}
+            disabled={busy}
+            className="flex-1 rounded-md bg-amber-500 px-3 py-2 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60"
           >
             Resend payment link
           </button>
         ) : (
           <button
-            onClick={() => onResendSms(order)}
-            className="flex-1 rounded-md bg-stone-800 px-3 py-2 text-xs font-medium text-stone-200 ring-1 ring-stone-700 transition-colors hover:bg-stone-700"
+            onClick={() => void runAction(onResendSms)}
+            disabled={busy}
+            className="flex-1 rounded-md bg-stone-800 px-3 py-2 text-xs font-medium text-stone-200 ring-1 ring-stone-700 transition-colors hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
             Resend SMS
           </button>
         )}
         {showCancel && (
           <button
-            onClick={() => onCancel(order)}
-            className="flex-1 rounded-md px-3 py-2 text-xs font-medium text-red-400 ring-1 ring-red-950 transition-colors hover:bg-red-950/40 hover:text-red-300"
+            onClick={() => void runAction(onCancel)}
+            disabled={busy}
+            className="flex-1 rounded-md px-3 py-2 text-xs font-medium text-red-400 ring-1 ring-red-950 transition-colors hover:bg-red-950/40 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-60"
           >
             Cancel order
           </button>
