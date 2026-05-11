@@ -4,17 +4,17 @@ import type { Database } from '@dialtone/shared';
 type OrderStatus = Database['public']['Enums']['order_status'];
 
 const statusStyles: Record<OrderStatus, string> = {
-  pending_payment: 'bg-yellow-500/20 text-yellow-300',
-  paid: 'bg-emerald-500/20 text-emerald-300',
-  preparing: 'bg-blue-500/20 text-blue-300',
-  ready: 'bg-purple-500/20 text-purple-300',
-  completed: 'bg-stone-500/20 text-stone-400',
-  cancelled: 'bg-red-500/20 text-red-400',
-  failed: 'bg-red-900/30 text-red-500',
+  pending_payment: 'bg-amber-950 text-amber-300 ring-1 ring-amber-900/60',
+  paid: 'bg-emerald-950 text-emerald-300 ring-1 ring-emerald-900/60',
+  preparing: 'bg-blue-950 text-blue-300 ring-1 ring-blue-900/60',
+  ready: 'bg-purple-950 text-purple-300 ring-1 ring-purple-900/60',
+  completed: 'bg-stone-800 text-stone-300 ring-1 ring-stone-700',
+  cancelled: 'bg-stone-800 text-stone-400 ring-1 ring-stone-700',
+  failed: 'bg-red-950 text-red-300 ring-1 ring-red-900/60',
 };
 
 const statusLabels: Record<OrderStatus, string> = {
-  pending_payment: 'Pending Payment',
+  pending_payment: 'Pending payment',
   paid: 'Paid',
   preparing: 'Preparing',
   ready: 'Ready',
@@ -23,19 +23,44 @@ const statusLabels: Record<OrderStatus, string> = {
   failed: 'Failed',
 };
 
+interface OrderStatusBadgeProps {
+  status: OrderStatus;
+  size?: 'sm' | 'lg';
+}
+
 /**
  * Colour-coded badge for an order status enum value.
  *
  * @param status - The order_status enum value.
+ * @param size - `sm` for table rows (default), `lg` for the detail panel header.
  */
-export function OrderStatusBadge({ status }: { status: OrderStatus }) {
+export function OrderStatusBadge({ status, size = 'sm' }: OrderStatusBadgeProps) {
+  const sizeClasses =
+    size === 'lg' ? 'px-2.5 py-1 text-xs' : 'px-2 py-0.5 text-[11px]';
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
+        'inline-flex items-center gap-1 rounded-md font-medium',
+        sizeClasses,
         statusStyles[status],
       )}
     >
+      {status === 'pending_payment' && (
+        <svg
+          width="10"
+          height="10"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="10" />
+          <polyline points="12 6 12 12 16 14" />
+        </svg>
+      )}
       {statusLabels[status]}
     </span>
   );

@@ -27,6 +27,8 @@ Rationale: the order lifecycle is `pending_payment → paid → preparing → re
 
 `preparing` and `ready` get NO pills — they're kitchen-stage transitions surfaced on the kitchen tablet, not admin-actionable. Orders in those states roll up under `All`. Their badge styles are still defined in `STATUS_CONFIG` so they render correctly when visible.
 
+**Divergence from design — badge palette:** the design (`OrdersPage.jsx:46-79`) puts BOTH `paid` and `completed` on the same emerald style, on the theory that the filter pill provides the row-grouping distinction. In practice, when scanning the `All` view that mixes statuses, identical badges make it impossible to tell at a glance which orders are awaiting fulfilment vs already done. The admin port (`apps/admin/src/components/ui/badge.tsx`) keeps `paid` on emerald and shifts `completed` to a neutral stone (`bg-stone-800 text-stone-300 ring-1 ring-stone-700`). Do NOT undo this when porting the detail panel in #85 — the visual distinction is load-bearing for operators scanning the table.
+
 ## Stack assumptions
 
 - React 19 (your existing apps/admin)

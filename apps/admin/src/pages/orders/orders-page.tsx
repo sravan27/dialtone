@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Database } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
@@ -11,60 +11,160 @@ import { Spinner } from '../../components/ui/spinner';
 
 type Order = Database['public']['Tables']['orders']['Row'];
 type OrderStatus = Database['public']['Enums']['order_status'];
+type Fulfillment = Database['public']['Enums']['fulfillment_type'];
 type OrderItem = Database['public']['Tables']['order_items']['Row'];
-
-const PAGE_SIZE = 25;
 
 const CANCELLABLE: OrderStatus[] = ['paid', 'preparing', 'ready'];
 
-const STATUS_OPTIONS: { value: OrderStatus | ''; label: string }[] = [
-  { value: '', label: 'All statuses' },
-  { value: 'pending_payment', label: 'Pending Payment' },
-  { value: 'paid', label: 'Paid' },
-  { value: 'preparing', label: 'Preparing' },
-  { value: 'ready', label: 'Ready' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'cancelled', label: 'Cancelled' },
-  { value: 'failed', label: 'Failed' },
+type FilterKey = 'all' | 'pending_payment' | 'paid' | 'completed' | 'failed' | 'cancelled';
+
+// `preparing` and `ready` are kitchen-stage transitions, not admin-actionable,
+// and roll up under `All` here. See foundation audit (#83) in
+// developer/design/dialtone-admin/INTEGRATION.md.
+const FILTERS: { key: FilterKey; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'pending_payment', label: 'Pending' },
+  { key: 'paid', label: 'Paid' },
+  { key: 'completed', label: 'Completed' },
+  { key: 'failed', label: 'Failed' },
+  { key: 'cancelled', label: 'Cancelled' },
 ];
 
+const FULFILLMENT_ICON: Record<Fulfillment, string> = {
+  pickup: '🛍',
+  delivery: '🛵',
+};
+
+const GRID_TEMPLATE = '70px 1fr 50px 90px 140px 110px';
+
+const ROW_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true,
+});
+
+/** YYYY-MM-DD in the restaurant's wall-clock day. */
+function restaurantLocalToday(tz: string | null | undefined): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz || undefined,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+/** Same-day check using the restaurant's IANA tz, with the restaurant's "today" memoized at fetch time. */
+function isSameRestaurantDay(iso: string, tz: string | null | undefined, today: string): boolean {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz || undefined,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(iso)) === today;
+}
+
 /**
- * Order history page with filter bar, paginated list, and a detail panel.
+ * Order history page — today's orders only, with realtime updates.
  * Owners and managers can cancel non-terminal orders from the detail panel.
  */
 export function OrdersPage() {
   const { restaurant, staffRole } = useAuth();
+  const tz = restaurant?.timezone ?? null;
+  const restaurantId = restaurant?.id ?? null;
+
+  // Kept as state (not memo) so a tablet left open past midnight rolls over
+  // to the new restaurant-local day without a manual refresh.
+  const [today, setToday] = useState<string>(() => restaurantLocalToday(tz));
+
+  useEffect(() => {
+    function refresh() {
+      const next = restaurantLocalToday(tz);
+      setToday((curr) => (curr === next ? curr : next));
+    }
+    refresh();
+    const interval = window.setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [tz]);
+
   const [orders, setOrders] = useState<Order[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(0);
-  const [statusFilter, setStatusFilter] = useState<OrderStatus | ''>('');
+  const [statusFilter, setStatusFilter] = useState<FilterKey>('all');
   const [selected, setSelected] = useState<Order | null>(null);
   const [items, setItems] = useState<OrderItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
 
   const load = useCallback(async () => {
-    if (!restaurant) return;
+    if (!restaurantId) return;
     setLoading(true);
 
-    let query = supabase
+    // Fetch all orders whose created_at falls in the restaurant-local day.
+    // The DB column is UTC, so we widen the window to today ± 1 day in UTC
+    // and filter in JS by the tz-aware day match — covers every UTC day
+    // that could contain a restaurant-local "today" timestamp.
+    const dayStart = new Date(`${today}T00:00:00Z`);
+    const windowStart = new Date(dayStart.getTime() - 24 * 60 * 60 * 1000).toISOString();
+    const windowEnd = new Date(dayStart.getTime() + 48 * 60 * 60 * 1000).toISOString();
+
+    const { data } = await supabase
       .from('orders')
-      .select('*', { count: 'exact' })
-      .eq('restaurant_id', restaurant.id)
-      .order('created_at', { ascending: false })
-      .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+      .select('*')
+      .eq('restaurant_id', restaurantId)
+      .gte('created_at', windowStart)
+      .lt('created_at', windowEnd)
+      .order('order_number', { ascending: false });
 
-    if (statusFilter) {
-      query = query.eq('status', statusFilter);
-    }
-
-    const { data, count } = await query;
-    setOrders(data ?? []);
-    setTotal(count ?? 0);
+    const rows = (data ?? []).filter((o) => isSameRestaurantDay(o.created_at, tz, today));
+    setOrders(rows);
     setLoading(false);
-  }, [restaurant, page, statusFilter]);
+  }, [restaurantId, tz, today]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { void load(); }, [load]);
+
+  // Realtime subscription on orders for this restaurant.
+  useEffect(() => {
+    if (!restaurantId) return;
+
+    const channel = supabase
+      .channel(`admin-orders-${restaurantId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          filter: `restaurant_id=eq.${restaurantId}`,
+          schema: 'public',
+          table: 'orders',
+        },
+        (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const deleted = payload.old as Order;
+            setOrders((curr) => curr.filter((o) => o.id !== deleted.id));
+            setSelected((curr) => (curr?.id === deleted.id ? null : curr));
+            return;
+          }
+
+          const incoming = payload.new as Order;
+          if (!isSameRestaurantDay(incoming.created_at, tz, today)) return;
+
+          setOrders((curr) => {
+            const idx = curr.findIndex((o) => o.id === incoming.id);
+            if (idx === -1) return [incoming, ...curr].sort((a, b) => b.order_number - a.order_number);
+            const next = curr.slice();
+            next[idx] = incoming;
+            return next;
+          });
+          setSelected((curr) => (curr?.id === incoming.id ? incoming : curr));
+        },
+      )
+      .subscribe();
+
+    return () => { void supabase.removeChannel(channel); };
+  }, [restaurantId, tz, today]);
 
   // Load items when an order is selected.
   useEffect(() => {
@@ -77,6 +177,17 @@ export function OrdersPage() {
       .then(({ data }) => setItems(data ?? []));
   }, [selected]);
 
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: orders.length };
+    for (const o of orders) c[o.status] = (c[o.status] ?? 0) + 1;
+    return c;
+  }, [orders]);
+
+  const filteredOrders = useMemo(() => {
+    if (statusFilter === 'all') return orders;
+    return orders.filter((o) => o.status === statusFilter);
+  }, [orders, statusFilter]);
+
   const cancelOrder = async (order: Order) => {
     setCancelling(true);
     await supabase
@@ -85,102 +196,137 @@ export function OrdersPage() {
       .eq('id', order.id);
     setCancelling(false);
     setSelected(null);
-    load();
+    void load();
   };
 
-  const totalPages = Math.ceil(total / PAGE_SIZE);
   const canCancel = staffRole && canCancelOrder(staffRole);
 
   return (
     <div className="flex h-full">
-      {/* Left: list */}
+      {/* Left: header + pills + table */}
       <div className="flex flex-1 flex-col overflow-hidden">
-        {/* Toolbar */}
-        <div className="flex items-center gap-3 border-b border-white/10 px-6 py-4">
-          <h1 className="mr-auto text-xl font-semibold text-stone-100">Orders</h1>
-          <select
-            value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value as OrderStatus | ''); setPage(0); }}
-            className="rounded-lg border border-white/10 bg-stone-900 px-3 py-1.5 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-          >
-            {STATUS_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
-          <Link to="/orders/new">
-            <Button size="sm">+ Manual Order</Button>
-          </Link>
+        <div className="flex flex-col gap-4 border-b border-white/10 px-6 py-5">
+          {/* Page header */}
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-medium tracking-tight text-stone-100">Orders</h1>
+              <p className="mt-0.5 text-sm text-stone-500">
+                {orders.length} {orders.length === 1 ? 'order' : 'orders'} today
+              </p>
+            </div>
+            <Link to="/orders/new">
+              <Button size="sm">
+                <span className="mr-1.5 inline-flex">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <line x1="12" y1="5" x2="12" y2="19" />
+                    <line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>
+                </span>
+                Manual order
+              </Button>
+            </Link>
+          </div>
+
+          {/* Filter pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {FILTERS.map(({ key, label }) => {
+              const active = statusFilter === key;
+              const count = counts[key] ?? 0;
+              return (
+                <button
+                  key={key}
+                  onClick={() => setStatusFilter(key)}
+                  className={
+                    active
+                      ? 'inline-flex items-center gap-1.5 rounded-md bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-900 transition-colors'
+                      : 'inline-flex items-center gap-1.5 rounded-md bg-stone-900 px-2.5 py-1 text-xs font-medium text-stone-400 ring-1 ring-stone-800 transition-colors hover:bg-stone-800 hover:text-stone-200'
+                  }
+                >
+                  {label}
+                  <span className={active ? 'tabular-nums text-stone-500' : 'tabular-nums text-stone-600'}>
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* List */}
-        <div className="flex-1 overflow-auto">
+        {/* Table */}
+        <div className="flex-1 overflow-auto px-6 py-5">
           {loading ? (
             <div className="flex h-full items-center justify-center">
               <Spinner size="lg" />
             </div>
-          ) : orders.length === 0 ? (
-            <p className="px-6 py-12 text-sm text-stone-500">No orders found.</p>
+          ) : filteredOrders.length === 0 ? (
+            <div className="rounded-xl border border-stone-800 bg-stone-900/50 p-12 text-center">
+              <p className="text-sm text-stone-500">No orders match this filter.</p>
+            </div>
           ) : (
-            <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-stone-950">
-                <tr className="border-b border-white/10 text-left text-xs uppercase tracking-wide text-stone-500">
-                  <th className="px-6 py-3">Order</th>
-                  <th className="px-6 py-3">Customer</th>
-                  <th className="px-6 py-3">Type</th>
-                  <th className="px-6 py-3">Total</th>
-                  <th className="px-6 py-3">Status</th>
-                  <th className="px-6 py-3">Date</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5">
-                {orders.map((order) => (
-                  <tr
-                    key={order.id}
-                    onClick={() => setSelected(order)}
-                    className={`cursor-pointer transition-colors hover:bg-white/5 ${
-                      selected?.id === order.id ? 'bg-white/5' : ''
-                    }`}
-                  >
-                    <td className="px-6 py-3 font-mono text-xs text-stone-400">
-                      {order.id.slice(0, 8)}…
-                    </td>
-                    <td className="px-6 py-3 text-stone-200">
-                      {order.customer_name ?? order.customer_phone}
-                    </td>
-                    <td className="px-6 py-3 capitalize text-stone-400">{order.fulfillment}</td>
-                    <td className="px-6 py-3 text-stone-200">{formatCents(order.total_cents)}</td>
-                    <td className="px-6 py-3">
-                      <OrderStatusBadge status={order.status} />
-                    </td>
-                    <td className="px-6 py-3 text-xs text-stone-500">
-                      {formatDateTime(order.created_at)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-900">
+              {/* Column header */}
+              <div
+                className="grid items-center gap-3 border-b border-stone-800 bg-stone-900/80 px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-stone-500"
+                style={{ gridTemplateColumns: GRID_TEMPLATE }}
+              >
+                <div>Order</div>
+                <div>Customer</div>
+                <div className="text-center" title="Order type">Type</div>
+                <div className="text-right">Total</div>
+                <div>Status</div>
+                <div>Date</div>
+              </div>
+
+              {/* Rows */}
+              <div>
+                {filteredOrders.map((order, idx) => {
+                  const isSelected = order.id === selected?.id;
+                  const isLast = idx === filteredOrders.length - 1;
+                  return (
+                    <div
+                      key={order.id}
+                      onClick={() => setSelected(order)}
+                      className={
+                        'grid cursor-pointer items-center gap-3 px-4 py-3 text-sm transition-colors ' +
+                        (!isLast ? 'border-b border-stone-800/60 ' : '') +
+                        (isSelected
+                          ? 'bg-stone-800/60 border-l-2 border-l-amber-500 pl-[14px]'
+                          : 'hover:bg-stone-800/30')
+                      }
+                      style={{ gridTemplateColumns: GRID_TEMPLATE }}
+                    >
+                      <div className="font-mono text-sm font-medium text-stone-300 tabular-nums">
+                        #{String(order.order_number).padStart(3, '0')}
+                      </div>
+                      <div className="truncate text-stone-100">
+                        {order.customer_name ?? order.customer_phone}
+                      </div>
+                      <div
+                        className="text-center text-stone-500"
+                        title={order.fulfillment}
+                        aria-label={order.fulfillment}
+                      >
+                        <span className="text-base">{FULFILLMENT_ICON[order.fulfillment]}</span>
+                      </div>
+                      <div className="text-right font-medium tabular-nums text-stone-100">
+                        {formatCents(order.total_cents)}
+                      </div>
+                      <div>
+                        <OrderStatusBadge status={order.status} />
+                      </div>
+                      <div className="text-xs text-stone-500">
+                        {ROW_FORMATTER.format(new Date(order.created_at))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
-
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between border-t border-white/10 px-6 py-3">
-            <span className="text-xs text-stone-500">
-              {total} orders · page {page + 1} of {totalPages}
-            </span>
-            <div className="flex gap-2">
-              <Button size="sm" variant="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-                ← Prev
-              </Button>
-              <Button size="sm" variant="ghost" disabled={page >= totalPages - 1} onClick={() => setPage((p) => p + 1)}>
-                Next →
-              </Button>
-            </div>
-          </div>
-        )}
       </div>
 
-      {/* Right: detail panel */}
+      {/* Right: existing detail panel — replaced in #85 */}
       {selected && (
         <aside className="w-96 shrink-0 overflow-auto border-l border-white/10 bg-stone-900 p-6 space-y-5">
           <div className="flex items-start justify-between">
@@ -207,7 +353,6 @@ export function OrdersPage() {
             {selected.notes && <Row label="Notes">{selected.notes}</Row>}
           </div>
 
-          {/* Items */}
           <div>
             <p className="mb-2 text-xs uppercase tracking-wide text-stone-500">Items</p>
             {items.length === 0 ? (
@@ -227,7 +372,6 @@ export function OrdersPage() {
             )}
           </div>
 
-          {/* Totals */}
           <div className="space-y-1 border-t border-white/10 pt-3 text-sm">
             <div className="flex justify-between text-stone-400">
               <span>Subtotal</span><span>{formatCents(selected.subtotal_cents)}</span>
@@ -252,14 +396,12 @@ export function OrdersPage() {
             </div>
           </div>
 
-          {/* Refund banner for paid cancelled orders */}
           {selected.status === 'cancelled' && selected.paid_at && (
             <div className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
               This order was paid. Refund must be processed manually in Stripe.
             </div>
           )}
 
-          {/* Cancel button */}
           {canCancel && CANCELLABLE.includes(selected.status) && (
             <Button
               variant="danger"
@@ -276,7 +418,6 @@ export function OrdersPage() {
   );
 }
 
-/** Simple key–value row for the detail panel. */
 function Row({
   label,
   children,
