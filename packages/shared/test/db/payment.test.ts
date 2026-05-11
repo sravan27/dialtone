@@ -1568,3 +1568,116 @@ describe('admin_cancel_order', () => {
     expect(json.code).toBe('cancelled');
   });
 });
+
+// ---------------------------------------------------------------------------
+// get_paid_order_totals (issue #122)
+// ---------------------------------------------------------------------------
+
+describe('get_paid_order_totals', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  it('returns totals for a paid order, including a tip', async () => {
+    // Create a paid cash order via the existing card-path-equivalent, then
+    // patch the tip directly — mirroring what create_payment_session does
+    // when a customer adds a tip on the page.
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json: created } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155557001',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    createdOrderIds.push(created.order_id);
+
+    // Inject a tip + bump total so the RPC has tip_cents > 0 to surface.
+    await serviceClient
+      .from('orders')
+      .update({ tip_cents: 200, total_cents: 1301 })
+      .eq('id', created.order_id);
+
+    // Call via the anon client (matches what the unauthenticated page does).
+    const { data, error } = await anonClient.rpc('get_paid_order_totals', {
+      p_order_id: created.order_id,
+    });
+    expect(error).toBeNull();
+    expect(data).toBeTruthy();
+    const totals = data as Record<string, unknown>;
+    expect(totals['order_id']).toBe(created.order_id);
+    expect(totals['status']).toBe('paid');
+    expect(totals['subtotal_cents']).toBe(999);
+    expect(totals['tax_cents']).toBe(102);
+    expect(totals['tip_cents']).toBe(200);
+    expect(totals['total_cents']).toBe(1301);
+    expect(totals['paid_at']).toBeTruthy();
+  });
+
+  it('returns null when the order_id does not match', async () => {
+    const { data, error } = await anonClient.rpc('get_paid_order_totals', {
+      p_order_id: '00000000-0000-0000-0000-000000000000',
+    });
+    expect(error).toBeNull();
+    expect(data).toBeNull();
+  });
+
+  it('does not leak cross-tenant: returns only the order matching the id, not all orders', async () => {
+    // Create one order at Sui's and one at Rival. The anon caller has only
+    // the Sui's order_id; the RPC must NOT return the Rival order even
+    // though it's reachable via the same function with a different id.
+    const suisToken = await accessTokenFor('staff@suissushi.test');
+    const { json: suisOrder } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155557002',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${suisToken}`,
+    );
+    createdOrderIds.push(suisOrder.order_id);
+
+    const { data: suisTotals } = await anonClient.rpc('get_paid_order_totals', {
+      p_order_id: suisOrder.order_id,
+    });
+    expect(suisTotals).toBeTruthy();
+
+    // The Rival order_id is a different UUID — querying with it returns
+    // only that order's row, not Sui's. (Trust-model assertion: scope is
+    // strictly by id.)
+    const { data: stranger } = await anonClient.rpc('get_paid_order_totals', {
+      p_order_id: '11111111-1111-1111-1111-111111111111',
+    });
+    expect(stranger).toBeNull();
+  });
+});

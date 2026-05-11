@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
+import { formatCents } from '../../lib/format';
 import {
   FALLBACK_PRIMARY,
   FALLBACK_SECONDARY,
@@ -39,6 +40,18 @@ interface Branding {
   tagline: string | null;
 }
 
+interface OrderTotals {
+  order_id: string;
+  order_number: number;
+  status: string;
+  subtotal_cents: number;
+  tax_cents: number;
+  delivery_fee_cents: number;
+  tip_cents: number;
+  total_cents: number;
+  paid_at: string | null;
+}
+
 interface OrderResultPageProps {
   kind: Kind;
 }
@@ -46,6 +59,7 @@ interface OrderResultPageProps {
 export function OrderResultPage({ kind }: OrderResultPageProps) {
   const { id: orderId } = useParams<{ id: string }>();
   const [branding, setBranding] = useState<Branding | null>(null);
+  const [totals, setTotals] = useState<OrderTotals | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
@@ -78,6 +92,29 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
       cancelled = true;
     };
   }, [orderId]);
+
+  // Totals fetch is paid-page-only and best-effort: if the RPC fails
+  // (network blip, function not yet deployed, order not found), the
+  // page still renders cleanly with the headline and "what happens
+  // next" block. The thank-you UX never blocks on this.
+  useEffect(() => {
+    if (kind !== 'paid' || !orderId) return;
+    let cancelled = false;
+    void supabase
+      .rpc('get_paid_order_totals', { p_order_id: orderId })
+      .then(
+        (res) => {
+          if (cancelled) return;
+          setTotals((res.data as OrderTotals | null) ?? null);
+        },
+        () => {
+          /* silent — totals block just doesn't render */
+        },
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, orderId]);
 
   const fontHref = useMemo(() => googleFontHref(branding?.font ?? null), [branding?.font]);
 
@@ -217,6 +254,44 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
 
           <p style={{ color: '#6B7280', margin: '0 0 1.5rem' }}>{lede}</p>
 
+          {kind === 'paid' && totals && totals.paid_at ? (
+            <div
+              style={{
+                textAlign: 'left',
+                background: 'rgba(6, 35, 75, 0.03)',
+                border: '1px solid rgba(6, 35, 75, 0.08)',
+                borderRadius: 12,
+                padding: '1rem 1.25rem',
+                margin: '0 0 1.5rem',
+                fontSize: '0.95rem',
+              }}
+            >
+              <TotalsLine label="Subtotal" amount={totals.subtotal_cents} />
+              {totals.tax_cents > 0 && (
+                <TotalsLine label="Tax" amount={totals.tax_cents} />
+              )}
+              {totals.delivery_fee_cents > 0 && (
+                <TotalsLine label="Delivery fee" amount={totals.delivery_fee_cents} />
+              )}
+              {totals.tip_cents > 0 && (
+                <TotalsLine label="Tip" amount={totals.tip_cents} />
+              )}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  marginTop: '0.5rem',
+                  paddingTop: '0.5rem',
+                  borderTop: '1px solid rgba(6, 35, 75, 0.12)',
+                  fontWeight: 700,
+                }}
+              >
+                <span>Total</span>
+                <span>{formatCents(totals.total_cents)}</span>
+              </div>
+            </div>
+          ) : null}
+
           {kind === 'paid' ? (
             <div
               style={{
@@ -258,5 +333,21 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
         </main>
       </div>
     </>
+  );
+}
+
+function TotalsLine({ label, amount }: { label: string; amount: number }) {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        color: '#6B7280',
+        padding: '0.15rem 0',
+      }}
+    >
+      <span>{label}</span>
+      <span>{formatCents(amount)}</span>
+    </div>
   );
 }
