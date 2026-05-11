@@ -275,7 +275,7 @@ export function NewOrderPage() {
                     <div>
                       <p className="text-sm text-stone-200">Card (send SMS link)</p>
                       <p className="text-xs text-stone-500">
-                        Creates a Stripe Checkout link and texts it to the customer.
+                        Texts the customer a tip + pay link.
                       </p>
                     </div>
                   </label>
@@ -365,7 +365,7 @@ export function NewOrderPage() {
                     <p className="mt-2 text-xs text-stone-500">
                       {paymentMethod === 'cash'
                         ? 'Saved as paid. Cash audit row is logged.'
-                        : 'Creates a Stripe Checkout link and texts it to the customer.'}
+                        : 'Texts the customer a tip + pay link.'}
                     </p>
                   </div>
                 </div>
