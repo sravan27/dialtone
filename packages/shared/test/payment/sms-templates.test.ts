@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  orderCancelledSms,
   orderCompletedSms,
   orderConfirmedSms,
   orderPreparingSms,
@@ -144,5 +145,39 @@ describe('reservation SMS templates', () => {
         party_size: 2,
       }),
     ).toContain('2 people');
+  });
+});
+
+describe('orderCancelledSms', () => {
+  it('mentions the refund window when refund_issued=true', () => {
+    const body = orderCancelledSms({
+      restaurant_name: "Sui's Sushi",
+      order_number: 42,
+      refund_issued: true,
+    });
+    expect(body).toContain("Sui's Sushi");
+    expect(body).toContain('#042');
+    expect(body).toContain('cancelled');
+    expect(body).toMatch(/refund/i);
+  });
+
+  it('omits refund language when refund_issued=false', () => {
+    const body = orderCancelledSms({
+      restaurant_name: 'R',
+      order_number: 7,
+      refund_issued: false,
+    });
+    expect(body).toContain('#007');
+    expect(body).toContain('cancelled');
+    expect(body).not.toMatch(/refund/i);
+  });
+
+  it('pads the order number to three digits', () => {
+    expect(orderCancelledSms({ restaurant_name: 'X', order_number: 1, refund_issued: false }))
+      .toContain('#001');
+    expect(orderCancelledSms({ restaurant_name: 'X', order_number: 100, refund_issued: false }))
+      .toContain('#100');
+    expect(orderCancelledSms({ restaurant_name: 'X', order_number: 9999, refund_issued: false }))
+      .toContain('#9999');
   });
 });

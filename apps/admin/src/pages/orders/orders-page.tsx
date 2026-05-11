@@ -204,9 +204,39 @@ export function OrdersPage() {
   // Action handlers. Cancel + resend payment link are stubbed until
   // #86 / #87 ship; resend SMS hits the live admin_resend_sms function.
   const handleCancel = async (order: Order): Promise<ActionResult> => {
-    // TODO: wire when #86 (admin_cancel_order Edge Function) lands.
-    console.warn('[orders] cancel not yet wired — Edge Function pending #86', order.id);
-    return { ok: false, message: 'Cancel action not yet available (#86 pending).' };
+    if (!window.confirm(`Cancel order #${String(order.order_number).padStart(3, '0')}?`)) {
+      return { ok: false, message: 'Cancel aborted.' };
+    }
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) {
+      return { ok: false, message: 'Not signed in. Please sign in again.' };
+    }
+    try {
+      const res = await fetch(`${FUNCTIONS_URL}/admin_cancel_order`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ order_id: order.id }),
+      });
+      const json = (await res.json()) as {
+        status: string;
+        message?: string;
+        refund?: { amount_cents: number } | null;
+      };
+      if (res.ok && json.status === 'ok') {
+        const refundNote = json.refund
+          ? ` Refund of ${formatCents(json.refund.amount_cents)} issued.`
+          : '';
+        return { ok: true, message: `Order cancelled.${refundNote}` };
+      }
+      return { ok: false, message: json.message ?? `Cancel failed (${res.status}).` };
+    } catch (e) {
+      console.error('[orders] cancel failed', e);
+      return { ok: false, message: 'Cancel failed — network or server error.' };
+    }
   };
 
   const handleResendPaymentLink = async (order: Order): Promise<ActionResult> => {

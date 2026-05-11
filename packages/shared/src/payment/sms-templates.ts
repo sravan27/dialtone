@@ -63,6 +63,28 @@ export function orderCompletedSms(input: { restaurant_name: string }): string {
   return `${input.restaurant_name}: thanks for ordering! See you next time.`;
 }
 
+export interface OrderCancelledSmsInput {
+  restaurant_name: string;
+  order_number: number;
+  /** True when a Stripe refund was issued as part of the cancellation. */
+  refund_issued: boolean;
+}
+
+/**
+ * Notify the customer that their order has been cancelled. The body
+ * branches on whether a refund accompanies the cancellation — paid card
+ * orders get the refund-pending phrasing; pending_payment orders get
+ * the simpler cancellation-only phrasing (no money was captured, no
+ * refund is owed).
+ */
+export function orderCancelledSms(input: OrderCancelledSmsInput): string {
+  const orderTag = `#${String(input.order_number).padStart(3, '0')}`;
+  if (input.refund_issued) {
+    return `${input.restaurant_name}: order ${orderTag} cancelled. Your refund will appear in 5-10 business days.`;
+  }
+  return `${input.restaurant_name}: order ${orderTag} cancelled.`;
+}
+
 export interface ReservationConfirmationInput {
   restaurant_name: string;
   requested_for_display: string; // "Friday, April 25 at 8:00pm"

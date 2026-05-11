@@ -79,3 +79,78 @@ export async function createEmbeddedCheckoutSession(
   const session = (await res.json()) as CheckoutSessionResponse;
   return { mode: 'live', session };
 }
+
+export interface StripeRefund {
+  id: string;
+  amount: number;
+  currency: string;
+  status: string;
+  payment_intent: string;
+  [key: string]: unknown;
+}
+
+export interface CreateRefundOutcome {
+  refund: StripeRefund;
+  mode: 'live' | 'mock';
+}
+
+/**
+ * Issue a Stripe refund against a payment_intent. Used by
+ * admin_cancel_order when cancelling a paid card order.
+ *
+ * Mock-mode response mirrors the live shape (id starting with `re_`,
+ * status='succeeded') so callers don't need to branch on mode for the
+ * audit-log write.
+ */
+export async function createRefund(
+  paymentIntentId: string,
+  amountCents: number,
+  idempotencyKey?: string,
+): Promise<CreateRefundOutcome> {
+  const secret = optionalEnv('STRIPE_SECRET_KEY');
+  const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+
+  if (!secret) {
+    if (mockMode === 'never') {
+      throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    return {
+      mode: 'mock',
+      refund: {
+        id: `re_mock_${paymentIntentId}`,
+        amount: amountCents,
+        currency: 'usd',
+        status: 'succeeded',
+        payment_intent: paymentIntentId,
+      },
+    };
+  }
+
+  const body = new URLSearchParams({
+    payment_intent: paymentIntentId,
+    amount: String(amountCents),
+  }).toString();
+
+  // Idempotency-Key lets the caller retry safely. Stripe returns the
+  // original response for replays within 24h, preventing a double-refund
+  // when the caller retries after a mid-flight failure.
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${secret}`,
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+
+  const res = await fetch(`${STRIPE_API_BASE}/refunds`, {
+    method: 'POST',
+    headers,
+    body,
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Stripe refunds failed ${res.status}: ${text.slice(0, 500)}`);
+  }
+
+  const refund = (await res.json()) as StripeRefund;
+  return { mode: 'live', refund };
+}

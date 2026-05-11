@@ -1324,3 +1324,247 @@ describe('admin_resend_payment_link', () => {
     expect(json.retry_after_seconds).toBeLessThanOrEqual(60);
   });
 });
+
+// ---------------------------------------------------------------------------
+// admin_cancel_order (issue #86)
+// ---------------------------------------------------------------------------
+
+describe('admin_cancel_order', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('payment_events').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  /** Set up a paid cash order — easy way to get status='paid' without
+   *  needing to simulate the Stripe webhook flow. payment_method='cash'
+   *  so admin_cancel_order's refund branch will NOT fire. */
+  async function createPaidCashOrder(phoneSuffix: string): Promise<string> {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: `+1415555${phoneSuffix}`,
+        customer_name: 'Cancel Test',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    if (json.status !== 'ok') throw new Error(`setup failed: ${JSON.stringify(json)}`);
+    createdOrderIds.push(json.order_id);
+    return json.order_id;
+  }
+
+  /** Set up a paid card order by creating a pending one and manually
+   *  flipping it to paid with a mock PI — mirrors the post-webhook
+   *  state without needing to drive a real Stripe webhook. */
+  async function createPaidCardOrder(phoneSuffix: string): Promise<string> {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: `+1415555${phoneSuffix}`,
+        customer_name: 'Cancel Card Test',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    if (json.status !== 'ok') throw new Error(`setup failed: ${JSON.stringify(json)}`);
+    createdOrderIds.push(json.order_id);
+    await serviceClient
+      .from('orders')
+      .update({
+        status: 'paid',
+        paid_at: new Date().toISOString(),
+        stripe_payment_intent_id: `pi_test_${json.order_id.slice(0, 8)}`,
+      })
+      .eq('id', json.order_id);
+    // Clear the initial payment_link SMS so the cancellation SMS row is
+    // easy to assert on.
+    await serviceClient.from('sms_messages').delete().eq('order_id', json.order_id);
+    return json.order_id;
+  }
+
+  it('rejects without an Authorization header', async () => {
+    const { status, json } = await callFn<{ status: string }>('admin_cancel_order', {
+      order_id: '00000000-0000-0000-0000-000000000000',
+    });
+    expect(status).toBe(401);
+    expect(json.status).toBe('unauthorized');
+  });
+
+  it('returns 403 when the staff user is from a different restaurant', async () => {
+    const orderId = await createPaidCashOrder('5001');
+    const accessToken = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_cancel_order',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+  });
+
+  it('returns 404 when the order does not exist', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_cancel_order',
+      { order_id: '00000000-0000-0000-0000-000000000000' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+  });
+
+  it('cancels a paid card order: status → cancelled, refund event landed, SMS dispatched', async () => {
+    const orderId = await createPaidCardOrder('5002');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      refund: { id: string; amount_cents: number } | null;
+      sms_outcome: { sms_id: string; mode: string } | null;
+    }>('admin_cancel_order', { order_id: orderId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.refund).not.toBeNull();
+    expect(json.refund?.amount_cents).toBe(1101); // 999 + 102 tax
+    expect(json.refund?.id).toMatch(/^re_/);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, cancelled_at')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('cancelled');
+    expect(order?.cancelled_at).toBeTruthy();
+
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('kind, stripe_payment_intent_id, amount_cents')
+      .eq('order_id', orderId);
+    expect(events).toHaveLength(1);
+    expect(events![0].kind).toBe('stripe_refund');
+    expect(events![0].amount_cents).toBe(1101);
+    expect(events![0].stripe_payment_intent_id).toMatch(/^pi_test_/);
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, body')
+      .eq('order_id', orderId);
+    expect(sms).toHaveLength(1);
+    expect(sms![0].purpose).toBe('order_cancelled');
+    expect(sms![0].body).toContain('cancelled');
+    expect(sms![0].body.toLowerCase()).toContain('refund');
+  });
+
+  it('cancels a paid cash order: status → cancelled, no refund attempt, SMS dispatched', async () => {
+    const orderId = await createPaidCashOrder('5003');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{ status: string; refund: unknown }>(
+      'admin_cancel_order',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.refund).toBeNull();
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, cancelled_at')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('cancelled');
+    expect(order?.cancelled_at).toBeTruthy();
+
+    // No refund event for cash orders.
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('kind')
+      .eq('order_id', orderId);
+    expect(events?.some((e) => e.kind === 'stripe_refund')).toBe(false);
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, body')
+      .eq('order_id', orderId);
+    expect(sms).toHaveLength(1);
+    expect(sms![0].purpose).toBe('order_cancelled');
+    expect(sms![0].body).toContain('cancelled');
+    expect(sms![0].body.toLowerCase()).not.toContain('refund');
+  });
+
+  it('returns 409 when cancelling a completed order (prevents silent refund-skip)', async () => {
+    const orderId = await createPaidCardOrder('5005');
+    await serviceClient
+      .from('orders')
+      .update({ status: 'completed', completed_at: new Date().toISOString() })
+      .eq('id', orderId);
+
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string; code: string }>(
+      'admin_cancel_order',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(409);
+    expect(json.status).toBe('invalid_state');
+    expect(json.code).toBe('completed');
+
+    // Status must remain completed — no silent flip.
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('completed');
+  });
+
+  it('returns 409 when cancelling an already-cancelled order', async () => {
+    const orderId = await createPaidCashOrder('5004');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    await callFn('admin_cancel_order', { order_id: orderId }, `Bearer ${accessToken}`);
+
+    const { status, json } = await callFn<{ status: string; code: string }>(
+      'admin_cancel_order',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(409);
+    expect(json.status).toBe('invalid_state');
+    expect(json.code).toBe('cancelled');
+  });
+});
