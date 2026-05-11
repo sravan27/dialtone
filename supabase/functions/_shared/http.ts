@@ -17,10 +17,18 @@ const corsHeaders: Record<string, string> = {
   'access-control-max-age': '86400',
 };
 
-export function jsonResponse(body: unknown, status = 200): Response {
+export function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json', ...corsHeaders },
+    headers: {
+      'content-type': 'application/json',
+      ...corsHeaders,
+      ...(extraHeaders ?? {}),
+    },
   });
 }
 

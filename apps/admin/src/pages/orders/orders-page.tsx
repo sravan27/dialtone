@@ -210,9 +210,29 @@ export function OrdersPage() {
   };
 
   const handleResendPaymentLink = async (order: Order): Promise<ActionResult> => {
-    // TODO: wire when #87 (admin_resend_payment_link Edge Function) lands.
-    console.warn('[orders] resend payment link not yet wired — Edge Function pending #87', order.id);
-    return { ok: false, message: 'Resend payment link not yet available (#87 pending).' };
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) {
+      return { ok: false, message: 'Not signed in. Please sign in again.' };
+    }
+    try {
+      const res = await fetch(`${FUNCTIONS_URL}/admin_resend_payment_link`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ order_id: order.id }),
+      });
+      const json = (await res.json()) as { status: string; message?: string };
+      if (res.ok && json.status === 'ok') {
+        return { ok: true, message: 'Payment link sent.' };
+      }
+      return { ok: false, message: json.message ?? `Resend failed (${res.status}).` };
+    } catch (e) {
+      console.error('[orders] resend payment link failed', e);
+      return { ok: false, message: 'Resend failed — network or server error.' };
+    }
   };
 
   const handleResendSms = async (order: Order): Promise<ActionResult> => {

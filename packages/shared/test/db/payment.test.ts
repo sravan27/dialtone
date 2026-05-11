@@ -1167,3 +1167,160 @@ describe('admin_resend_sms', () => {
     expect(json.retry_after_seconds).toBeLessThanOrEqual(60);
   });
 });
+
+// ---------------------------------------------------------------------------
+// admin_resend_payment_link (issue #87)
+// ---------------------------------------------------------------------------
+
+describe('admin_resend_payment_link', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  /** Create a pending_payment order via the card path. The setup itself
+   *  fires the initial payment_link SMS — tests that call resend
+   *  immediately afterwards will trip the rate limit unless they delete
+   *  the priming SMS first, so each test below does that explicitly. */
+  async function createPendingOrder(phoneSuffix: string): Promise<string> {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: `+1415555${phoneSuffix}`,
+        customer_name: 'Resend Link Test',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    if (json.status !== 'ok') throw new Error(`setup failed: ${JSON.stringify(json)}`);
+    createdOrderIds.push(json.order_id);
+    return json.order_id;
+  }
+
+  /** Wipe the initial payment_link SMS that admin_create_manual_order
+   *  fires, so the next resend isn't immediately rate-limited. */
+  async function clearInitialSms(orderId: string): Promise<void> {
+    await serviceClient.from('sms_messages').delete().eq('order_id', orderId);
+  }
+
+  it('rejects without an Authorization header', async () => {
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_resend_payment_link',
+      { order_id: '00000000-0000-0000-0000-000000000000' },
+    );
+    expect(status).toBe(401);
+    expect(json.status).toBe('unauthorized');
+  });
+
+  it('returns 403 when the staff user is from a different restaurant', async () => {
+    const orderId = await createPendingOrder('4001');
+    const accessToken = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_resend_payment_link',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+  });
+
+  it('returns 404 when the order does not exist', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_resend_payment_link',
+      { order_id: '00000000-0000-0000-0000-000000000000' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+  });
+
+  it('resends the payment-link SMS for a pending_payment order with the same short-code URL', async () => {
+    const orderId = await createPendingOrder('4002');
+    const { data: orderBefore } = await serviceClient
+      .from('orders')
+      .select('payment_short_code')
+      .eq('id', orderId)
+      .single();
+    await clearInitialSms(orderId);
+
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{
+      status: string;
+      sms_id: string;
+      mode: string;
+      payment_url: string;
+    }>('admin_resend_payment_link', { order_id: orderId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.payment_url).toContain(`/p/${orderBefore?.payment_short_code}`);
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, direction, body, order_id')
+      .eq('id', json.sms_id)
+      .single();
+    expect(sms?.purpose).toBe('payment_link');
+    expect(sms?.direction).toBe('outbound');
+    expect(sms?.order_id).toBe(orderId);
+    expect(sms?.body).toContain(`/p/${orderBefore?.payment_short_code}`);
+  });
+
+  it('returns 409 for a paid order', async () => {
+    const orderId = await createPendingOrder('4003');
+    await serviceClient
+      .from('orders')
+      .update({ status: 'paid', paid_at: new Date().toISOString() })
+      .eq('id', orderId);
+
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string; code: string }>(
+      'admin_resend_payment_link',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(409);
+    expect(json.status).toBe('invalid_state');
+    expect(json.code).toBe('paid');
+  });
+
+  it('returns 429 on a second resend within the 60s rate-limit window', async () => {
+    const orderId = await createPendingOrder('4004');
+    await clearInitialSms(orderId);
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const first = await callFn<{ status: string }>(
+      'admin_resend_payment_link',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+    expect(first.status).toBe(200);
+
+    const { status, json } = await callFn<{
+      status: string;
+      retry_after_seconds: number;
+    }>('admin_resend_payment_link', { order_id: orderId }, `Bearer ${accessToken}`);
+    expect(status).toBe(429);
+    expect(json.status).toBe('too_soon');
+    expect(json.retry_after_seconds).toBeGreaterThan(0);
+    expect(json.retry_after_seconds).toBeLessThanOrEqual(60);
+  });
+});
