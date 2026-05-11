@@ -5,12 +5,34 @@
 - **`OrdersPage.jsx`** — main component, drop into `apps/admin/src/pages/`
 - **`OrdersPageDemo.jsx`** — example wiring with mock data for local dev
 
+## Foundation audit decisions (#83 — 2026-05-11)
+
+Three decisions resolved before the OrdersPage port (#84) begins. The rest of this doc assumes them.
+
+### 1. Neutral palette: `stone-*`, not `zinc-*`
+
+The design ships with `zinc-*` (`bg-zinc-950` surface, `bg-zinc-900` panels, `text-zinc-50` primary text, etc.). The current admin app (10 files across pages + UI primitives) uses `stone-*`. **Decision: translate `zinc-N` → `stone-N` 1:1 during the port.** No Tailwind config change needed — Tailwind 4 ships both palettes. Accent colors (`amber-*`, `emerald-*`, `red-*`) stay as drawn in the design.
+
+Stone is warmer than zinc; the swap is hue-only, not lightness-only. Spot-check visual contrast after porting any block with multiple zinc tiers (e.g. zinc-800/zinc-700 ring + zinc-900 background) before declaring a section done.
+
+### 2. Icon convention: inline SVGs + emoji for order types
+
+The design inlines its own SVGs (clock, refresh, copy, plus, checkmark, file). Order-type icons are emoji (🛍 take-out, 🍽 dine-in, 🛵 delivery). **Decision: keep both.** Do NOT reach for Lucide/Heroicons — adding an icon library inflates the bundle for a handful of glyphs and breaks visual parity with the design. Subsequent issues should copy SVGs out of the design file verbatim.
+
+### 3. Status filter pill set: 6 pills, `Paid` distinct from `Completed`
+
+**Decision: `All / Pending / Paid / Completed / Failed / Cancelled`.** Six pills, matching `OrdersPage.jsx:162-167` and the canonical list below. Issue #84's body lists five pills (omits `Paid`) — that is a typo in the issue, not the spec. The design code is authoritative.
+
+Rationale: the order lifecycle is `pending_payment → paid → preparing → ready → completed`. "Customer paid, kitchen hasn't started" is a real operational state worth filtering on independently from "completed and out the door." Collapsing them under one pill hides a distinction operators care about.
+
+`preparing` and `ready` get NO pills — they're kitchen-stage transitions surfaced on the kitchen tablet, not admin-actionable. Orders in those states roll up under `All`. Their badge styles are still defined in `STATUS_CONFIG` so they render correctly when visible.
+
 ## Stack assumptions
 
 - React 19 (your existing apps/admin)
-- Tailwind CSS — uses the `zinc-*`, `amber-*`, `emerald-*`, `red-*` palettes
+- Tailwind CSS — uses the `stone-*` neutral palette + `amber-*`, `emerald-*`, `red-*` accents (translated from the design's zinc per the Foundation decision above)
 - No external icon library — SVGs are inlined to keep the dependency tree clean
-- Order type icons are emoji (🛍 🍽 🛵). Swap for Lucide/Heroicons if you prefer
+- Order type icons are emoji (🛍 🍽 🛵)
 
 ## Wire-up checklist
 
@@ -97,19 +119,7 @@ The current implementation uses local state only.
 
 ## Status filter pill set
 
-Six pills, in order: **All / Pending / Paid / Completed / Failed / Cancelled**.
-
-`paid` is a distinct pill — not merged under `completed` — because the lifecycle is
-`pending_payment → paid → preparing → ready → completed`. "Customer paid, kitchen
-hasn't started" is a real operational state worth filtering on, and the visual
-collapse of paid/completed under one badge style does NOT imply they're the same
-state in the data.
-
-`preparing` and `ready` deliberately do NOT get pills — they're kitchen-stage
-transitions surfaced on the kitchen tablet, not actionable for admin. Orders in
-those states roll up under "All". Their badge styles are still defined in
-`STATUS_CONFIG` so they render correctly when visible (rather than falling
-through to the `cancelled` gray badge).
+Resolved in the Foundation audit (#83) above. Six pills, in order: **All / Pending / Paid / Completed / Failed / Cancelled**. `preparing` / `ready` get no pills.
 
 ## Design decisions worth noting
 
