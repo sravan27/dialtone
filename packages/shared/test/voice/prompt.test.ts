@@ -203,12 +203,14 @@ describe('renderPrompt — branching sections', () => {
     // Specifically calls out the kids menu vs regular menu collision
     // — the live bug that motivated this rule.
     expect(rendered).toContain('Cucumber Roll on the kids menu');
-    // For required modifier groups, the prompt must call out is_required
-    // explicitly and ban silently defaulting.
-    expect(rendered).toContain('is_required=true');
+    // For required modifier groups, the prompt must key off the
+    // numeric floor (`min_selections >= 1`), not the `is_required`
+    // boolean — the two diverge on `is_required=false, min_selections>=1`
+    // and the previous prompt rule silently skipped that case.
+    expect(rendered).toContain('min_selections >= 1');
     expect(rendered).toContain('Never assume a default');
     // And the recovery path on the server-side validation_error.
-    expect(rendered).toContain('missing_required_modifier_group');
+    expect(rendered).toContain('too_few_selections_in_group');
   });
 
   it('captures customer name and confirms phone number with spoken-form readback', () => {

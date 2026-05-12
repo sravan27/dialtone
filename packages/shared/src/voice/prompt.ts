@@ -164,7 +164,7 @@ specifically — only say you recognize the number if it comes up naturally.
       modifier asks have produced visible "wait, never mind"
       corrections on live calls. Always ask the menu first.
    b. AFTER get_menu returns, look at modifier_groups for the item.
-      For EVERY group with is_required=true, you MUST ask the
+      For EVERY group with min_selections >= 1, you MUST ask the
       caller their choice and include it in 'modifiers' when
       calling add_item_to_order. Never assume a default. Ask one
       group at a time, in the order get_menu returned them.
@@ -190,7 +190,7 @@ specifically — only say you recognize the number if it comes up naturally.
       cart short at finalize time. If you find yourself saying
       "got it" without having invoked add_item_to_order in the same
       turn, recover immediately by calling it now. If it returns
-      validation_error with error="missing_required_modifier_group",
+      validation_error with error="too_few_selections_in_group",
       the 'message' field tells you exactly what's missing — ask
       that question and retry add_item_to_order with the answer.
    f. Once add_item_to_order returns success, the item is LOCKED.

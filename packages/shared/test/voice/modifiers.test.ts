@@ -79,13 +79,44 @@ describe('validateModifierSelection', () => {
     }
   });
 
-  it('rejects when the required group is missing', () => {
+  it('rejects when a required group has no selection', () => {
+    // Same scenario the old `missing_required_modifier_group` covered —
+    // collapsed into `too_few_selections_in_group` with selected=0.
     const r = validateModifierSelection(buildItem(), []);
     expect(r).toMatchObject({
       status: 'validation_error',
-      error: 'missing_required_modifier_group',
+      error: 'too_few_selections_in_group',
       group_name: 'Rice preference',
+      min_selections: 1,
+      selected: 0,
     });
+    if (r.status === 'validation_error' && r.error === 'too_few_selections_in_group') {
+      // Spoken copy still reads naturally for the min=1 case.
+      expect(r.message).toBe('You need to pick a rice preference for this item.');
+    }
+  });
+
+  it('rejects a min_selections>=1 group even when is_required=false (divergent case)', () => {
+    // Closes the silent gap: the DB schema allows
+    // `is_required=false, min_selections>=1`; the old validator only
+    // gated empty groups on `is_required`, so this combo would finalize
+    // an order with no selection. The collapsed condition catches it.
+    const item = buildItem();
+    const sauce = item.modifier_groups[1]!;
+    sauce.is_required = false;
+    sauce.min_selections = 2;
+    sauce.max_selections = 2;
+    const r = validateModifierSelection(item, ['white']);
+    expect(r).toMatchObject({
+      status: 'validation_error',
+      error: 'too_few_selections_in_group',
+      group_name: 'Sauce drizzle',
+      min_selections: 2,
+      selected: 0,
+    });
+    if (r.status === 'validation_error' && r.error === 'too_few_selections_in_group') {
+      expect(r.message).toBe('You need at least 2 sauce drizzle selections.');
+    }
   });
 
   it('rejects unknown modifier_option_ids', () => {
