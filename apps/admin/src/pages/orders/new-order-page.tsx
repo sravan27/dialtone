@@ -141,6 +141,13 @@ export function NewOrderPage() {
     });
   };
 
+  // Lookup so the menu picker can show how many of each item are
+  // currently in the cart — avoids the "scroll up to confirm I clicked
+  // Add" UX. Keyed by menu_item_id.
+  const qtyByItemId = new Map<string, number>(
+    lineItems.map((l) => [l.menu_item_id, l.quantity]),
+  );
+
   const subtotal = lineItems.reduce((sum, l) => sum + l.line_total_cents, 0);
   const taxPreview = Math.round((subtotal * taxRateBps) / 10000);
   const totalPreview = subtotal + taxPreview;
@@ -167,7 +174,8 @@ export function NewOrderPage() {
         location_id: location.id,
         payment_method: values.payment_method,
         fulfillment: values.fulfillment,
-        customer_phone: values.customer_phone,
+        // Schema transform stripped to 10 digits; the backend wants E.164.
+        customer_phone: `+1${values.customer_phone}`,
         customer_name: values.customer_name,
         notes: values.notes,
         items: lineItems.map((l) => ({
@@ -233,8 +241,24 @@ export function NewOrderPage() {
             <section className="rounded-xl border border-white/10 bg-white/5 p-5 space-y-4">
               <h2 className="text-sm font-semibold text-stone-200">Customer</h2>
               <div className="space-y-1.5">
-                <Label htmlFor="phone">Phone (E.164)</Label>
-                <Input id="phone" type="tel" placeholder="+14155550101" {...register('customer_phone')} />
+                <Label htmlFor="phone">Phone</Label>
+                <div className="flex items-stretch gap-2">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex select-none items-center rounded-lg border border-white/10 bg-white/5 px-3 text-sm font-medium text-stone-400"
+                  >
+                    +1
+                  </span>
+                  <Input
+                    id="phone"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel-national"
+                    placeholder="(415) 555-0101"
+                    className="flex-1"
+                    {...register('customer_phone')}
+                  />
+                </div>
                 <FieldError message={errors.customer_phone?.message} />
               </div>
               <div className="space-y-1.5">
@@ -294,17 +318,39 @@ export function NewOrderPage() {
                 <div key={cat.id}>
                   <p className="mb-2 text-xs uppercase tracking-wide text-stone-500">{cat.name}</p>
                   <div className="space-y-1">
-                    {(itemsByCategory[cat.id] ?? []).map((item) => (
-                      <div key={item.id} className="flex items-center justify-between rounded-lg px-3 py-2 hover:bg-white/5">
-                        <div>
-                          <p className="text-sm text-stone-200">{item.name}</p>
-                          <p className="text-xs text-stone-500">{formatCents(item.base_price_cents)}</p>
+                    {(itemsByCategory[cat.id] ?? []).map((item) => {
+                      const qty = qtyByItemId.get(item.id) ?? 0;
+                      const inCart = qty > 0;
+                      return (
+                        <div
+                          key={item.id}
+                          className={
+                            'flex items-center justify-between rounded-lg px-3 py-2 transition-colors ' +
+                            (inCart
+                              ? 'bg-emerald-500/10 ring-1 ring-emerald-500/30'
+                              : 'hover:bg-white/5')
+                          }
+                        >
+                          <div className="flex items-center gap-2">
+                            {inCart && (
+                              <span
+                                className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-emerald-500 px-1.5 text-[11px] font-semibold tabular-nums text-stone-950"
+                                aria-label={`${qty} in cart`}
+                              >
+                                {qty}
+                              </span>
+                            )}
+                            <div>
+                              <p className="text-sm text-stone-200">{item.name}</p>
+                              <p className="text-xs text-stone-500">{formatCents(item.base_price_cents)}</p>
+                            </div>
+                          </div>
+                          <Button size="sm" variant="secondary" type="button" onClick={() => addItem(item)}>
+                            + Add
+                          </Button>
                         </div>
-                        <Button size="sm" variant="secondary" type="button" onClick={() => addItem(item)}>
-                          + Add
-                        </Button>
-                      </div>
-                    ))}
+                      );
+                    })}
                     {(itemsByCategory[cat.id] ?? []).length === 0 && (
                       <p className="text-xs text-stone-600">No available items.</p>
                     )}

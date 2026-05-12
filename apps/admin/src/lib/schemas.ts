@@ -125,9 +125,21 @@ export const ManualOrderItemSchema = z.object({
  *     webhook flips it.
  */
 export const ManualOrderSchema = z.object({
+  // Form input is 10 US digits (formatted or not). The UI renders "+1"
+  // as a static prefix label so staff doesn't have to type it, and the
+  // submit handler prepends "+1" before sending E.164 to the backend.
+  // Schema strips non-digits and tolerates a leading "1" so programmatic
+  // callers passing E.164 (e.g. "+14155551234") still parse cleanly.
+  // Output is always 10 digits.
   customer_phone: z
     .string()
-    .regex(/^\+1\d{10}$/, 'Enter a valid US phone number (+1XXXXXXXXXX)'),
+    .transform((s) => {
+      const digits = s.replace(/\D/g, '');
+      return digits.length === 11 && digits.startsWith('1')
+        ? digits.slice(1)
+        : digits;
+    })
+    .refine((s) => /^\d{10}$/.test(s), 'Enter a 10-digit US phone number'),
   customer_name: z.string().max(200).optional(),
   fulfillment: z.literal('pickup'),
   payment_method: z.enum(['cash', 'card']),
