@@ -930,7 +930,7 @@ function OrderCard({
         onSelect(order);
       }}
       aria-label={`Order ${orderNumberDisplay} for ${order.customer_name ?? order.customer_phone}`}
-      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${isPaid ? "before:bg-[var(--brand-primary)]" : ''} ${accentBarClasses}`}
+      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${isPaid ? "before:bg-[var(--brand-primary)]" : ''} ${accentBarClasses}`}
       style={accentBarStyle}
     >
       {/* Header */}
@@ -961,6 +961,22 @@ function OrderCard({
           </span>
         </div>
       </div>
+
+      {/* Order-level note banner (allergies, whole-order constraints).
+          Distinct from per-item amber alerts: positioned card-level so
+          the cook sees it before starting on any item. Truncated to keep
+          cards bounded — long notes rare but one verbose order shouldn't
+          push the items off-screen. */}
+      {order.notes?.trim() && (
+        <div
+          role="note"
+          aria-label="Order note"
+          className="border-y border-accent-amber/30 bg-accent-amber/[0.12] px-3.5 py-1.5 pl-[18px] font-mono text-[12px] font-bold uppercase leading-snug tracking-wide text-accent-amber"
+        >
+          <span className="mr-1.5">⚠</span>
+          {truncateNote(order.notes.trim())}
+        </div>
+      )}
 
       {/* Items */}
       <div className="px-3.5 py-2 pl-[18px]">
@@ -1104,6 +1120,22 @@ function formatPriceDelta(cents: number): string | null {
   if (cents === 0) return null;
   const sign = cents > 0 ? '+' : '-';
   return `${sign}$${(Math.abs(cents) / 100).toFixed(2)}`;
+}
+
+const NOTE_MAX_CHARS = 200;
+
+/**
+ * Bound an order-level note to a sane card height. Long notes are
+ * extremely rare but one verbose entry shouldn't push items off-screen.
+ * Truncates on a word boundary when possible and appends an ellipsis
+ * so the cook knows to open the admin detail panel for the rest.
+ */
+function truncateNote(note: string): string {
+  if (note.length <= NOTE_MAX_CHARS) return note;
+  const head = note.slice(0, NOTE_MAX_CHARS);
+  const lastSpace = head.lastIndexOf(' ');
+  const cut = lastSpace > NOTE_MAX_CHARS - 30 ? head.slice(0, lastSpace) : head;
+  return `${cut}…`;
 }
 
 function formatPickupTime(iso: string) {

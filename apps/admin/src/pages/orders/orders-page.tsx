@@ -640,6 +640,13 @@ function OrderDetailPanel({
           <dd className="text-right text-xs text-stone-400">
             {ROW_FORMATTER.format(new Date(order.created_at))}
           </dd>
+
+          {order.notes?.trim() && (
+            <>
+              <dt className="text-stone-500">Notes</dt>
+              <dd className="text-right whitespace-pre-wrap text-stone-200">{order.notes}</dd>
+            </>
+          )}
         </dl>
       </div>
 
