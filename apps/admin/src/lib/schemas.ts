@@ -101,12 +101,36 @@ export type OperatingHoursRowValues = z.infer<typeof OperatingHoursRowSchema>;
 // Manual Order
 // ---------------------------------------------------------------------------
 
+/**
+ * A single selected modifier option on a manual-order line item.
+ * Shape must match `admin_create_manual_order`'s `ItemSchema.modifiers`
+ * entry — the Edge Function inserts these directly into
+ * `order_item_modifiers` and the snapshot fields (`group_name`,
+ * `option_name`, `price_delta_cents`) are taken from the caller, not
+ * re-read from the DB.
+ */
+export const ManualOrderModifierSchema = z.object({
+  modifier_option_id: z.string().min(1),
+  modifier_group_id: z.string().min(1),
+  group_name: z.string().min(1),
+  option_name: z.string().min(1),
+  price_delta_cents: z.number().int(),
+});
+
+export type ManualOrderModifierValues = z.infer<typeof ManualOrderModifierSchema>;
+
 export const ManualOrderItemSchema = z.object({
   menu_item_id: z.string().regex(/^[0-9a-f-]{36}$/i),
   name: z.string().min(1),
   base_price_cents: z.number().int().min(0),
   quantity: z.number().int().min(1),
   line_total_cents: z.number().int().min(0),
+  notes: z.string().max(500).optional(),
+  // Optional rather than required-with-default so the Zod input/output
+  // types stay aligned (otherwise RHF's `Resolver<TFieldValues>` rejects
+  // the schema as the form value type). The UI always passes an array
+  // (possibly empty) so consumers can rely on the presence in practice.
+  modifiers: z.array(ManualOrderModifierSchema).optional(),
 });
 
 /**
