@@ -955,3 +955,40 @@ Add `DIALTONE_DEBUG_MODE=true` to `supabase/.env.local` (local) or to the Supaba
 
 **Risk:**
 All four bypasses are read-only from a data-model perspective — no order rows, payment rows, or schema state is altered. The voice ID bypass is the only one that changes Vapi's TTS output; all others affect what the agent is told, not what gets persisted. Revert is instant: remove the env var.
+
+
+## May 11, 2026 — Admin Orders redesign ships + payment polish
+
+Long session, eight PRs landed and four follow-up issues filed. The Admin Orders redesign project (project #2, issues #83–#88) shipped end-to-end, then a few related polish items.
+
+**What shipped:**
+
+| # | Title | Notes |
+|---|---|---|
+| #83 | Foundation audit: palette + icons + status pills | Doc-only commit to `developer/design/dialtone-admin/INTEGRATION.md`. Decision: translate design's `zinc-*` to admin's existing `stone-*` during port (palette consistency over slavish design adherence). Six pills with `Paid` distinct from `Completed` because the lifecycle has "paid but kitchen hasn't started" as a real state. |
+| #84 | OrdersPage port — header + filter pills + grid table + realtime | Today-only query (pagination dropped per design); `postgres_changes` subscription filtered by `restaurant_id`; `today` is state with 60s interval + visibilitychange listener so tablets left open past midnight roll over cleanly. The `OrderStatusBadge` was widened from neutral chip to ringed badge with a clock icon for `pending_payment` — divergence from design: `completed` kept on stone (not emerald like `paid`) so they're visually distinguishable in the All view. |
+| #85 | OrderDetailPanel — copy-UUID + items + actions | Always-rendered right column with empty-state placeholder; copy-UUID button shows green check for 1.5s; items query nests `order_item_modifiers(option_name)` so modifiers flatten to a comma-joined indented line; action handlers stubbed for #86 / #87 / #88. `useEffect(() => { setCopied(false); }, [order?.id])` resets the copy-check on order change. |
+| #88 | admin_resend_sms Edge Function | Status-driven template selection (paid → confirmed; preparing → preparing; ready → ready; completed → completed). 409 for `pending_payment` (points at #87) and terminal states. 60s rate limit with `retry_after_seconds`. Detail panel feedback banner with 4s auto-dismiss + busy state on action buttons. |
+| #87 | admin_resend_payment_link Edge Function | Originally scoped to reuse/recreate Stripe Checkout Sessions; rewritten to match the actual `/p/<short_code>` flow (no Stripe involvement — the session is allocated on-demand by `create_payment_session` when the customer hits the tip page). Same auth + rate-limit shape as #88. Greptile P2 on the rate-limit error handling led to extending `jsonResponse` to accept an optional `extraHeaders` param so the 429 response carries `Retry-After` (RFC 6585 §4) without duplicating the shared CORS headers. |
+| #86 | admin_cancel_order Edge Function | Largest of the four. Three migrations (`0019` + `0020` for `payment_event_kind='stripe_refund'` enum value + shape constraint — split because PG forbids referencing a new enum value in the same transaction it was added; `0021` for `sms_purpose='order_cancelled'`). New `createRefund(paymentIntentId, amountCents, idempotencyKey?)` helper in `_shared/stripe.ts` with mock-mode fallthrough. Stripe `Idempotency-Key: cancel-<order_id>` so a mid-flight failure retry returns the original refund response, not a duplicate charge. Greptile P1: `completed` orders had to be added to the 409 guard — a completed paid card order would otherwise have flipped to cancelled with no refund because `shouldRefund = (status === 'paid')` excludes completed. |
+| #122 | Receipt page totals | New `get_paid_order_totals(order_id)` SECURITY DEFINER RPC granted to `anon`. The post-payment landing page (`/orders/:id/paid`) now shows subtotal / tax / delivery fee / tip / total below the headline. Greptile P1 caught the WHERE clause initially returned totals for ANY order — gated to `paid_at IS NOT NULL AND status NOT IN ('cancelled', 'failed')` so pending/cancelled orders don't leak their totals to whoever has the URL. Permissive enough to keep showing the receipt for downstream states (`preparing` / `ready` / `completed`). |
+| #142 | Manual Order — fix stale card-payment copy | Two-string copy fix. The Manual Order page said "Creates a Stripe Checkout link and texts it to the customer" in two places; after the payment funnel refactor (#90–#94) the SMS actually contains a `/p/<short_code>` URL, not a Stripe URL. Updated to "Texts the customer a tip + pay link." |
+
+**Patterns / conventions established:**
+
+- **Edge Function auth-first / schema-second ordering.** Convention emerged mid-session: review on #88 (`admin_resend_sms`) surfaced that schema-first leaks the expected shape via the 400 response to unauthenticated callers — `admin_resend_sms` itself shipped schema-first because the swap was uncommitted at squash-merge time. Subsequent Edge Functions in the session (`admin_resend_payment_link` in #87, `admin_cancel_order` in #86) applied auth-first from the start. The convention is now memorized in `feedback_edge_fn_auth_first.md`; the five auth-gated functions that still do schema-first — including `admin_resend_sms` — are tracked in #136 for one-pass retroactive alignment.
+- **Stripe idempotency keys on retries.** `createRefund` now accepts `idempotencyKey`; the cancel flow passes `cancel-<order_id>`. Future Stripe write operations should follow the same shape — operator retries shouldn't double-charge.
+- **`alter type ... add value` splits into its own migration.** PG safety: SQLSTATE 55P04 "unsafe use of new value" fires if a CHECK constraint references the new value in the same transaction it was added. Migrations 0019 (enum value) + 0020 (constraint) are the template for any future enum extension that's also referenced in DDL.
+- **`paid_at IS NOT NULL`** is the canonical "money was received" gate, not `status = 'paid'`. The status flows through `paid → preparing → ready → completed`; `paid_at` stays set throughout, so a downstream-state customer revisiting the receipt URL still sees their totals.
+
+**Follow-ups filed during this session:**
+
+- [#131](https://github.com/ByteStreams-AI/dialtone/issues/131) — Admin sidebar logo + tagline-in-SMS gap. The schema documents `logo_url` as "rendered in admin header" and `tagline` as "used in SMS signatures"; neither is wired today.
+- [#136](https://github.com/ByteStreams-AI/dialtone/issues/136) — Auth-first + rate-limit hardening across the five older auth-gated Edge Functions (`admin_create_manual_order`, `admin_resend_sms`, `kitchen_advance_order`, `knowledge_preview`, `knowledge_reindex`).
+- [#137](https://github.com/ByteStreams-AI/dialtone/issues/137) — Settings index page + clickable SETTINGS heading. Currently the heading is a `<p>` text label, not a NavLink.
+- [#141](https://github.com/ByteStreams-AI/dialtone/issues/141) — Manual Order modifier picker. P1 financial gap: a staff member can't add modifier options to a manually-entered order, so an item with a non-zero `price_delta_cents` modifier gets billed at base price. Backend already accepts modifiers; pure UI work.
+
+**Misc:**
+
+- The release-script `git merge --squash -X theirs` pattern from #116 kept holding through the day's prod releases.
+- CI integration tests on PR #139 (admin_cancel_order) failed once with `Bus error (core dumped)` in the supabase-edge-runtime Docker container. Flaky / resource-related on the GitHub runner; retry was clean. Worth watching if it recurs.
