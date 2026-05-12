@@ -572,6 +572,11 @@ function OrderDetailPanel({
                       {modifierLabels.join(', ')}
                     </div>
                   )}
+                  {item.notes?.trim() && (
+                    <div className="ml-6 mt-0.5 text-xs italic text-stone-400">
+                      {item.notes}
+                    </div>
+                  )}
                 </div>
               );
             })}

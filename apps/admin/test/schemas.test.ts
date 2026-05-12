@@ -326,6 +326,105 @@ describe('ManualOrderSchema', () => {
     });
     expect(result.success).toBe(false);
   });
+
+  it('accepts an item with modifiers omitted', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.items[0]?.modifiers).toBeUndefined();
+    }
+  });
+
+  it('accepts an item with structured modifiers', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      items: [
+        {
+          ...baseItem,
+          modifiers: [
+            {
+              modifier_option_id: 'opt-1',
+              modifier_group_id: 'grp-1',
+              group_name: 'Rice',
+              option_name: 'Brown rice',
+              price_delta_cents: 50,
+            },
+          ],
+        },
+      ],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a modifier entry missing required fields', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      items: [
+        {
+          ...baseItem,
+          modifiers: [
+            { modifier_option_id: 'opt-1', price_delta_cents: 50 },
+          ],
+        },
+      ],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('accepts an item with a per-item notes string', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      items: [{ ...baseItem, notes: 'sauce on side' }],
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.items[0]?.notes).toBe('sauce on side');
+    }
+  });
+
+  it('rejects per-item notes longer than 500 chars', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      items: [{ ...baseItem, notes: 'a'.repeat(501) }],
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('accepts negative price_delta_cents (size-down)', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      items: [
+        {
+          ...baseItem,
+          modifiers: [
+            {
+              modifier_option_id: 'opt-small',
+              modifier_group_id: 'grp-size',
+              group_name: 'Size',
+              option_name: 'Small',
+              price_delta_cents: -100,
+            },
+          ],
+        },
+      ],
+    });
+    expect(result.success).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------
