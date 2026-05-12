@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -6,10 +6,21 @@ import type { Database } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
 import { formatCents } from '../../lib/format';
-import { ManualOrderSchema, type ManualOrderValues } from '../../lib/schemas';
+import {
+  ManualOrderSchema,
+  type ManualOrderModifierValues,
+  type ManualOrderValues,
+} from '../../lib/schemas';
 import { Button } from '../../components/ui/button';
 import { Input, Label, FieldError, Textarea } from '../../components/ui/input';
+import { Modal } from '../../components/ui/modal';
 import { Spinner } from '../../components/ui/spinner';
+import {
+  addOrMergeLine,
+  bumpQuantity,
+  decrementOrRemove,
+  type LineItem,
+} from './manual-order-items';
 
 const FUNCTIONS_URL =
   (import.meta.env['VITE_SUPABASE_FUNCTIONS_URL'] as string | undefined) ??
@@ -17,18 +28,13 @@ const FUNCTIONS_URL =
 
 type MenuItem = Database['public']['Tables']['menu_items']['Row'];
 type Category = Database['public']['Tables']['menu_categories']['Row'];
-
-interface LineItem {
-  menu_item_id: string;
-  name: string;
-  base_price_cents: number;
-  quantity: number;
-  line_total_cents: number;
-}
+type ModifierGroup = Database['public']['Tables']['modifier_groups']['Row'];
+type ModifierOption = Database['public']['Tables']['modifier_options']['Row'];
 
 /**
  * Manual order entry page.
  * Staff enters a customer phone number, selects items from the menu,
+ * optionally configures modifiers and special instructions per item,
  * and submits the order directly as `paid` with `source = 'manual'`.
  */
 export function NewOrderPage() {
@@ -37,7 +43,10 @@ export function NewOrderPage() {
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [itemsByCategory, setItemsByCategory] = useState<Record<string, MenuItem[]>>({});
+  const [groupsByItem, setGroupsByItem] = useState<Record<string, ModifierGroup[]>>({});
+  const [optionsByGroup, setOptionsByGroup] = useState<Record<string, ModifierOption[]>>({});
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
+  const [pickerItem, setPickerItem] = useState<MenuItem | null>(null);
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [taxRateBps, setTaxRateBps] = useState(0);
@@ -59,7 +68,7 @@ export function NewOrderPage() {
     if (!restaurant || !location) return;
     setLoadingMenu(true);
 
-    const [cats, items, loc] = await Promise.all([
+    const [cats, items, groups, options, loc] = await Promise.all([
       supabase
         .from('menu_categories')
         .select('*')
@@ -73,15 +82,41 @@ export function NewOrderPage() {
         .eq('is_active', true)
         .eq('is_available', true)
         .order('sort_order'),
+      supabase
+        .from('modifier_groups')
+        .select('*')
+        .eq('restaurant_id', restaurant.id)
+        .eq('is_active', true)
+        .order('sort_order'),
+      supabase
+        .from('modifier_options')
+        .select('*')
+        .eq('restaurant_id', restaurant.id)
+        .eq('is_active', true)
+        .eq('is_available', true)
+        .order('sort_order'),
       supabase.from('locations').select('tax_rate_bps').eq('id', location.id).single(),
     ]);
 
     setCategories(cats.data ?? []);
-    const byCategory: Record<string, MenuItem[]> = {};
+    const itemsByCat: Record<string, MenuItem[]> = {};
     for (const item of items.data ?? []) {
-      (byCategory[item.category_id] ??= []).push(item);
+      (itemsByCat[item.category_id] ??= []).push(item);
     }
-    setItemsByCategory(byCategory);
+    setItemsByCategory(itemsByCat);
+
+    const groupsForItem: Record<string, ModifierGroup[]> = {};
+    for (const g of groups.data ?? []) {
+      (groupsForItem[g.menu_item_id] ??= []).push(g);
+    }
+    setGroupsByItem(groupsForItem);
+
+    const optsForGroup: Record<string, ModifierOption[]> = {};
+    for (const o of options.data ?? []) {
+      (optsForGroup[o.modifier_group_id] ??= []).push(o);
+    }
+    setOptionsByGroup(optsForGroup);
+
     setTaxRateBps(loc.data?.tax_rate_bps ?? 0);
     setLoadingMenu(false);
   }, [restaurant, location]);
@@ -91,62 +126,38 @@ export function NewOrderPage() {
   const syncLineItems = (updater: (previous: LineItem[]) => LineItem[]) => {
     setLineItems((previous) => {
       const next = updater(previous);
-      setValue('items', next, { shouldDirty: true, shouldValidate: true });
+      setValue('items', next.map(toItemPayload), { shouldDirty: true, shouldValidate: true });
       return next;
     });
   };
 
-  const addItem = (item: MenuItem) => {
-    syncLineItems((previous) => {
-      const existing = previous.find((lineItem) => lineItem.menu_item_id === item.id);
-      if (existing) {
-        return previous.map((lineItem) =>
-          lineItem.menu_item_id === item.id
-            ? {
-                ...lineItem,
-                quantity: lineItem.quantity + 1,
-                line_total_cents: (lineItem.quantity + 1) * lineItem.base_price_cents,
-              }
-            : lineItem,
-        );
-      }
-      return [
-        ...previous,
-        {
-          menu_item_id: item.id,
-          name: item.name,
-          base_price_cents: item.base_price_cents,
-          quantity: 1,
-          line_total_cents: item.base_price_cents,
-        },
-      ];
-    });
+  const onPickerConfirm = (
+    item: MenuItem,
+    modifiers: ManualOrderModifierValues[],
+    notes: string,
+  ) => {
+    syncLineItems((previous) =>
+      addOrMergeLine(previous, {
+        menu_item_id: item.id,
+        name: item.name,
+        base_price_cents: item.base_price_cents,
+        modifiers,
+        notes,
+      }),
+    );
+    setPickerItem(null);
   };
 
-  const removeItem = (menuItemId: string) => {
-    syncLineItems((previous) => {
-      const existing = previous.find((lineItem) => lineItem.menu_item_id === menuItemId);
-      if (!existing || existing.quantity <= 1) {
-        return previous.filter((lineItem) => lineItem.menu_item_id !== menuItemId);
-      }
-      return previous.map((lineItem) =>
-        lineItem.menu_item_id === menuItemId
-          ? {
-              ...lineItem,
-              quantity: lineItem.quantity - 1,
-              line_total_cents: (lineItem.quantity - 1) * lineItem.base_price_cents,
-            }
-          : lineItem,
-      );
-    });
-  };
-
-  // Lookup so the menu picker can show how many of each item are
-  // currently in the cart — avoids the "scroll up to confirm I clicked
-  // Add" UX. Keyed by menu_item_id.
-  const qtyByItemId = new Map<string, number>(
-    lineItems.map((l) => [l.menu_item_id, l.quantity]),
-  );
+  // Roll-up of cart quantities by menu_item_id so the menu picker can
+  // show "× N in cart" badges even when an item appears on multiple
+  // lines (different modifier sets / notes).
+  const qtyByItemId = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const l of lineItems) {
+      m.set(l.menu_item_id, (m.get(l.menu_item_id) ?? 0) + l.quantity);
+    }
+    return m;
+  }, [lineItems]);
 
   const subtotal = lineItems.reduce((sum, l) => sum + l.line_total_cents, 0);
   const taxPreview = Math.round((subtotal * taxRateBps) / 10000);
@@ -178,13 +189,7 @@ export function NewOrderPage() {
         customer_phone: `+1${values.customer_phone}`,
         customer_name: values.customer_name,
         notes: values.notes,
-        items: lineItems.map((l) => ({
-          menu_item_id: l.menu_item_id,
-          name: l.name,
-          base_price_cents: l.base_price_cents,
-          quantity: l.quantity,
-          line_total_cents: l.line_total_cents,
-        })),
+        items: lineItems.map(toItemPayload),
       }),
     });
 
@@ -308,6 +313,9 @@ export function NewOrderPage() {
               <div className="space-y-1.5">
                 <Label htmlFor="notes">Notes (optional)</Label>
                 <Textarea id="notes" rows={2} {...register('notes')} />
+                <p className="text-xs text-stone-500">
+                  Whole-order notes (allergies, "all to-go"). For per-item instructions, use the picker on each item.
+                </p>
               </div>
             </section>
 
@@ -345,7 +353,7 @@ export function NewOrderPage() {
                               <p className="text-xs text-stone-500">{formatCents(item.base_price_cents)}</p>
                             </div>
                           </div>
-                          <Button size="sm" variant="secondary" type="button" onClick={() => addItem(item)}>
+                          <Button size="sm" variant="secondary" type="button" onClick={() => setPickerItem(item)}>
                             + Add
                           </Button>
                         </div>
@@ -368,28 +376,42 @@ export function NewOrderPage() {
               {lineItems.length === 0 ? (
                 <p className="text-sm text-stone-500">No items added yet.</p>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {lineItems.map((l) => (
-                    <div key={l.menu_item_id} className="flex items-center gap-3">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => removeItem(l.menu_item_id)}
-                          className="h-6 w-6 rounded-full bg-white/10 text-xs text-stone-300 hover:bg-white/20"
-                        >
-                          −
-                        </button>
-                        <span className="w-4 text-center text-sm text-stone-300">{l.quantity}</span>
-                        <button
-                          type="button"
-                          onClick={() => addItem({ id: l.menu_item_id, base_price_cents: l.base_price_cents } as MenuItem)}
-                          className="h-6 w-6 rounded-full bg-white/10 text-xs text-stone-300 hover:bg-white/20"
-                        >
-                          +
-                        </button>
+                    <div key={l.line_key} className="space-y-0.5">
+                      <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => syncLineItems((prev) => decrementOrRemove(prev, l.line_key))}
+                            className="h-6 w-6 rounded-full bg-white/10 text-xs text-stone-300 hover:bg-white/20"
+                            aria-label="Decrease quantity"
+                          >
+                            −
+                          </button>
+                          <span className="w-4 text-center text-sm text-stone-300">{l.quantity}</span>
+                          <button
+                            type="button"
+                            onClick={() => syncLineItems((prev) => bumpQuantity(prev, l.line_key))}
+                            className="h-6 w-6 rounded-full bg-white/10 text-xs text-stone-300 hover:bg-white/20"
+                            aria-label="Increase quantity"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <span className="flex-1 text-sm text-stone-200">{l.name}</span>
+                        <span className="text-sm text-stone-400">{formatCents(l.line_total_cents)}</span>
                       </div>
-                      <span className="flex-1 text-sm text-stone-200">{l.name}</span>
-                      <span className="text-sm text-stone-400">{formatCents(l.line_total_cents)}</span>
+                      {l.modifiers.length > 0 && (
+                        <p className="ml-[60px] text-xs text-stone-500">
+                          {l.modifiers.map((m) => m.option_name).join(', ')}
+                        </p>
+                      )}
+                      {l.notes && (
+                        <p className="ml-[60px] text-xs italic text-stone-400">
+                          {l.notes}
+                        </p>
+                      )}
                     </div>
                   ))}
 
@@ -440,6 +462,252 @@ export function NewOrderPage() {
           </div>
         </div>
       </form>
+
+      {pickerItem && (
+        <ItemPicker
+          item={pickerItem}
+          groups={groupsByItem[pickerItem.id] ?? []}
+          optionsByGroup={optionsByGroup}
+          onConfirm={(modifiers, notes) => onPickerConfirm(pickerItem, modifiers, notes)}
+          onCancel={() => setPickerItem(null)}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * `LineItem` minus the UI-only `line_key`. Same shape goes into RHF's
+ * `items` field (validated by `ManualOrderItemSchema`) and into the
+ * Edge Function POST body (validated by the matching schema in
+ * `admin_create_manual_order`) — one helper keeps the two callsites
+ * in lockstep.
+ */
+/**
+ * One-line hint describing a group's selection bounds, shown to the
+ * right of the group name. Returns null for the trivial single-radio
+ * case where the required badge alone (or the absence of it) is
+ * enough.
+ */
+function boundsHint(g: ModifierGroup): string | null {
+  if (g.max_selections === 1) return null;
+  const { min_selections: min, max_selections: max } = g;
+  if (min === 0) return `Pick up to ${max}`;
+  if (min === max) return `Pick ${min}`;
+  return `Pick ${min}–${max}`;
+}
+
+function toItemPayload(l: LineItem) {
+  return {
+    menu_item_id: l.menu_item_id,
+    name: l.name,
+    base_price_cents: l.base_price_cents,
+    quantity: l.quantity,
+    line_total_cents: l.line_total_cents,
+    ...(l.notes !== undefined ? { notes: l.notes } : {}),
+    modifiers: l.modifiers,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Item picker modal
+// ---------------------------------------------------------------------------
+
+interface ItemPickerProps {
+  item: MenuItem;
+  groups: ModifierGroup[];
+  optionsByGroup: Record<string, ModifierOption[]>;
+  onConfirm: (modifiers: ManualOrderModifierValues[], notes: string) => void;
+  onCancel: () => void;
+}
+
+function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemPickerProps) {
+  const [selections, setSelections] = useState<Record<string, string[]>>(() => {
+    // Pre-fill with each group's `is_default=true` options (capped at max_selections).
+    const initial: Record<string, string[]> = {};
+    for (const g of groups) {
+      const opts = optionsByGroup[g.id] ?? [];
+      const defaults = opts.filter((o) => o.is_default).slice(0, g.max_selections);
+      if (defaults.length > 0) {
+        initial[g.id] = defaults.map((o) => o.id);
+      }
+    }
+    return initial;
+  });
+  const [notes, setNotes] = useState('');
+
+  const toggleOption = (group: ModifierGroup, optionId: string) => {
+    setSelections((prev) => {
+      const current = prev[group.id] ?? [];
+      const isRadio = group.max_selections === 1;
+      if (isRadio) {
+        if (current.includes(optionId)) {
+          return { ...prev, [group.id]: [] };
+        }
+        return { ...prev, [group.id]: [optionId] };
+      }
+      if (current.includes(optionId)) {
+        return { ...prev, [group.id]: current.filter((id) => id !== optionId) };
+      }
+      if (current.length >= group.max_selections) {
+        // At cap — refuse the new selection rather than evicting.
+        return prev;
+      }
+      return { ...prev, [group.id]: [...current, optionId] };
+    });
+  };
+
+  const isValid = useMemo(() => {
+    for (const g of groups) {
+      const count = (selections[g.id] ?? []).length;
+      if (count < g.min_selections) return false;
+    }
+    return true;
+  }, [groups, selections]);
+
+  const previewDelta = useMemo(() => {
+    let delta = 0;
+    for (const g of groups) {
+      const ids = selections[g.id] ?? [];
+      const opts = optionsByGroup[g.id] ?? [];
+      for (const id of ids) {
+        const opt = opts.find((o) => o.id === id);
+        if (opt) delta += opt.price_delta_cents;
+      }
+    }
+    return delta;
+  }, [groups, optionsByGroup, selections]);
+
+  const handleConfirm = () => {
+    const modifiers: ManualOrderModifierValues[] = [];
+    for (const g of groups) {
+      const ids = selections[g.id] ?? [];
+      const opts = optionsByGroup[g.id] ?? [];
+      for (const id of ids) {
+        const opt = opts.find((o) => o.id === id);
+        if (!opt) continue;
+        modifiers.push({
+          modifier_option_id: opt.id,
+          modifier_group_id: g.id,
+          group_name: g.name,
+          option_name: opt.name,
+          price_delta_cents: opt.price_delta_cents,
+        });
+      }
+    }
+    onConfirm(modifiers, notes);
+  };
+
+  return (
+    <Modal open={true} onClose={onCancel} title={item.name}>
+      <div className="space-y-4 max-h-[70vh] overflow-y-auto">
+        {groups.length === 0 && (
+          <p className="text-xs text-stone-500">No options to configure for this item.</p>
+        )}
+        {groups.map((g) => {
+          const opts = optionsByGroup[g.id] ?? [];
+          const selected = selections[g.id] ?? [];
+          // Drive the "required" badge off the same condition `isValid`
+          // checks (`min_selections >= 1`) rather than `is_required`, so
+          // a group with min_selections=1, is_required=false (DB lets
+          // these diverge) still shows the badge AND the confirm-button
+          // gate stays explained.
+          const isFunctionallyRequired = g.min_selections >= 1;
+          const hint = boundsHint(g);
+          const shortfall = Math.max(0, g.min_selections - selected.length);
+          return (
+            <div key={g.id} className="space-y-2">
+              <div className="flex items-baseline justify-between gap-3">
+                <Label>
+                  {g.name}
+                  {isFunctionallyRequired && (
+                    <span className="ml-1 text-xs font-normal text-amber-400">required</span>
+                  )}
+                </Label>
+                {hint && (
+                  <span className="text-[11px] text-stone-500">{hint}</span>
+                )}
+              </div>
+              <div className="space-y-1">
+                {opts.map((o) => {
+                  const isChecked = selected.includes(o.id);
+                  const isRadio = g.max_selections === 1;
+                  return (
+                    <label
+                      key={o.id}
+                      className={
+                        'flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ' +
+                        (isChecked
+                          ? 'border-emerald-500/40 bg-emerald-500/5'
+                          : 'border-white/10 hover:border-white/20')
+                      }
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type={isRadio ? 'radio' : 'checkbox'}
+                          checked={isChecked}
+                          onChange={() => toggleOption(g, o.id)}
+                          name={`group-${g.id}`}
+                          className="accent-emerald-500"
+                        />
+                        <span className="text-stone-200">{o.name}</span>
+                      </div>
+                      {o.price_delta_cents !== 0 && (
+                        <span className="tabular-nums text-stone-400">
+                          {o.price_delta_cents > 0 ? '+' : '−'}
+                          {formatCents(Math.abs(o.price_delta_cents))}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+                {opts.length === 0 && (
+                  <p className="text-xs text-stone-600">No available options.</p>
+                )}
+              </div>
+              {shortfall > 0 && (
+                <p className="text-[11px] text-amber-400">
+                  {shortfall === 1
+                    ? 'Pick 1 more to continue.'
+                    : `Pick ${shortfall} more to continue.`}
+                </p>
+              )}
+            </div>
+          );
+        })}
+
+        <div className="space-y-1.5 pt-1">
+          <Label htmlFor="item-notes">Special instructions (optional)</Label>
+          <Textarea
+            id="item-notes"
+            rows={2}
+            placeholder="e.g. sauce on side, no pickles"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            maxLength={500}
+          />
+        </div>
+      </div>
+
+      <div className="mt-5 flex items-center justify-between gap-3 border-t border-white/10 pt-4">
+        <span className="text-sm text-stone-300">
+          {formatCents(item.base_price_cents + previewDelta)}
+          {previewDelta !== 0 && (
+            <span className="ml-2 text-xs text-stone-500">
+              ({previewDelta > 0 ? '+' : '−'}
+              {formatCents(Math.abs(previewDelta))})
+            </span>
+          )}
+        </span>
+        <div className="flex gap-2">
+          <Button type="button" variant="secondary" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button type="button" onClick={handleConfirm} disabled={!isValid}>
+            Add to order
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
