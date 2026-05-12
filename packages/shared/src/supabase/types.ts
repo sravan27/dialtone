@@ -1466,6 +1466,7 @@ export type Database = {
       }
       generate_payment_short_code: { Args: never; Returns: string }
       get_order_for_payment: { Args: { p_short_code: string }; Returns: Json }
+      get_paid_order_totals: { Args: { p_order_id: string }; Returns: Json }
       get_restaurant_branding: {
         Args: { p_order_id: string }
         Returns: {
@@ -1534,7 +1535,7 @@ export type Database = {
         | "completed"
         | "cancelled"
         | "failed"
-      payment_event_kind: "stripe_webhook" | "cash_at_counter"
+      payment_event_kind: "stripe_webhook" | "cash_at_counter" | "stripe_refund"
       payment_method: "cash" | "card"
       reservation_status:
         | "confirmed"
@@ -1553,6 +1554,7 @@ export type Database = {
         | "reservation_reminder"
         | "other"
         | "order_confirmed"
+        | "order_cancelled"
       staff_role: "owner" | "manager" | "staff"
     }
     CompositeTypes: {
@@ -1705,7 +1707,11 @@ export const Constants = {
         "cancelled",
         "failed",
       ],
-      payment_event_kind: ["stripe_webhook", "cash_at_counter"],
+      payment_event_kind: [
+        "stripe_webhook",
+        "cash_at_counter",
+        "stripe_refund",
+      ],
       payment_method: ["cash", "card"],
       reservation_status: [
         "confirmed",
@@ -1725,6 +1731,7 @@ export const Constants = {
         "reservation_reminder",
         "other",
         "order_confirmed",
+        "order_cancelled",
       ],
       staff_role: ["owner", "manager", "staff"],
     },

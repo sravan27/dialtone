@@ -218,15 +218,45 @@ describe('ManualOrderSchema', () => {
       items: [baseItem],
     });
     expect(result.success).toBe(true);
+    // Output is always 10 digits — the UI prepends "+1" before sending.
+    if (result.success) {
+      expect(result.data.customer_phone).toBe('4155551234');
+    }
   });
 
-  it('rejects a non-E.164 phone number', () => {
-    const result = ManualOrderSchema.safeParse({
-      customer_phone: '415-555-1234',
+  it('accepts a 10-digit phone with formatting (parens, dashes, spaces)', () => {
+    const formats = ['(415) 555-1234', '415-555-1234', '415 555 1234', '4155551234'];
+    for (const phone of formats) {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: phone,
+        fulfillment: 'pickup',
+        payment_method: 'cash',
+        items: [baseItem],
+      });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.customer_phone).toBe('4155551234');
+      }
+    }
+  });
+
+  it('rejects a phone with fewer or more than 10 digits', () => {
+    const tooFew = ManualOrderSchema.safeParse({
+      customer_phone: '555-1234',
       fulfillment: 'pickup',
+      payment_method: 'cash',
       items: [baseItem],
     });
-    expect(result.success).toBe(false);
+    expect(tooFew.success).toBe(false);
+
+    // Too many — 12 digits (not E.164 with leading 1).
+    const tooMany = ManualOrderSchema.safeParse({
+      customer_phone: '441234567890',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      items: [baseItem],
+    });
+    expect(tooMany.success).toBe(false);
   });
 
   it('rejects an order with no items', () => {

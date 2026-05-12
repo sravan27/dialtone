@@ -71,6 +71,18 @@ export function formatTimeInTz(iso: string, tz: string): string {
 }
 
 /**
+ * Formats an E.164 US phone number as `+1 (XXX) XXX-XXXX`.
+ * Returns the input unchanged for non-US numbers or anything that doesn't match.
+ *
+ * @param e164 - E.164 phone string (e.g. `+19015551234`).
+ */
+export function formatPhoneE164(e164: string | null | undefined): string {
+  if (!e164) return '';
+  const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(e164);
+  return m ? `+1 (${m[1]}) ${m[2]}-${m[3]}` : e164;
+}
+
+/**
  * Returns a calendar-day group label for a reservation time.
  * "Today", "Tomorrow", or weekday + date (e.g. "Friday, May 8").
  *
