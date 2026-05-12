@@ -126,7 +126,7 @@ export function NewOrderPage() {
   const syncLineItems = (updater: (previous: LineItem[]) => LineItem[]) => {
     setLineItems((previous) => {
       const next = updater(previous);
-      setValue('items', next.map(toFormItem), { shouldDirty: true, shouldValidate: true });
+      setValue('items', next.map(toItemPayload), { shouldDirty: true, shouldValidate: true });
       return next;
     });
   };
@@ -189,7 +189,7 @@ export function NewOrderPage() {
         customer_phone: `+1${values.customer_phone}`,
         customer_name: values.customer_name,
         notes: values.notes,
-        items: lineItems.map(toApiItem),
+        items: lineItems.map(toItemPayload),
       }),
     });
 
@@ -477,26 +477,27 @@ export function NewOrderPage() {
 }
 
 /**
- * Shape we feed back into RHF's `items` array. RHF needs the Zod
- * output shape; we drop `line_key` (UI-only) here.
+ * `LineItem` minus the UI-only `line_key`. Same shape goes into RHF's
+ * `items` field (validated by `ManualOrderItemSchema`) and into the
+ * Edge Function POST body (validated by the matching schema in
+ * `admin_create_manual_order`) — one helper keeps the two callsites
+ * in lockstep.
  */
-function toFormItem(l: LineItem) {
-  return {
-    menu_item_id: l.menu_item_id,
-    name: l.name,
-    base_price_cents: l.base_price_cents,
-    quantity: l.quantity,
-    line_total_cents: l.line_total_cents,
-    ...(l.notes !== undefined ? { notes: l.notes } : {}),
-    modifiers: l.modifiers,
-  };
+/**
+ * One-line hint describing a group's selection bounds, shown to the
+ * right of the group name. Returns null for the trivial single-radio
+ * case where the required badge alone (or the absence of it) is
+ * enough.
+ */
+function boundsHint(g: ModifierGroup): string | null {
+  if (g.max_selections === 1) return null;
+  const { min_selections: min, max_selections: max } = g;
+  if (min === 0) return `Pick up to ${max}`;
+  if (min === max) return `Pick ${min}`;
+  return `Pick ${min}–${max}`;
 }
 
-/**
- * Shape posted to the Edge Function. Matches
- * `admin_create_manual_order`'s `ItemSchema`.
- */
-function toApiItem(l: LineItem) {
+function toItemPayload(l: LineItem) {
   return {
     menu_item_id: l.menu_item_id,
     name: l.name,
@@ -606,19 +607,25 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
         {groups.map((g) => {
           const opts = optionsByGroup[g.id] ?? [];
           const selected = selections[g.id] ?? [];
+          // Drive the "required" badge off the same condition `isValid`
+          // checks (`min_selections >= 1`) rather than `is_required`, so
+          // a group with min_selections=1, is_required=false (DB lets
+          // these diverge) still shows the badge AND the confirm-button
+          // gate stays explained.
+          const isFunctionallyRequired = g.min_selections >= 1;
+          const hint = boundsHint(g);
+          const shortfall = Math.max(0, g.min_selections - selected.length);
           return (
             <div key={g.id} className="space-y-2">
               <div className="flex items-baseline justify-between gap-3">
                 <Label>
                   {g.name}
-                  {g.is_required && (
+                  {isFunctionallyRequired && (
                     <span className="ml-1 text-xs font-normal text-amber-400">required</span>
                   )}
                 </Label>
-                {g.max_selections > 1 && (
-                  <span className="text-[11px] text-stone-500">
-                    Pick up to {g.max_selections}
-                  </span>
+                {hint && (
+                  <span className="text-[11px] text-stone-500">{hint}</span>
                 )}
               </div>
               <div className="space-y-1">
@@ -658,6 +665,13 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
                   <p className="text-xs text-stone-600">No available options.</p>
                 )}
               </div>
+              {shortfall > 0 && (
+                <p className="text-[11px] text-amber-400">
+                  {shortfall === 1
+                    ? 'Pick 1 more to continue.'
+                    : `Pick ${shortfall} more to continue.`}
+                </p>
+              )}
             </div>
           );
         })}
