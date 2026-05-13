@@ -394,7 +394,9 @@ describe('vapi_add_item + vapi_remove_last_item', () => {
       },
     );
     expect(json.status).toBe('validation_error');
-    expect(json.error).toBe('missing_required_modifier_group');
+    // Collapsed from the previous `missing_required_modifier_group` —
+    // see modifiers.ts for the rationale.
+    expect(json.error).toBe('too_few_selections_in_group');
     expect(json.group_name).toBe('Rice preference');
   });
 

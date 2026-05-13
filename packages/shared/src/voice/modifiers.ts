@@ -22,13 +22,12 @@ export interface ValidatedSelection {
 
 export type ValidationError =
   | {
-      status: 'validation_error';
-      error: 'missing_required_modifier_group';
-      group_id: string;
-      group_name: string;
-      message: string;
-    }
-  | {
+      // Subsumes the previous `missing_required_modifier_group` variant —
+      // a missing required group is just `selected: 0, min_selections: 1`,
+      // so one error code now covers both "you didn't pick one" and "you
+      // picked too few." Closes the divergence between `is_required` and
+      // `min_selections` that left `is_required=false, min_selections>=1`
+      // groups silently un-validated.
       status: 'validation_error';
       error: 'too_few_selections_in_group';
       group_id: string;
@@ -97,16 +96,7 @@ export function validateModifierSelection(
     const picked = selectedByGroup.get(group.id) ?? [];
     const count = picked.length;
 
-    if (group.is_required && count === 0) {
-      return {
-        status: 'validation_error',
-        error: 'missing_required_modifier_group',
-        group_id: group.id,
-        group_name: group.name,
-        message: `You need to pick a ${group.name.toLowerCase()} for this item.`,
-      };
-    }
-    if (count > 0 && count < group.min_selections) {
+    if (count < group.min_selections) {
       return {
         status: 'validation_error',
         error: 'too_few_selections_in_group',
@@ -114,7 +104,10 @@ export function validateModifierSelection(
         group_name: group.name,
         min_selections: group.min_selections,
         selected: count,
-        message: `You need at least ${group.min_selections} ${group.name.toLowerCase()} selections.`,
+        message:
+          group.min_selections === 1
+            ? `You need to pick a ${group.name.toLowerCase()} for this item.`
+            : `You need at least ${group.min_selections} ${group.name.toLowerCase()} selections.`,
       };
     }
     if (count > group.max_selections) {
