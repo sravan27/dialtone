@@ -8,6 +8,7 @@ const RESTAURANT_ID = '11111111-1111-1111-1111-111111111111';
 function buildRaw(): RawMenuData {
   return {
     restaurant_id: RESTAURANT_ID,
+    alcohol_enabled: false,
     categories: [
       { id: 'c1', name: 'Drinks', description: null, sort_order: 1, is_active: true },
       { id: 'c2', name: 'Apps', description: null, sort_order: 0, is_active: true },
@@ -24,6 +25,7 @@ function buildRaw(): RawMenuData {
         sort_order: 0,
         is_available: true,
         is_active: true,
+        is_alcohol: false,
       },
       {
         id: 'i2',
@@ -34,6 +36,7 @@ function buildRaw(): RawMenuData {
         sort_order: 0,
         is_available: true,
         is_active: true,
+        is_alcohol: false,
       },
       {
         id: 'i3',
@@ -44,6 +47,7 @@ function buildRaw(): RawMenuData {
         sort_order: 1,
         is_available: false, // 86'd
         is_active: true,
+        is_alcohol: false,
       },
       {
         id: 'i4',
@@ -54,6 +58,18 @@ function buildRaw(): RawMenuData {
         sort_order: 0,
         is_available: true,
         is_active: true,
+        is_alcohol: false,
+      },
+      {
+        id: 'i5',
+        category_id: 'c1',
+        name: 'Sake',
+        description: null,
+        base_price_cents: 800,
+        sort_order: 1,
+        is_available: true,
+        is_active: true,
+        is_alcohol: true,
       },
     ],
     modifier_groups: [
@@ -114,6 +130,23 @@ describe('normalizeMenu', () => {
       .items.find((i) => i.name === 'Edamame')!;
     expect(edamame.modifier_groups).toHaveLength(1);
     expect(edamame.modifier_groups[0]?.options.map((o) => o.name)).toEqual(['Light salt']);
+  });
+
+  it('drops is_alcohol items when alcohol_enabled is false', () => {
+    const menu = normalizeMenu(buildRaw());
+    const drinks = menu.categories.find((c) => c.name === 'Drinks')!;
+    expect(drinks.items.map((i) => i.name)).toEqual(['Green Tea']);
+    // Sake (is_alcohol=true) is dropped — the agent literally doesn't
+    // see it in its tool catalog.
+    expect(drinks.items.find((i) => i.name === 'Sake')).toBeUndefined();
+  });
+
+  it('includes is_alcohol items when alcohol_enabled is true', () => {
+    const menu = normalizeMenu({ ...buildRaw(), alcohol_enabled: true });
+    const drinks = menu.categories.find((c) => c.name === 'Drinks')!;
+    expect(drinks.items.map((i) => i.name).sort()).toEqual(['Green Tea', 'Sake']);
+    const sake = drinks.items.find((i) => i.name === 'Sake')!;
+    expect(sake.is_alcohol).toBe(true);
   });
 });
 

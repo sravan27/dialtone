@@ -5,6 +5,10 @@
  * Filtering rules (per PRD + Vapi prompt contract):
  *   - Categories: `is_active = true` only
  *   - Items: `is_available = true AND is_active = true` (86'd items hidden)
+ *   - Items: `is_alcohol = true` items are hidden when the restaurant's
+ *     `alcohol_enabled = false`. The agent literally doesn't see them in
+ *     its tool catalog, so it can't be coaxed into pitching alcohol on a
+ *     restaurant that isn't licensed.
  *   - Modifier groups: `is_active = true` only
  *   - Modifier options: `is_available = true AND is_active = true` only
  *
@@ -37,6 +41,7 @@ interface RawItem {
   sort_order: number;
   is_available: boolean;
   is_active: boolean;
+  is_alcohol: boolean;
 }
 
 interface RawGroup {
@@ -64,6 +69,13 @@ interface RawOption {
 
 export interface RawMenuData {
   restaurant_id: string;
+  /**
+   * Master gate for alcohol items. When false, `normalizeMenu` filters
+   * out `is_alcohol=true` items entirely — the agent's tool catalog
+   * doesn't include them, so the LLM literally cannot offer alcohol on
+   * a restaurant that isn't licensed.
+   */
+  alcohol_enabled: boolean;
   categories: readonly RawCategory[];
   items: readonly RawItem[];
   modifier_groups: readonly RawGroup[];
@@ -112,6 +124,7 @@ export function normalizeMenu(raw: RawMenuData): Menu {
   const itemsByCategory = new Map<string, MenuItem[]>();
   for (const it of raw.items) {
     if (!it.is_available || !it.is_active) continue;
+    if (it.is_alcohol && !raw.alcohol_enabled) continue;
     const list = itemsByCategory.get(it.category_id) ?? [];
     list.push({
       id: it.id,
@@ -120,6 +133,7 @@ export function normalizeMenu(raw: RawMenuData): Menu {
       base_price_cents: it.base_price_cents,
       sort_order: it.sort_order,
       is_available: it.is_available,
+      is_alcohol: it.is_alcohol,
       modifier_groups: groupsByItem.get(it.id) ?? [],
     });
     itemsByCategory.set(it.category_id, list);

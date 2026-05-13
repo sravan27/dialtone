@@ -60,6 +60,7 @@ export function buildCartItem(
     notes,
     line_total_cents,
     item_summary: buildItemSummary(item.name, quantity, modifiers),
+    is_alcohol: item.is_alcohol,
   };
 }
 

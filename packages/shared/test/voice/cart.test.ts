@@ -22,6 +22,7 @@ const ROLL: MenuItem = {
   base_price_cents: 999,
   sort_order: 0,
   is_available: true,
+  is_alcohol: false,
   modifier_groups: [],
 };
 
@@ -32,6 +33,7 @@ const TEA: MenuItem = {
   base_price_cents: 299,
   sort_order: 0,
   is_available: true,
+  is_alcohol: false,
   modifier_groups: [],
 };
 

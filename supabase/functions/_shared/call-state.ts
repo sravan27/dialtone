@@ -33,6 +33,14 @@ export interface CallState {
    * back to `voice_calls.customer_phone` (= caller_phone) when null.
    */
   sms_phone_override?: string | null;
+  /**
+   * Cumulative flag — true once any alcohol item has been added to the
+   * cart during this call. Drives the one-shot age-verification line
+   * (`vapi_add_item` returns `should_speak_age_verification: true` only
+   * on the false→true transition, so the agent says the line once per
+   * call rather than every alcohol add).
+   */
+  has_alcohol?: boolean;
 }
 
 export function toJson(state: CallState): Json {
@@ -60,6 +68,7 @@ export function fromJson(raw: Json | null): CallState | null {
       : [],
     sms_phone_override:
       typeof obj['sms_phone_override'] === 'string' ? obj['sms_phone_override'] : null,
+    has_alcohol: typeof obj['has_alcohol'] === 'boolean' ? obj['has_alcohol'] : false,
   };
 }
 

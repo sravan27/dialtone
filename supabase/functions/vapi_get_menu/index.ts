@@ -32,7 +32,12 @@ Deno.serve(async (req) => {
     const state = await loadCallState(client, call_id);
     if (!state) return notFound(`No active call ${call_id}`);
 
-    const [cats, items, groups, opts] = await Promise.all([
+    const [restaurant, cats, items, groups, opts] = await Promise.all([
+      client
+        .from('restaurants')
+        .select('alcohol_enabled')
+        .eq('id', state.restaurant_id)
+        .single(),
       client
         .from('menu_categories')
         .select('id, name, description, sort_order, is_active')
@@ -40,7 +45,7 @@ Deno.serve(async (req) => {
       client
         .from('menu_items')
         .select(
-          'id, category_id, name, description, base_price_cents, sort_order, is_available, is_active',
+          'id, category_id, name, description, base_price_cents, sort_order, is_available, is_active, is_alcohol',
         )
         .eq('restaurant_id', state.restaurant_id),
       client
@@ -56,6 +61,7 @@ Deno.serve(async (req) => {
         )
         .eq('restaurant_id', state.restaurant_id),
     ]);
+    if (restaurant.error) throw restaurant.error;
     if (cats.error) throw cats.error;
     if (items.error) throw items.error;
     if (groups.error) throw groups.error;
@@ -64,6 +70,7 @@ Deno.serve(async (req) => {
     const menu = filterMenuByCategory(
       normalizeMenu({
         restaurant_id: state.restaurant_id,
+        alcohol_enabled: restaurant.data.alcohol_enabled,
         categories: cats.data,
         items: items.data,
         modifier_groups: groups.data,

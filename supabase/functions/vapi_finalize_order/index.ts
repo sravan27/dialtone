@@ -111,6 +111,7 @@ Deno.serve(async (req) => {
       notes: i.notes ?? '',
       sort_order: idx,
       modifiers: i.modifiers,
+      is_alcohol: i.is_alcohol,
     }));
 
     // Persist the SMS-phone override on raw_payload so vapi_call_end
