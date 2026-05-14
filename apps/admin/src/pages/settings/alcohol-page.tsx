@@ -24,6 +24,11 @@ export function AlcoholSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  // Set to the state code that triggered an auto-disable — drives a
+  // distinct banner explaining why the toggle was just flipped off
+  // server-side (e.g. operator edited locations.state out-of-band to
+  // a deny-list state while alcohol_enabled was still true).
+  const [autoDisabledFor, setAutoDisabledFor] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -43,6 +48,34 @@ export function AlcoholSettingsPage() {
       cancelled = true;
     };
   }, [restaurant]);
+
+  // Loophole guard: if the persisted alcohol_enabled is true but the
+  // current location state is on the deny list, force-disable in the
+  // DB and surface a banner. This catches the case where the operator
+  // moved (or someone changed) `locations.state` to a deny-list code
+  // out-of-band while alcohol_enabled was still true — without this,
+  // voice + admin would silently keep offering alcohol items even
+  // though state law no longer permits it. Auto-correction fires once
+  // per page load and is the single source of truth for the visible
+  // toggle state.
+  useEffect(() => {
+    if (loading || !restaurant) return;
+    const stateCode = location?.state ?? null;
+    if (alcoholEnabled && !policy.isAlcoholAllowedInState(stateCode)) {
+      void (async () => {
+        const { error: updateErr } = await supabase
+          .from('restaurants')
+          .update({ alcohol_enabled: false })
+          .eq('id', restaurant.id);
+        if (updateErr) {
+          console.error('[alcohol-settings] auto-disable failed', updateErr);
+          return;
+        }
+        setAlcoholEnabled(false);
+        setAutoDisabledFor(stateCode ?? '?');
+      })();
+    }
+  }, [loading, restaurant, location, alcoholEnabled]);
 
   // Auto-clear the "Saved" badge after 2.5s so it doesn't linger.
   useEffect(() => {
@@ -113,7 +146,12 @@ export function AlcoholSettingsPage() {
               type="checkbox"
               checked={alcoholEnabled}
               onChange={(e) => void handleToggle(e.target.checked)}
-              disabled={saving || (!alcoholEnabled && !canEnable)}
+              // Locked when the state denies — period. No "flip-off
+              // escape hatch" needed here because the auto-correction
+              // effect above already forces alcohol_enabled to false
+              // on detection. Operator must change location.state to a
+              // permitted code before the toggle becomes interactive.
+              disabled={saving || !canEnable}
               className="h-5 w-5 accent-amber-500"
             />
             <span className="text-sm text-stone-300">
@@ -122,7 +160,21 @@ export function AlcoholSettingsPage() {
           </label>
         </div>
 
-        {!stateAllows && (
+        {autoDisabledFor && (
+          <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200">
+            <p className="font-semibold">
+              Auto-disabled: location state changed to {autoDisabledFor}
+            </p>
+            <p className="mt-1 text-red-300/80">
+              Alcohol service was previously enabled, but your location state ({autoDisabledFor})
+              is on the deny list. The setting was automatically turned off so the voice agent,
+              kitchen, and customer SMS stop offering alcohol items. To re-enable, change your
+              location state to a permitted code.
+            </p>
+          </div>
+        )}
+
+        {!stateAllows && !autoDisabledFor && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
             <p className="font-semibold">
               State law gate: {stateCode}
