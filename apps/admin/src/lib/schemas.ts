@@ -177,6 +177,20 @@ export const ManualOrderSchema = z.object({
   fulfillment: z.literal('pickup'),
   payment_method: z.enum(['cash', 'card']),
   notes: z.string().max(1000).optional(),
+  // #149 dine-in / pre-order metadata (parity with the voice path).
+  // `target_serve_time` lets staff schedule a pickup time for a real
+  // pre-order; the backend writes it to `orders.target_serve_time`,
+  // which the kitchen tablet uses to hold the order in the Scheduled
+  // section until ~30 min before the target. `table_number` is set
+  // when staff are taking a dine-in walk-up at the counter.
+  // The HTML5 `<input type="datetime-local">` returns wall-clock
+  // ("YYYY-MM-DDTHH:MM"); the submit handler converts to ISO with
+  // the restaurant's timezone offset before posting. Server-side
+  // bounds (prep buffer, today's close cutoff, 14-day ceiling)
+  // are enforced by the Edge Function via the shared serve-window
+  // helper — client schema only validates shape.
+  target_serve_time: z.string().optional(),
+  table_number: z.string().min(1).max(40).optional(),
   items: z.array(ManualOrderItemSchema).min(1, 'Add at least one item'),
 });
 

@@ -222,6 +222,13 @@ describe('renderPrompt — branching sections', () => {
     // mention the field name so a future prompt edit doesn't drop it.
     expect(rendered).toContain('target_serve_time');
     expect(rendered).toContain('ISO 8601');
+    // #149 PR #174 follow-up — validation errors carry concrete
+    // earliest/latest times today; the agent must speak the message
+    // verbatim instead of doing time arithmetic. Bit live during
+    // staging smoke: caller asked 1 PM (past), agent suggested
+    // 1:20 PM (also past). Server now anchors the recovery copy.
+    expect(rendered).toContain('VERBATIM');
+    expect(rendered).toContain('LLM time arithmetic is unreliable');
   });
 
   it('captures customer name and confirms phone number with spoken-form readback', () => {

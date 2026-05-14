@@ -17,11 +17,17 @@
 import { z } from 'zod';
 
 import { computeTotals, readbackText } from '../../../packages/shared/src/voice/cart.ts';
+import { localDayOfWeek } from '../../../packages/shared/src/voice/hours.ts';
 import type { Fulfillment } from '../../../packages/shared/src/voice/types.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { loadCallState } from '../_shared/call-state.ts';
 import { optionalEnv } from '../_shared/env.ts';
+import {
+  formatSpokenTime,
+  validateTargetServeTime,
+  type OperatingHoursRow,
+} from '../_shared/serve-window.ts';
 
 const DeliveryAddressSchema = z.object({
   line1: z.string().min(1),
@@ -63,8 +69,6 @@ const RequestSchema = z.object({
   }),
 });
 
-const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
-
 /** Simple pickup-time heuristic; refined when kitchen ack lands. */
 function estimatedReadyMinutes(fulfillment: Fulfillment): number {
   return fulfillment === 'delivery' ? 45 : 20;
@@ -97,41 +101,60 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Validate target_serve_time bounds — defensive guard against an
-    // LLM hallucinating a past timestamp or one absurdly far in the
-    // future. Issue #149: must be > now() and < now() + 14 days.
+    // Load location + restaurant tz + today's hours in parallel —
+    // needed for delivery_enabled gate AND for the target_serve_time
+    // valid-window computation below. Restaurant timezone is the load-
+    // bearing piece: without it, the spoken bounds in the validation
+    // error would land in UTC and the agent would relay the wrong
+    // wall-clock time to the caller.
+    const [locationRes, restaurantRes, hoursRes] = await Promise.all([
+      client
+        .from('locations')
+        .select('tax_rate_bps, delivery_fee_cents, delivery_enabled')
+        .eq('id', state.location_id)
+        .single(),
+      client
+        .from('restaurants')
+        .select('timezone')
+        .eq('id', state.restaurant_id)
+        .single(),
+      client
+        .from('operating_hours')
+        .select('day_of_week, close_time, is_closed')
+        .eq('location_id', state.location_id),
+    ]);
+    if (locationRes.error) throw locationRes.error;
+    if (restaurantRes.error) throw restaurantRes.error;
+    if (hoursRes.error) throw hoursRes.error;
+    const location = locationRes.data;
+    const restaurantTz = restaurantRes.data.timezone;
+    const nowDate = new Date();
+    const todayDow = localDayOfWeek(nowDate, restaurantTz);
+    const hoursToday: OperatingHoursRow | null =
+      hoursRes.data.find((row) => row.day_of_week === todayDow) ?? null;
+
+    // Validate target_serve_time bounds with concrete recovery hints —
+    // include earliest/latest valid times in the error so the agent
+    // doesn't have to do temporal arithmetic (badly). Issue #149
+    // smoke test: caller asks 1 PM (past), old code returned bare
+    // "what time?" and the LLM hallucinated another past time. New
+    // code returns "Earliest is 2:25 PM, latest is 9:00 PM" anchors.
     if (args.target_serve_time) {
-      const t = Date.parse(args.target_serve_time);
-      const now = Date.now();
-      if (Number.isNaN(t)) {
+      const v = validateTargetServeTime(
+        args.target_serve_time,
+        nowDate,
+        hoursToday,
+        restaurantTz,
+      );
+      if (!v.ok) {
         return jsonResponse({
           status: 'validation_error',
-          error: 'target_serve_time_invalid',
-          message: "I couldn't read that time — could you say it again?",
-        });
-      }
-      if (t <= now) {
-        return jsonResponse({
-          status: 'validation_error',
-          error: 'target_serve_time_in_past',
-          message: "That time has already passed — what time would you like instead?",
-        });
-      }
-      if (t > now + FOURTEEN_DAYS_MS) {
-        return jsonResponse({
-          status: 'validation_error',
-          error: 'target_serve_time_too_far',
-          message: "That's a bit too far out — we can only schedule up to two weeks ahead.",
+          error: v.error,
+          message: v.message,
+          ...(v.window ?? {}),
         });
       }
     }
-
-    const { data: location, error: locErr } = await client
-      .from('locations')
-      .select('tax_rate_bps, delivery_fee_cents, delivery_enabled')
-      .eq('id', state.location_id)
-      .single();
-    if (locErr) throw locErr;
 
     if (args.fulfillment === 'delivery' && !location.delivery_enabled) {
       return jsonResponse({
@@ -238,20 +261,38 @@ Deno.serve(async (req) => {
     const paymentLinkUrl = `${publicBaseUrl}/p/${orderRow.payment_short_code}`;
 
     const readback = readbackText(state.cart, args.fulfillment, totals);
-    const waitMinutes = estimatedReadyMinutes(args.fulfillment);
     // The readback (order + total) is spoken before payment-consent;
     // the wait-time line is reserved for AFTER the caller agrees to
     // receive the SMS payment link. Splitting these two into separate
     // fields lets the prompt pace them across discrete turns instead
     // of dumping everything into one pre-payment monologue.
-    const waitTimeText = `Should be ready in about ${waitMinutes} minutes.`;
+    //
+    // Scheduled orders get a clock-time line ("ready by 8:00 PM")
+    // instead of the ASAP "in 20 minutes" copy — the latter is
+    // wrong by construction once a target_serve_time is set, and
+    // bit during #149 staging smoke (caller pre-ordered for 8 PM,
+    // agent still said "ready in 20 minutes").
+    let waitTimeText: string;
+    let waitMinutesForResponse: number;
+    if (args.target_serve_time) {
+      const targetDate = new Date(args.target_serve_time);
+      const targetSpoken = formatSpokenTime(targetDate, restaurantTz);
+      waitTimeText = `Your order will be ready by ${targetSpoken}.`;
+      waitMinutesForResponse = Math.max(
+        0,
+        Math.round((targetDate.getTime() - nowDate.getTime()) / 60_000),
+      );
+    } else {
+      waitMinutesForResponse = estimatedReadyMinutes(args.fulfillment);
+      waitTimeText = `Should be ready in about ${waitMinutesForResponse} minutes.`;
+    }
 
     return jsonResponse({
       status: 'ok',
       order_id: orderId,
       readback_text: readback,
       wait_time_text: waitTimeText,
-      estimated_ready_minutes: waitMinutes,
+      estimated_ready_minutes: waitMinutesForResponse,
       payment_link_url: paymentLinkUrl,
       payment_short_code: orderRow.payment_short_code,
       totals,
