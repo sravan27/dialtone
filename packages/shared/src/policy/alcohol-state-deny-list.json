@@ -1,0 +1,24 @@
+{
+  "_comment": "States where alcohol-via-pickup/delivery is not currently permitted by state law. Source: ~/dev/notes/projects/dialtone/state_alcohol_sales_rules.csv (rows where Alcohol_Sales=No), 2026-05-13 snapshot. Two-letter USPS codes match the format stored in `locations.state`. Update by re-deriving from the source CSV and committing — do NOT edit ad hoc, the source is the audit trail. The settings toggle gate (`isAlcoholAllowedInState`) reads this list; an operator whose location is in a deny-list state cannot enable `restaurants.alcohol_enabled` from the admin UI.",
+  "_source": "state_alcohol_sales_rules.csv (Alcohol_Sales=No rows)",
+  "_snapshot_date": "2026-05-13",
+  "deny_list": [
+    "AK",
+    "ME",
+    "MA",
+    "MI",
+    "MN",
+    "MT",
+    "NV",
+    "NJ",
+    "NM",
+    "NC",
+    "ND",
+    "OR",
+    "PA",
+    "SD",
+    "TN",
+    "TX",
+    "UT"
+  ]
+}

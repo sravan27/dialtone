@@ -14,6 +14,7 @@ import { PaymentsSettingsPage } from './pages/settings/payments-page';
 import { TablesPage } from './pages/settings/tables-page';
 import { ReservationRulesPage } from './pages/settings/reservation-rules-page';
 import { KnowledgePage } from './pages/settings/knowledge-page';
+import { AlcoholSettingsPage } from './pages/settings/alcohol-page';
 import { ReservationsPage } from './pages/reservations/reservations-page';
 
 /**
@@ -153,6 +154,14 @@ function AppRoutes() {
           element={
             <ManagerRoute>
               <KnowledgePage />
+            </ManagerRoute>
+          }
+        />
+        <Route
+          path="/settings/alcohol"
+          element={
+            <ManagerRoute>
+              <AlcoholSettingsPage />
             </ManagerRoute>
           }
         />

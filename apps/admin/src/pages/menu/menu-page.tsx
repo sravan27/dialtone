@@ -129,8 +129,16 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           base_price_cents: editing.base_price_cents,
           sort_order: editing.sort_order,
           is_available: editing.is_available,
+          is_alcohol: editing.is_alcohol,
         }
-      : { name: '', description: '', base_price_cents: 0, sort_order: 0, is_available: true },
+      : {
+          name: '',
+          description: '',
+          base_price_cents: 0,
+          sort_order: 0,
+          is_available: true,
+          is_alcohol: false,
+        },
   });
 
   const onSubmit = async (values: MenuItemValues) => {
@@ -178,6 +186,10 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
         <label className="flex items-center gap-2 text-sm text-stone-300">
           <input type="checkbox" {...register('is_available')} className="accent-emerald-500" />
           Available (not 86'd)
+        </label>
+        <label className="flex items-center gap-2 text-sm text-stone-300">
+          <input type="checkbox" {...register('is_alcohol')} className="accent-amber-500" />
+          Contains alcohol (triggers ID-verification flow)
         </label>
         {submitError && <FieldError message={submitError} />}
         <div className="flex justify-end gap-2 pt-2">

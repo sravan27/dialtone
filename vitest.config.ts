@@ -17,6 +17,7 @@ export default defineConfig({
         'packages/shared/src/voice/*.ts',
         'packages/shared/src/payment/*.ts',
         'packages/shared/src/branding/*.ts',
+        'packages/shared/src/policy/*.ts',
         'apps/admin/src/lib/*.ts',
         'apps/kitchen/src/lib/*.ts',
       ],
@@ -27,6 +28,7 @@ export default defineConfig({
         'packages/shared/src/voice/index.ts',
         'packages/shared/src/payment/index.ts',
         'packages/shared/src/branding/index.ts',
+        'packages/shared/src/policy/index.ts',
         // Admin's branding.ts is a one-line re-export shim. Implementation
         // and tests live in packages/shared/branding.
         'apps/admin/src/lib/branding.ts',

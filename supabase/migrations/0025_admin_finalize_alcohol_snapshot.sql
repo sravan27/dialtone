@@ -1,0 +1,238 @@
+-- 0025_admin_finalize_alcohol_snapshot.sql
+--
+-- PR5 of #146 (admin slice). Recreates `finalize_cash_order` and
+-- `create_pending_card_order` to read `is_alcohol` from each item
+-- in the JSONB payload and persist into `order_items.is_alcohol`.
+-- Mirrors what PR2's migration 0024 did for `finalize_voice_order`
+-- — same coalesce pattern (default false) so any in-flight pre-PR5
+-- admin Manual Order request still finalizes correctly.
+--
+-- Without this, admin-created orders for alcoholic items would never
+-- trigger the kitchen badge or the customer-SMS alcohol clause —
+-- only the voice path would. With it, the snapshot is set
+-- consistently across every order-creation path in the system
+-- (voice / cash / card-link).
+
+drop function if exists public.finalize_cash_order(
+  uuid, uuid, uuid, text, text, fulfillment_type,
+  integer, integer, integer, integer, jsonb, jsonb, text, integer
+);
+
+create or replace function public.finalize_cash_order(
+  p_restaurant_id        uuid,
+  p_location_id          uuid,
+  p_created_by_staff_id  uuid,
+  p_customer_phone       text,
+  p_customer_name        text,
+  p_fulfillment          fulfillment_type,
+  p_subtotal_cents       integer,
+  p_tax_cents            integer,
+  p_delivery_fee_cents   integer,
+  p_total_cents          integer,
+  p_delivery_address     jsonb,
+  p_items                jsonb,
+  p_notes                text,
+  p_tip_cents            integer default 0
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $function$
+declare
+  v_order_id       uuid;
+  v_order_number   int;
+  v_total_cents    integer;
+  v_customer_id    uuid;
+  v_item           jsonb;
+  v_order_item_id  uuid;
+  v_modifier       jsonb;
+begin
+  v_order_number := public.next_order_number(p_restaurant_id);
+  v_total_cents := p_subtotal_cents + p_tax_cents + p_delivery_fee_cents + p_tip_cents;
+
+  insert into customers (restaurant_id, phone, name, last_seen_at)
+  values (p_restaurant_id, p_customer_phone, nullif(p_customer_name, ''), now())
+  on conflict (restaurant_id, phone) do update
+    set name = coalesce(customers.name, excluded.name),
+        last_seen_at = excluded.last_seen_at
+  returning id into v_customer_id;
+
+  insert into orders (
+    restaurant_id, location_id, customer_id,
+    customer_phone, customer_name,
+    fulfillment, status, payment_method, paid_at,
+    delivery_address_line1, delivery_address_line2,
+    delivery_city, delivery_state, delivery_postal_code, delivery_instructions,
+    subtotal_cents, tax_cents, delivery_fee_cents, tip_cents, total_cents,
+    source, created_by_staff_id, notes, order_number
+  )
+  values (
+    p_restaurant_id, p_location_id, v_customer_id,
+    p_customer_phone, nullif(p_customer_name, ''),
+    p_fulfillment, 'paid', 'cash', now(),
+    p_delivery_address->>'line1', p_delivery_address->>'line2',
+    p_delivery_address->>'city', p_delivery_address->>'state',
+    p_delivery_address->>'postal_code', p_delivery_address->>'instructions',
+    p_subtotal_cents, p_tax_cents, p_delivery_fee_cents, p_tip_cents, v_total_cents,
+    'manual', p_created_by_staff_id, nullif(p_notes, ''), v_order_number
+  )
+  returning id into v_order_id;
+
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    insert into order_items (
+      restaurant_id, order_id, menu_item_id,
+      name, base_price_cents, quantity, line_total_cents, notes, sort_order,
+      is_alcohol
+    )
+    values (
+      p_restaurant_id, v_order_id, (v_item->>'menu_item_id')::uuid,
+      v_item->>'name', (v_item->>'base_price_cents')::int,
+      (v_item->>'quantity')::int, (v_item->>'line_total_cents')::int,
+      nullif(v_item->>'notes', ''),
+      coalesce((v_item->>'sort_order')::int, 0),
+      coalesce((v_item->>'is_alcohol')::boolean, false)
+    )
+    returning id into v_order_item_id;
+
+    for v_modifier in
+      select * from jsonb_array_elements(coalesce(v_item->'modifiers', '[]'::jsonb))
+    loop
+      insert into order_item_modifiers (
+        restaurant_id, order_item_id,
+        modifier_option_id, modifier_group_id,
+        group_name, option_name, price_delta_cents
+      )
+      values (
+        p_restaurant_id, v_order_item_id,
+        (v_modifier->>'modifier_option_id')::uuid,
+        (v_modifier->>'modifier_group_id')::uuid,
+        v_modifier->>'group_name',
+        v_modifier->>'option_name',
+        (v_modifier->>'price_delta_cents')::int
+      );
+    end loop;
+  end loop;
+
+  insert into payment_events (
+    restaurant_id, order_id, kind, amount_cents, raw_payload
+  )
+  values (
+    p_restaurant_id, v_order_id, 'cash_at_counter', v_total_cents,
+    jsonb_build_object(
+      'collected_by_staff_id', p_created_by_staff_id,
+      'collected_at', now()
+    )
+  );
+
+  return v_order_id;
+end;
+$function$;
+
+
+drop function if exists public.create_pending_card_order(
+  uuid, uuid, uuid, text, text, fulfillment_type,
+  integer, integer, integer, integer, jsonb, jsonb, text, integer
+);
+
+create or replace function public.create_pending_card_order(
+  p_restaurant_id        uuid,
+  p_location_id          uuid,
+  p_created_by_staff_id  uuid,
+  p_customer_phone       text,
+  p_customer_name        text,
+  p_fulfillment          fulfillment_type,
+  p_subtotal_cents       integer,
+  p_tax_cents            integer,
+  p_delivery_fee_cents   integer,
+  p_total_cents          integer,
+  p_delivery_address     jsonb,
+  p_items                jsonb,
+  p_notes                text,
+  p_tip_cents            integer default 0
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $function$
+declare
+  v_order_id       uuid;
+  v_order_number   int;
+  v_short_code     text;
+  v_total_cents    integer;
+  v_customer_id    uuid;
+  v_item           jsonb;
+  v_order_item_id  uuid;
+  v_modifier       jsonb;
+begin
+  v_order_number := public.next_order_number(p_restaurant_id);
+  v_short_code   := public.generate_payment_short_code();
+  v_total_cents  := p_subtotal_cents + p_tax_cents + p_delivery_fee_cents + p_tip_cents;
+
+  insert into customers (restaurant_id, phone, name, last_seen_at)
+  values (p_restaurant_id, p_customer_phone, nullif(p_customer_name, ''), now())
+  on conflict (restaurant_id, phone) do update
+    set name = coalesce(customers.name, excluded.name),
+        last_seen_at = excluded.last_seen_at
+  returning id into v_customer_id;
+
+  insert into orders (
+    restaurant_id, location_id, customer_id,
+    customer_phone, customer_name,
+    fulfillment, status, payment_method,
+    delivery_address_line1, delivery_address_line2,
+    delivery_city, delivery_state, delivery_postal_code, delivery_instructions,
+    subtotal_cents, tax_cents, delivery_fee_cents, tip_cents, total_cents,
+    source, created_by_staff_id, notes, order_number, payment_short_code
+  )
+  values (
+    p_restaurant_id, p_location_id, v_customer_id,
+    p_customer_phone, nullif(p_customer_name, ''),
+    p_fulfillment, 'pending_payment', 'card',
+    p_delivery_address->>'line1', p_delivery_address->>'line2',
+    p_delivery_address->>'city', p_delivery_address->>'state',
+    p_delivery_address->>'postal_code', p_delivery_address->>'instructions',
+    p_subtotal_cents, p_tax_cents, p_delivery_fee_cents, p_tip_cents, v_total_cents,
+    'manual', p_created_by_staff_id, nullif(p_notes, ''), v_order_number, v_short_code
+  )
+  returning id into v_order_id;
+
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    insert into order_items (
+      restaurant_id, order_id, menu_item_id,
+      name, base_price_cents, quantity, line_total_cents, notes, sort_order,
+      is_alcohol
+    )
+    values (
+      p_restaurant_id, v_order_id, (v_item->>'menu_item_id')::uuid,
+      v_item->>'name', (v_item->>'base_price_cents')::int,
+      (v_item->>'quantity')::int, (v_item->>'line_total_cents')::int,
+      nullif(v_item->>'notes', ''),
+      coalesce((v_item->>'sort_order')::int, 0),
+      coalesce((v_item->>'is_alcohol')::boolean, false)
+    )
+    returning id into v_order_item_id;
+
+    for v_modifier in
+      select * from jsonb_array_elements(coalesce(v_item->'modifiers', '[]'::jsonb))
+    loop
+      insert into order_item_modifiers (
+        restaurant_id, order_item_id,
+        modifier_option_id, modifier_group_id,
+        group_name, option_name, price_delta_cents
+      )
+      values (
+        p_restaurant_id, v_order_item_id,
+        (v_modifier->>'modifier_option_id')::uuid,
+        (v_modifier->>'modifier_group_id')::uuid,
+        v_modifier->>'group_name',
+        v_modifier->>'option_name',
+        (v_modifier->>'price_delta_cents')::int
+      );
+    end loop;
+  end loop;
+
+  return v_order_id;
+end;
+$function$;

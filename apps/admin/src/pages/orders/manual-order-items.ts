@@ -19,6 +19,13 @@ export interface LineItem {
   line_total_cents: number;
   notes?: string;
   modifiers: ManualOrderModifierValues[];
+  /**
+   * Snapshot of `menu_items.is_alcohol` at add time. Carried on the
+   * line so the Edge Function can pass it through to the finalize RPC,
+   * which writes it to `order_items.is_alcohol` for the kitchen badge
+   * and customer-SMS alcohol clause.
+   */
+  is_alcohol: boolean;
 }
 
 /**
@@ -59,6 +66,7 @@ export function addOrMergeLine(
     base_price_cents: number;
     modifiers: ManualOrderModifierValues[];
     notes?: string;
+    is_alcohol: boolean;
   },
 ): LineItem[] {
   const lineKey = computeLineKey(
@@ -95,6 +103,7 @@ export function addOrMergeLine(
       line_total_cents: perUnitCents,
       ...(trimmedNotes !== undefined ? { notes: trimmedNotes } : {}),
       modifiers: config.modifiers,
+      is_alcohol: config.is_alcohol,
     },
   ];
 }

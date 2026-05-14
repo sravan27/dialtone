@@ -61,7 +61,13 @@ describe('CategorySchema', () => {
 // MenuItemSchema
 // ---------------------------------------------------------------------------
 describe('MenuItemSchema', () => {
-  const validItem = { name: 'Salmon Roll', base_price_cents: 1200, sort_order: 0, is_available: true };
+  const validItem = {
+    name: 'Salmon Roll',
+    base_price_cents: 1200,
+    sort_order: 0,
+    is_available: true,
+    is_alcohol: false,
+  };
 
   it('accepts a valid menu item', () => {
     const result = MenuItemSchema.safeParse(validItem);
@@ -79,7 +85,26 @@ describe('MenuItemSchema', () => {
   });
 
   it('rejects base_price_cents as a string', () => {
-    const result = MenuItemSchema.safeParse({ name: 'Tuna', base_price_cents: '1500', sort_order: 0, is_available: true });
+    const result = MenuItemSchema.safeParse({
+      name: 'Tuna',
+      base_price_cents: '1500',
+      sort_order: 0,
+      is_available: true,
+      is_alcohol: false,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('accepts is_alcohol=true (alcoholic menu item)', () => {
+    const result = MenuItemSchema.safeParse({ ...validItem, name: 'Sapporo', is_alcohol: true });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.is_alcohol).toBe(true);
+  });
+
+  it('rejects when is_alcohol is missing (required field)', () => {
+    const withoutAlcohol: Record<string, unknown> = { ...validItem };
+    delete withoutAlcohol['is_alcohol'];
+    const result = MenuItemSchema.safeParse(withoutAlcohol);
     expect(result.success).toBe(false);
   });
 });

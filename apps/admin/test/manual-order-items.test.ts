@@ -13,6 +13,14 @@ const ROLL = {
   menu_item_id: ITEM_ID,
   name: 'California Roll',
   base_price_cents: 900,
+  is_alcohol: false,
+};
+
+const SAPPORO = {
+  menu_item_id: 'beer-id-uuid-fixed-for-tests-here-789',
+  name: 'Sapporo',
+  base_price_cents: 599,
+  is_alcohol: true,
 };
 
 const brownRice: ManualOrderModifierValues = {
@@ -123,6 +131,15 @@ describe('addOrMergeLine', () => {
     };
     const cart = addOrMergeLine([], { ...ROLL, modifiers: [sizeDown] });
     expect(cart[0]?.line_total_cents).toBe(800);
+  });
+
+  it('snapshots is_alcohol from the config onto the resulting line item', () => {
+    let cart: LineItem[] = [];
+    cart = addOrMergeLine(cart, { ...ROLL, modifiers: [] });
+    cart = addOrMergeLine(cart, { ...SAPPORO, modifiers: [] });
+    expect(cart).toHaveLength(2);
+    expect(cart.find((l) => l.name === 'California Roll')?.is_alcohol).toBe(false);
+    expect(cart.find((l) => l.name === 'Sapporo')?.is_alcohol).toBe(true);
   });
 });
 

@@ -48,6 +48,7 @@ export function NewOrderPage() {
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
   const [pickerItem, setPickerItem] = useState<MenuItem | null>(null);
   const [loadingMenu, setLoadingMenu] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [taxRateBps, setTaxRateBps] = useState(0);
 
@@ -68,7 +69,12 @@ export function NewOrderPage() {
     if (!restaurant || !location) return;
     setLoadingMenu(true);
 
-    const [cats, items, groups, options, loc] = await Promise.all([
+    const [restaurantRow, cats, items, groups, options, loc] = await Promise.all([
+      supabase
+        .from('restaurants')
+        .select('alcohol_enabled')
+        .eq('id', restaurant.id)
+        .single(),
       supabase
         .from('menu_categories')
         .select('*')
@@ -98,9 +104,42 @@ export function NewOrderPage() {
       supabase.from('locations').select('tax_rate_bps').eq('id', location.id).single(),
     ]);
 
+    // Surface any query failure so staff don't silently see a partial
+    // menu — pre-PR5 the page would just render empty categories,
+    // which is operationally invisible. The alcohol filter makes this
+    // particularly bad: a `restaurants` row fetch failure would default
+    // `alcohol_enabled` to false and silently strip the alcohol items
+    // from the picker with no signal that anything went wrong. Halt
+    // here and render the error block instead.
+    const queryErrors = [
+      ['restaurant', restaurantRow.error],
+      ['categories', cats.error],
+      ['menu items', items.error],
+      ['modifier groups', groups.error],
+      ['modifier options', options.error],
+      ['location', loc.error],
+    ] as const;
+    const failed = queryErrors.filter(([, err]) => err != null);
+    if (failed.length > 0) {
+      const summary = failed.map(([label, err]) => `${label}: ${err?.message ?? 'unknown'}`).join('; ');
+      console.error('[new-order] menu load failed', failed);
+      setLoadError(`Couldn't load menu (${summary}). Refresh the page or try again in a moment.`);
+      setLoadingMenu(false);
+      return;
+    }
+    setLoadError(null);
+
     setCategories(cats.data ?? []);
+    // Hide alcohol items when the restaurant master gate is off — matches
+    // the voice-side `normalizeMenu` filter so the manual order picker
+    // never lets staff create an alcohol order on a non-licensed
+    // restaurant. The per-item `is_alcohol` flag is set on the menu page
+    // (Menu > item > "Contains alcohol" checkbox). Safe to read with
+    // ?? false here because the error path above already returned.
+    const alcoholEnabled = restaurantRow.data?.alcohol_enabled ?? false;
     const itemsByCat: Record<string, MenuItem[]> = {};
     for (const item of items.data ?? []) {
+      if (item.is_alcohol && !alcoholEnabled) continue;
       (itemsByCat[item.category_id] ??= []).push(item);
     }
     setItemsByCategory(itemsByCat);
@@ -143,6 +182,7 @@ export function NewOrderPage() {
         base_price_cents: item.base_price_cents,
         modifiers,
         notes,
+        is_alcohol: item.is_alcohol,
       }),
     );
     setPickerItem(null);
@@ -222,6 +262,28 @@ export function NewOrderPage() {
     return (
       <div className="flex h-full items-center justify-center">
         <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="mx-auto max-w-2xl p-8">
+        <div className="mb-6">
+          <button
+            onClick={() => navigate('/orders')}
+            className="text-sm text-stone-400 hover:text-stone-200"
+          >
+            ← Orders
+          </button>
+        </div>
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-5 space-y-3">
+          <h2 className="text-sm font-semibold text-red-300">Couldn't load menu</h2>
+          <p className="text-sm text-red-200">{loadError}</p>
+          <Button type="button" variant="secondary" onClick={() => void loadMenu()}>
+            Retry
+          </Button>
+        </div>
       </div>
     );
   }
@@ -506,6 +568,7 @@ function toItemPayload(l: LineItem) {
     line_total_cents: l.line_total_cents,
     ...(l.notes !== undefined ? { notes: l.notes } : {}),
     modifiers: l.modifiers,
+    is_alcohol: l.is_alcohol,
   };
 }
 

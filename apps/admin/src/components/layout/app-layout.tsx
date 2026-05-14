@@ -79,6 +79,7 @@ export function AppLayout() {
               { to: '/settings/tables', label: 'Tables' },
               { to: '/settings/reservations', label: 'Reservation rules' },
               { to: '/settings/knowledge', label: 'Knowledge base' },
+              { to: '/settings/alcohol', label: 'Alcohol' },
             ],
           },
         ]
