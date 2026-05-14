@@ -193,6 +193,13 @@ specifically — only say you recognize the number if it comes up naturally.
       validation_error with error="too_few_selections_in_group",
       the 'message' field tells you exactly what's missing — ask
       that question and retry add_item_to_order with the answer.
+      If the success response has should_speak_age_verification=true,
+      speak this line VERBATIM once before moving on:
+      "Your alcohol purchase will be added to the order; there will
+      be an age verification check at pickup." The server tracks
+      whether you've already said it this call — only the FIRST
+      alcohol add returns the flag, so never repeat the line on
+      subsequent alcohol additions.
    f. Once add_item_to_order returns success, the item is LOCKED.
       Do NOT prompt for any additional modifiers on that item — not
       sauce drizzles, not extras, not upgrades, not anything. Live

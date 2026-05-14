@@ -57,7 +57,15 @@ interface TemplateChoice {
 
 function buildTemplate(
   status: OrderStatus,
-  ctx: { restaurant_name: string; total_cents: number; tip_cents: number | null },
+  ctx: {
+    restaurant_name: string;
+    total_cents: number;
+    tip_cents: number | null;
+    has_alcohol: boolean;
+    // Narrowed to the actual DB enum (`fulfillment_type` is currently
+    // `pickup` | `delivery`); widen here when #148 adds `dine_in`.
+    fulfillment: 'pickup' | 'delivery';
+  },
 ): TemplateChoice | null {
   switch (status) {
     case 'paid':
@@ -66,6 +74,8 @@ function buildTemplate(
           restaurant_name: ctx.restaurant_name,
           total_cents: ctx.total_cents,
           tip_cents: ctx.tip_cents ?? undefined,
+          has_alcohol: ctx.has_alcohol,
+          fulfillment: ctx.fulfillment,
         }),
         purpose: 'order_confirmed',
       };
@@ -116,11 +126,15 @@ Deno.serve(async (req) => {
 
     const { data: order, error: orderErr } = await service
       .from('orders')
-      .select('id, restaurant_id, customer_phone, status, total_cents, tip_cents')
+      .select(
+        'id, restaurant_id, customer_phone, status, total_cents, tip_cents, fulfillment, order_items(is_alcohol)',
+      )
       .eq('id', order_id)
       .maybeSingle();
     if (orderErr) throw orderErr;
     if (!order) return jsonResponse({ status: 'not_found' }, 404);
+    const orderItems = (order.order_items as { is_alcohol: boolean }[] | null) ?? [];
+    const hasAlcohol = orderItems.some((i) => i.is_alcohol === true);
 
     // Cross-tenant guard
     const { data: staffRow, error: staffErr } = await service
@@ -167,6 +181,8 @@ Deno.serve(async (req) => {
       restaurant_name: restaurantName,
       total_cents: order.total_cents,
       tip_cents: order.tip_cents,
+      has_alcohol: hasAlcohol,
+      fulfillment: order.fulfillment,
     });
     if (!template) {
       return jsonResponse(

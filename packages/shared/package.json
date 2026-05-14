@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./branding": "./src/branding/index.ts",
+    "./policy": "./src/policy/index.ts",
     "./supabase": "./src/supabase/index.ts",
     "./utils": "./src/utils.ts"
   },

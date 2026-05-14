@@ -962,6 +962,28 @@ function OrderCard({
         </div>
       </div>
 
+      {/* Alcohol indicator (any line item with is_alcohol=true).
+          Compliance-critical: someone in the hand-off chain has to check
+          ID. The "WHERE" branches on fulfillment — pickup orders, the
+          cook hands it over directly; delivery orders, the driver does
+          the check at the door. Hardcoding "AT PICKUP" on a delivery
+          ticket sends the cook the wrong instruction. Visually distinct
+          from the order-note banner below — same amber chrome but copy
+          is action-oriented and a 🍷 glyph replaces the "⚠" of a
+          generic note. Stacking order: alcohol first (above notes)
+          because the legal/compliance stake outranks any operational
+          note in priority. */}
+      {hasAlcohol(items) && (
+        <div
+          role="note"
+          aria-label="Order contains alcohol"
+          className="border-y border-accent-amber/40 bg-accent-amber/[0.16] px-3.5 py-1.5 pl-[18px] font-mono text-[12px] font-extrabold uppercase leading-snug tracking-wider text-accent-amber"
+        >
+          <span className="mr-1.5">🍷</span>
+          ALCOHOL — VERIFY ID {alcoholHandoffLabel(order.fulfillment)}
+        </div>
+      )}
+
       {/* Order-level note banner (allergies, whole-order constraints).
           Distinct from per-item amber alerts: positioned card-level so
           the cook sees it before starting on any item. Truncated to keep
@@ -1120,6 +1142,31 @@ function formatPriceDelta(cents: number): string | null {
   if (cents === 0) return null;
   const sign = cents > 0 ? '+' : '-';
   return `${sign}$${(Math.abs(cents) / 100).toFixed(2)}`;
+}
+
+/**
+ * True iff any line on the order is alcoholic. Snapshot column
+ * `order_items.is_alcohol` is set at finalize time (see
+ * supabase/migrations/0024_*) so this read survives later menu
+ * edits — an order placed yesterday stays "contains alcohol"
+ * even if the operator unflags the item today.
+ */
+function hasAlcohol(items: readonly OrderItem[]): boolean {
+  return items.some((i) => i.is_alcohol === true);
+}
+
+/**
+ * Where in the hand-off the ID check happens. Pickup orders, the
+ * cook is the one handing it over and checks at the counter;
+ * delivery orders, the driver checks at the door. Anything else
+ * falls back to the safe generic ("BEFORE HANDOFF") so future
+ * fulfillment types (#148 dine_in) don't accidentally render the
+ * wrong instruction before that PR adds an explicit branch.
+ */
+function alcoholHandoffLabel(fulfillment: Order['fulfillment']): string {
+  if (fulfillment === 'pickup') return 'AT PICKUP';
+  if (fulfillment === 'delivery') return 'AT DELIVERY';
+  return 'BEFORE HANDOFF';
 }
 
 const NOTE_MAX_CHARS = 200;

@@ -211,6 +211,12 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('Never assume a default');
     // And the recovery path on the server-side validation_error.
     expect(rendered).toContain('too_few_selections_in_group');
+    // Alcohol age-verification: one-shot per call, server-driven via
+    // a response flag. Verbatim line + the no-repeat clarification
+    // must both be present so the rule is unambiguous.
+    expect(rendered).toContain('should_speak_age_verification=true');
+    expect(rendered).toContain('age verification check at pickup');
+    expect(rendered).toContain('never repeat the line on');
   });
 
   it('captures customer name and confirms phone number with spoken-form readback', () => {

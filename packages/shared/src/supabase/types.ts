@@ -369,6 +369,7 @@ export type Database = {
           id: string
           image_url: string | null
           is_active: boolean
+          is_alcohol: boolean
           is_available: boolean
           name: string
           restaurant_id: string
@@ -383,6 +384,7 @@ export type Database = {
           id?: string
           image_url?: string | null
           is_active?: boolean
+          is_alcohol?: boolean
           is_available?: boolean
           name: string
           restaurant_id: string
@@ -397,6 +399,7 @@ export type Database = {
           id?: string
           image_url?: string | null
           is_active?: boolean
+          is_alcohol?: boolean
           is_available?: boolean
           name?: string
           restaurant_id?: string
@@ -658,6 +661,7 @@ export type Database = {
           base_price_cents: number
           created_at: string
           id: string
+          is_alcohol: boolean
           line_total_cents: number
           menu_item_id: string | null
           name: string
@@ -672,6 +676,7 @@ export type Database = {
           base_price_cents: number
           created_at?: string
           id?: string
+          is_alcohol?: boolean
           line_total_cents: number
           menu_item_id?: string | null
           name: string
@@ -686,6 +691,7 @@ export type Database = {
           base_price_cents?: number
           created_at?: string
           id?: string
+          is_alcohol?: boolean
           line_total_cents?: number
           menu_item_id?: string | null
           name?: string
@@ -1133,6 +1139,7 @@ export type Database = {
       }
       restaurants: {
         Row: {
+          alcohol_enabled: boolean
           created_at: string
           display_name: string | null
           font: string | null
@@ -1155,6 +1162,7 @@ export type Database = {
           voice_id: string | null
         }
         Insert: {
+          alcohol_enabled?: boolean
           created_at?: string
           display_name?: string | null
           font?: string | null
@@ -1177,6 +1185,7 @@ export type Database = {
           voice_id?: string | null
         }
         Update: {
+          alcohol_enabled?: boolean
           created_at?: string
           display_name?: string | null
           font?: string | null

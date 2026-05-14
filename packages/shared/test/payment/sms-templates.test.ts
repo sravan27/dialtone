@@ -114,6 +114,68 @@ describe('order status SMS templates', () => {
       });
       expect(body).not.toContain('(incl. tip)');
     });
+
+    // Issue #168 — orderConfirmedSms appends an alcohol-ID clause when
+    // the order contains alcoholic items. Copy varies by fulfillment so
+    // the customer expects the right hand-off (cook checks at counter
+    // for pickup, driver at door for delivery).
+    describe('alcohol clause', () => {
+      it('omits the clause when has_alcohol is false or unset', () => {
+        const noFlag = orderConfirmedSms({ restaurant_name: 'R', total_cents: 1000 });
+        expect(noFlag).not.toContain('alcohol');
+        expect(noFlag).not.toContain('ID');
+
+        const explicitFalse = orderConfirmedSms({
+          restaurant_name: 'R',
+          total_cents: 1000,
+          has_alcohol: false,
+          fulfillment: 'pickup',
+        });
+        expect(explicitFalse).not.toContain('alcohol');
+      });
+
+      it('appends the pickup clause when has_alcohol + fulfillment=pickup', () => {
+        const body = orderConfirmedSms({
+          restaurant_name: 'R',
+          total_cents: 1000,
+          has_alcohol: true,
+          fulfillment: 'pickup',
+        });
+        expect(body).toContain('Includes alcohol - please bring ID for pickup.');
+      });
+
+      it('appends the delivery clause when has_alcohol + fulfillment=delivery', () => {
+        const body = orderConfirmedSms({
+          restaurant_name: 'R',
+          total_cents: 1000,
+          has_alcohol: true,
+          fulfillment: 'delivery',
+        });
+        expect(body).toContain('Includes alcohol - driver will check ID at delivery.');
+      });
+
+      it('falls back to the safe generic when fulfillment is unset', () => {
+        const body = orderConfirmedSms({
+          restaurant_name: 'R',
+          total_cents: 1000,
+          has_alcohol: true,
+        });
+        expect(body).toContain('Includes alcohol - ID required at handoff.');
+      });
+
+      // GSM-7 regression check: an em dash (U+2014) would force UCS-2
+      // encoding and halve the single-segment limit from 160 to 70 chars.
+      // The clause must stay plain-ASCII to keep the SMS in GSM-7.
+      it('uses ASCII hyphen, not em dash (preserves GSM-7 encoding)', () => {
+        const body = orderConfirmedSms({
+          restaurant_name: 'R',
+          total_cents: 1000,
+          has_alcohol: true,
+          fulfillment: 'pickup',
+        });
+        expect(body).not.toContain('—');
+      });
+    });
   });
 });
 

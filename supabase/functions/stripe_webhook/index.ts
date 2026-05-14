@@ -151,12 +151,16 @@ Deno.serve(async (req) => {
         try {
           const { data: orderRow } = await client
             .from('orders')
-            .select('customer_phone, restaurant_id, total_cents, tip_cents, restaurants(name)')
+            .select(
+              'customer_phone, restaurant_id, total_cents, tip_cents, fulfillment, restaurants(name), order_items(is_alcohol)',
+            )
             .eq('id', orderId)
             .single();
           if (orderRow?.customer_phone) {
             const restaurantName =
               (orderRow.restaurants as { name: string } | null)?.name ?? 'Your restaurant';
+            const items = (orderRow.order_items as { is_alcohol: boolean }[] | null) ?? [];
+            const hasAlcohol = items.some((i) => i.is_alcohol === true);
             await dispatchSms(client, {
               restaurant_id: orderRow.restaurant_id,
               to: orderRow.customer_phone,
@@ -164,6 +168,8 @@ Deno.serve(async (req) => {
                 restaurant_name: restaurantName,
                 total_cents: orderRow.total_cents,
                 tip_cents: orderRow.tip_cents,
+                has_alcohol: hasAlcohol,
+                fulfillment: orderRow.fulfillment,
               }),
               purpose: 'order_confirmed',
               order_id: orderId,

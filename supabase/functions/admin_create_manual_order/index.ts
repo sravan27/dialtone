@@ -52,6 +52,12 @@ const ItemSchema = z.object({
   quantity: z.number().int().min(1),
   line_total_cents: z.number().int().nonnegative(),
   notes: z.string().optional(),
+  // Snapshot from `menu_items.is_alcohol` at add time. Optional with
+  // false default so any pre-PR5 caller still parses; UI passes it.
+  // Read by `finalize_cash_order` / `create_pending_card_order`
+  // (migration 0025) into `order_items.is_alcohol` for kitchen badge
+  // and customer-SMS clause.
+  is_alcohol: z.boolean().optional().default(false),
   modifiers: z
     .array(
       z.object({
@@ -171,6 +177,7 @@ Deno.serve(async (req) => {
         notes: i.notes ?? '',
         sort_order: idx,
         modifiers: i.modifiers,
+        is_alcohol: i.is_alcohol,
       })),
       p_notes: body.notes ?? '',
     };

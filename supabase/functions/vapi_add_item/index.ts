@@ -47,11 +47,16 @@ Deno.serve(async (req) => {
     // Item + its modifier groups in parallel. Options come next, scoped
     // to exactly those groups — fetching `restaurant_id=X` alone would
     // pull every option for every item on the menu on every add.
-    const [itemRes, groupsRes] = await Promise.all([
+    const [restaurantRes, itemRes, groupsRes] = await Promise.all([
+      client
+        .from('restaurants')
+        .select('alcohol_enabled')
+        .eq('id', state.restaurant_id)
+        .single(),
       client
         .from('menu_items')
         .select(
-          'id, restaurant_id, category_id, name, description, base_price_cents, sort_order, is_available, is_active',
+          'id, restaurant_id, category_id, name, description, base_price_cents, sort_order, is_available, is_active, is_alcohol',
         )
         .eq('id', args.menu_item_id)
         .eq('restaurant_id', state.restaurant_id)
@@ -64,6 +69,7 @@ Deno.serve(async (req) => {
         .eq('menu_item_id', args.menu_item_id)
         .eq('restaurant_id', state.restaurant_id),
     ]);
+    if (restaurantRes.error) throw restaurantRes.error;
     if (itemRes.error) throw itemRes.error;
     if (groupsRes.error) throw groupsRes.error;
 
@@ -71,6 +77,20 @@ Deno.serve(async (req) => {
       return jsonResponse({
         status: 'validation_error',
         error: 'unknown_menu_item',
+        message: "That item isn't on the menu right now.",
+      });
+    }
+
+    // Belt-and-suspenders: `normalizeMenu` already filters alcohol items
+    // when `alcohol_enabled=false`, so the agent's tool catalog won't
+    // include them and this branch is normally unreachable. But if the
+    // agent ever fabricates a menu_item_id (or replays an older menu
+    // mid-call), reject explicitly rather than silently letting alcohol
+    // into a non-licensed restaurant's order.
+    if (itemRes.data.is_alcohol && !restaurantRes.data.alcohol_enabled) {
+      return jsonResponse({
+        status: 'validation_error',
+        error: 'alcohol_not_enabled',
         message: "That item isn't on the menu right now.",
       });
     }
@@ -93,6 +113,12 @@ Deno.serve(async (req) => {
 
     const menu = normalizeMenu({
       restaurant_id: state.restaurant_id,
+      // Pass the restaurant's gate through — but the explicit
+      // `is_alcohol && !alcohol_enabled` check above already covers the
+      // safety property. `normalizeMenu` will filter the item out
+      // before we'd ever see it, so this is consistent with how
+      // `vapi_get_menu` invokes the same normalizer.
+      alcohol_enabled: restaurantRes.data.alcohol_enabled,
       categories: [
         {
           id: itemRes.data.category_id,
@@ -129,9 +155,21 @@ Deno.serve(async (req) => {
     );
 
     const nextCart = appendItem(state.cart, cartItem);
+
+    // Drive the one-shot age-verification line. The agent speaks it
+    // exactly once per call — on the first alcohol add — and never on
+    // subsequent additions. `state.has_alcohol` is the cumulative flag;
+    // the response only sets `should_speak_age_verification: true` on
+    // the false→true transition. Subsequent alcohol adds see the flag
+    // already true and return false.
+    const wasAlcoholBefore = state.has_alcohol === true;
+    const isAlcoholAdd = cartItem.is_alcohol;
+    const shouldSpeakAgeVerification = isAlcoholAdd && !wasAlcoholBefore;
+
     await saveCallState(client, call_id, {
       ...state,
       cart: nextCart,
+      has_alcohol: wasAlcoholBefore || isAlcoholAdd,
       tool_log: [
         ...state.tool_log,
         {
@@ -146,6 +184,7 @@ Deno.serve(async (req) => {
       status: 'ok',
       item_summary: cartItem.item_summary,
       running_subtotal_cents: subtotalCents(nextCart),
+      should_speak_age_verification: shouldSpeakAgeVerification,
     });
   } catch (e) {
     return serverError('add_item_failed', e);

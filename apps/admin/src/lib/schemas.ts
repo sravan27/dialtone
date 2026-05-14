@@ -35,6 +35,12 @@ export const MenuItemSchema = z.object({
   base_price_cents: z.number().int().min(0, 'Price cannot be negative'),
   sort_order: z.number().int().min(0),
   is_available: z.boolean(),
+  // Per-item alcohol flag — drives voice menu filter, kitchen badge,
+  // and customer-SMS clause. Restaurant-level `alcohol_enabled` gates
+  // whether these items appear at all on a given restaurant; this
+  // column is the per-item designation. Default false; only flip on
+  // for actual alcoholic items.
+  is_alcohol: z.boolean(),
 });
 
 export type MenuItemValues = z.infer<typeof MenuItemSchema>;
@@ -131,6 +137,9 @@ export const ManualOrderItemSchema = z.object({
   // the schema as the form value type). The UI always passes an array
   // (possibly empty) so consumers can rely on the presence in practice.
   modifiers: z.array(ManualOrderModifierSchema).optional(),
+  // Snapshot of `menu_items.is_alcohol` at add time. Optional for the
+  // same input/output reason as `modifiers`; UI always passes it.
+  is_alcohol: z.boolean().optional(),
 });
 
 /**

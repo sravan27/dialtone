@@ -35,6 +35,7 @@ export interface MenuItem {
   base_price_cents: number;
   sort_order: number;
   is_available: boolean;
+  is_alcohol: boolean;
   modifier_groups: MenuModifierGroup[];
 }
 
@@ -68,6 +69,12 @@ export interface CartItem {
   notes: string | null;
   line_total_cents: number;
   item_summary: string;
+  /**
+   * Snapshot of `menu_items.is_alcohol`. Carried on the cart so the
+   * finalize RPC can persist it to `order_items.is_alcohol` without
+   * a second DB lookup. Read by the kitchen badge and customer SMS.
+   */
+  is_alcohol: boolean;
 }
 
 export interface Cart {

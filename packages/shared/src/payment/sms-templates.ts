@@ -51,12 +51,40 @@ export interface OrderConfirmedSmsInput {
    *  total with "(incl. tip)" so the customer knows the displayed
    *  amount already includes the gratuity they selected on the page. */
   tip_cents?: number;
+  /** True iff the order contains at least one alcohol item.
+   *  Adds an ID-required clause to the SMS body so the customer isn't
+   *  surprised at handoff. */
+  has_alcohol?: boolean;
+  /** Drives "AT PICKUP" / "AT DELIVERY" in the alcohol clause.
+   *  Mirrors the kitchen-banner copy from #146 PR3 so the customer
+   *  expects what the cook/driver is going to ask for. Narrowed to
+   *  the actual DB enum (`fulfillment_type` is currently `pickup` |
+   *  `delivery`); `dine_in` will be added here when #148's migration
+   *  widens the enum. */
+  fulfillment?: 'pickup' | 'delivery';
 }
 
 export function orderConfirmedSms(input: OrderConfirmedSmsInput): string {
   const total = formatUsdShort(input.total_cents);
   const tipNote = input.tip_cents && input.tip_cents > 0 ? ' (incl. tip)' : '';
-  return `${input.restaurant_name}: ${total}${tipNote} received! We're working on your order and will text you when it's ready.`;
+  const alcoholNote = input.has_alcohol ? ` ${alcoholClause(input.fulfillment)}` : '';
+  return `${input.restaurant_name}: ${total}${tipNote} received! We're working on your order and will text you when it's ready.${alcoholNote}`;
+}
+
+/**
+ * Customer-facing copy for the alcohol-ID requirement. Matches the
+ * kitchen banner's fulfillment-aware pattern (see PR3 of #146):
+ * pickup -> cook checks at counter; delivery -> driver checks at
+ * door. Unset / future fulfillment types fall back to the safe
+ * generic. Hyphens (not em dashes) on purpose: U+2014 forces the
+ * whole SMS into UCS-2 encoding, halving the single-segment limit
+ * from 160 to 70 chars and splitting every alcohol order into 2-3
+ * segments. The plain ASCII hyphen keeps the message GSM-7.
+ */
+function alcoholClause(fulfillment: OrderConfirmedSmsInput['fulfillment']): string {
+  if (fulfillment === 'pickup') return 'Includes alcohol - please bring ID for pickup.';
+  if (fulfillment === 'delivery') return 'Includes alcohol - driver will check ID at delivery.';
+  return 'Includes alcohol - ID required at handoff.';
 }
 
 export function orderCompletedSms(input: { restaurant_name: string }): string {
