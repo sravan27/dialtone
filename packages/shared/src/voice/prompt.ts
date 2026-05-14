@@ -262,7 +262,12 @@ specifically — only say you recognize the number if it comes up naturally.
      finalize_order's arguments. Format E.164 ("+1" + 10 digits
      for US).
 7. Call finalize_order with the customer name, fulfillment, and (if
-   the caller corrected the number) sms_phone. The tool returns:
+   the caller corrected the number) sms_phone. If the caller mentioned
+   a specific pickup time or reservation time earlier in the call
+   ("have it ready for 7", "I have a reservation at 8"), include it
+   as 'target_serve_time' in ISO 8601 format with the restaurant's
+   timezone offset — otherwise omit (defaults to ASAP). The tool
+   returns:
    - 'readback_text': order summary + total. Speak verbatim. Then
      STOP. Wait for the caller's confirmation before continuing.
    - 'wait_time_text': when the order will be ready. Reserved for

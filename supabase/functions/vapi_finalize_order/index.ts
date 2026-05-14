@@ -45,8 +45,25 @@ const RequestSchema = z.object({
     customer_name: z.string().min(1),
     sms_phone: z.string().regex(E164).optional(),
     delivery_address: DeliveryAddressSchema.optional(),
+    // #149 — optional pre-order metadata. The agent passes
+    // target_serve_time when the caller mentions a specific time
+    // ("have it ready for 7pm" / "I have a reservation at 8");
+    // table_number when the caller volunteers it on the call. Both
+    // are stored on `orders` and surfaced on the kitchen card.
+    //
+    // `{ offset: true }` is load-bearing: the prompt instructs the
+    // LLM to pass ISO 8601 with the restaurant's timezone offset
+    // (e.g. `2026-05-14T20:00:00-05:00`). Default `z.string().datetime()`
+    // only accepts Z-terminated UTC, so an offset-form string would
+    // silently fail schema parse and hit the generic 400 instead of
+    // the user-friendly `target_serve_time_invalid` branch below —
+    // the scheduled time would be dropped without explanation.
+    target_serve_time: z.string().datetime({ offset: true }).optional(),
+    table_number: z.string().min(1).max(40).optional(),
   }),
 });
+
+const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** Simple pickup-time heuristic; refined when kitchen ack lands. */
 function estimatedReadyMinutes(fulfillment: Fulfillment): number {
@@ -78,6 +95,35 @@ Deno.serve(async (req) => {
         error: 'delivery_address_required',
         message: "I need the delivery address to finish up — what's the street address?",
       });
+    }
+
+    // Validate target_serve_time bounds — defensive guard against an
+    // LLM hallucinating a past timestamp or one absurdly far in the
+    // future. Issue #149: must be > now() and < now() + 14 days.
+    if (args.target_serve_time) {
+      const t = Date.parse(args.target_serve_time);
+      const now = Date.now();
+      if (Number.isNaN(t)) {
+        return jsonResponse({
+          status: 'validation_error',
+          error: 'target_serve_time_invalid',
+          message: "I couldn't read that time — could you say it again?",
+        });
+      }
+      if (t <= now) {
+        return jsonResponse({
+          status: 'validation_error',
+          error: 'target_serve_time_in_past',
+          message: "That time has already passed — what time would you like instead?",
+        });
+      }
+      if (t > now + FOURTEEN_DAYS_MS) {
+        return jsonResponse({
+          status: 'validation_error',
+          error: 'target_serve_time_too_far',
+          message: "That's a bit too far out — we can only schedule up to two weeks ahead.",
+        });
+      }
     }
 
     const { data: location, error: locErr } = await client
@@ -148,6 +194,27 @@ Deno.serve(async (req) => {
     });
     if (rpcErr) throw rpcErr;
     if (!orderId) throw new Error('finalize_voice_order returned no order_id');
+
+    // Persist the optional dine-in metadata after the RPC creates the
+    // row. Done as a follow-up UPDATE rather than threading two more
+    // params through finalize_voice_order — these are non-financial
+    // metadata and don't need atomicity with the order tree creation.
+    // Failure here is non-fatal: the order is already created and
+    // payable, the caller just won't see the scheduled-time / table
+    // metadata until staff sets it manually. Logged so we can spot
+    // recurring failures.
+    if (args.target_serve_time || args.table_number) {
+      const metadataUpdate: { target_serve_time?: string; table_number?: string } = {};
+      if (args.target_serve_time) metadataUpdate.target_serve_time = args.target_serve_time;
+      if (args.table_number) metadataUpdate.table_number = args.table_number;
+      const { error: metaErr } = await client
+        .from('orders')
+        .update(metadataUpdate)
+        .eq('id', orderId as string);
+      if (metaErr) {
+        console.error('[vapi_finalize_order] metadata update failed (non-fatal)', metaErr);
+      }
+    }
 
     // Read back the short code the SQL allocator wrote on the order so
     // the SMS body can point at our tip-selection page instead of a

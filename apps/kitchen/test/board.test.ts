@@ -8,9 +8,11 @@ import {
   getNextKitchenStatus,
   getInitialConnectionState,
   getTimerUrgency,
+  isScheduledOrder,
   isVisibleKitchenStatus,
   shouldAlertForKitchenOrder,
   upsertKitchenOrder,
+  SCHEDULED_PROMOTE_MINUTES,
 } from '../src/lib/board';
 
 type Order = Database['public']['Tables']['orders']['Row'];
@@ -30,6 +32,7 @@ function createOrder(overrides: Partial<Order> = {}): Order {
     delivery_instructions: null,
     delivery_postal_code: null,
     delivery_state: null,
+    dine_in_arrive_at: null,
     fulfillment: 'pickup',
     id: '00000000-0000-0000-0000-000000000001',
     location_id: '10000000-0000-0000-0000-000000000001',
@@ -45,6 +48,8 @@ function createOrder(overrides: Partial<Order> = {}): Order {
     stripe_payment_intent_id: null,
     stripe_payment_link_id: null,
     subtotal_cents: 1800,
+    table_number: null,
+    target_serve_time: null,
     tax_cents: 0,
     tip_cents: 0,
     total_cents: 1800,
@@ -164,6 +169,56 @@ describe('kitchen board helpers', () => {
       expect(getTimerUrgency('paid', 20)).toBe('urgent');
       expect(getTimerUrgency('ready', 11)).toBe('normal');
       expect(getTimerUrgency('ready', 20)).toBe('urgent');
+    });
+  });
+
+  // #149 — paid orders with target_serve_time more than
+  // SCHEDULED_PROMOTE_MINUTES out should be held in the Scheduled
+  // section instead of the urgent New column. Inside the threshold
+  // they fall through to normal column routing.
+  describe('isScheduledOrder', () => {
+    const NOW_MS = Date.parse('2026-05-14T18:00:00.000Z');
+
+    it('returns false when target_serve_time is null (ASAP order)', () => {
+      const order = createOrder({ status: 'paid', target_serve_time: null });
+      expect(isScheduledOrder(order, NOW_MS)).toBe(false);
+    });
+
+    it('returns false for non-paid statuses (only paid orders are held)', () => {
+      const future = new Date(NOW_MS + 90 * 60_000).toISOString();
+      const order = createOrder({ status: 'preparing', target_serve_time: future });
+      expect(isScheduledOrder(order, NOW_MS)).toBe(false);
+    });
+
+    it('returns true when target is well outside the promote threshold', () => {
+      const future = new Date(NOW_MS + 90 * 60_000).toISOString(); // +90 min
+      const order = createOrder({ status: 'paid', target_serve_time: future });
+      expect(isScheduledOrder(order, NOW_MS)).toBe(true);
+    });
+
+    it('returns false when target is exactly at the promote threshold', () => {
+      const atThreshold = new Date(NOW_MS + SCHEDULED_PROMOTE_MINUTES * 60_000).toISOString();
+      const order = createOrder({ status: 'paid', target_serve_time: atThreshold });
+      // `>` not `>=` — the threshold is the promotion edge; at the
+      // exact boundary the order should already be in the New column.
+      expect(isScheduledOrder(order, NOW_MS)).toBe(false);
+    });
+
+    it('returns false when target is inside the promote threshold (15 min out)', () => {
+      const inside = new Date(NOW_MS + 15 * 60_000).toISOString();
+      const order = createOrder({ status: 'paid', target_serve_time: inside });
+      expect(isScheduledOrder(order, NOW_MS)).toBe(false);
+    });
+
+    it('returns false for malformed target_serve_time', () => {
+      const order = createOrder({ status: 'paid', target_serve_time: 'not-an-iso-timestamp' });
+      expect(isScheduledOrder(order, NOW_MS)).toBe(false);
+    });
+
+    it('returns false for past target_serve_time (defensive)', () => {
+      const past = new Date(NOW_MS - 60 * 60_000).toISOString();
+      const order = createOrder({ status: 'paid', target_serve_time: past });
+      expect(isScheduledOrder(order, NOW_MS)).toBe(false);
     });
   });
 });

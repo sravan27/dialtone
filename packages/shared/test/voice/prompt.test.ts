@@ -217,6 +217,11 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('should_speak_age_verification=true');
     expect(rendered).toContain('age verification check at pickup');
     expect(rendered).toContain('never repeat the line on');
+    // #149 — when caller mentions a specific pickup time / reservation
+    // time, the agent passes target_serve_time on finalize. Rule must
+    // mention the field name so a future prompt edit doesn't drop it.
+    expect(rendered).toContain('target_serve_time');
+    expect(rendered).toContain('ISO 8601');
   });
 
   it('captures customer name and confirms phone number with spoken-form readback', () => {

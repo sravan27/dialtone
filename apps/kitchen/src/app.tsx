@@ -12,6 +12,7 @@ import {
   getConnectionStateForRealtimeStatus,
   getKitchenColumn,
   getInitialConnectionState,
+  isScheduledOrder,
   isVisibleKitchenStatus,
   shouldAlertForKitchenOrder,
   upsertKitchenOrder,
@@ -249,6 +250,11 @@ function KitchenBoard({
   const [orders, setOrders] = useState<Order[]>([]);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [unseenPaidOrderIds, setUnseenPaidOrderIds] = useState<string[]>([]);
+  // Coarse "now" timestamp — drives the Scheduled→New promotion at the
+  // SCHEDULED_PROMOTE_MINUTES threshold. Tick every 60s; sub-minute
+  // granularity isn't needed for a 30-min threshold and avoids
+  // re-grouping orders every second.
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const ordersRef = useRef<Order[]>([]);
@@ -300,6 +306,14 @@ function KitchenBoard({
       );
     tick();
     const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Coarse 60s tick for Scheduled→New promotion. The 30-min threshold
+  // doesn't need sub-minute precision and a 1s re-grouping over every
+  // visible order would burn CPU on a tablet for no benefit.
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 60_000);
     return () => clearInterval(id);
   }, []);
 
@@ -541,23 +555,33 @@ function KitchenBoard({
     };
   }, [fetchItemsForOrder, loadBoard, queueNewOrderAlert, restaurantId]);
 
-  const groupedOrders = useMemo(() => {
+  const { groupedOrders, scheduledOrders } = useMemo(() => {
     const nextGroups: Record<KitchenColumnKey, Order[]> = {
       new: [],
       preparing: [],
       ready: [],
     };
+    const scheduled: Order[] = [];
 
     for (const order of orders) {
       if (!isVisibleKitchenStatus(order.status)) {
         continue;
       }
 
+      // Hold paid orders with a future target_serve_time in the
+      // Scheduled section above the columns until they're within
+      // SCHEDULED_PROMOTE_MINUTES — at that point they fall through
+      // to the standard "New" column for urgent action.
+      if (isScheduledOrder(order, nowMs)) {
+        scheduled.push(order);
+        continue;
+      }
+
       nextGroups[getKitchenColumn(order.status)].push(order);
     }
 
-    return nextGroups;
-  }, [orders]);
+    return { groupedOrders: nextGroups, scheduledOrders: scheduled };
+  }, [orders, nowMs]);
 
   const advanceOrder = useCallback(async (order: Order) => {
     if (!isVisibleKitchenStatus(order.status)) {
@@ -692,6 +716,42 @@ function KitchenBoard({
           </p>
         )}
       </header>
+
+      {/* Scheduled orders strip — paid orders with target_serve_time
+          more than SCHEDULED_PROMOTE_MINUTES out. Hidden when empty so
+          the standard 3-column layout dominates the screen for the
+          common all-ASAP case. Promotes to the New column automatically
+          on the next 60s tick once inside the threshold. */}
+      {scheduledOrders.length > 0 && (
+        <section className="border-b border-line bg-rail">
+          <div className="flex items-center gap-2 border-b border-line px-4 py-2">
+            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-accent-purple">
+              📅 Scheduled
+            </span>
+            <span className="rounded-full border border-line bg-card px-2 py-0.5 font-mono text-[11px] text-fg-dim">
+              {scheduledOrders.length}
+            </span>
+          </div>
+          <div className="flex gap-2.5 overflow-x-auto p-3">
+            {scheduledOrders.map((order) => (
+              <div key={order.id} className="w-[280px] shrink-0">
+                <OrderCard
+                  isUpdating={mutatingIds.includes(order.id)}
+                  items={itemsByOrder[order.id] ?? []}
+                  order={order}
+                  onAdvance={advanceOrder}
+                  onSelect={(selected) => markOrderSeen(selected.id)}
+                  unseen={unseenPaidOrderIds.includes(order.id)}
+                  brandPrimary={brandPrimary}
+                  brandPrimaryTint20={brandPrimaryTint20}
+                  brandPrimaryTint10={brandPrimaryTint10}
+                  brandPrimaryTint08={brandPrimaryTint08}
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="grid flex-1 gap-px bg-line grid-cols-1 min-[601px]:grid-cols-2 min-[901px]:grid-cols-3">
         {COLUMNS.map((column) => {
@@ -962,6 +1022,31 @@ function OrderCard({
         </div>
       </div>
 
+      {/* Dine-in / pre-order metadata strip (#149). Renders only when
+          any of the three columns are set. Order: target_serve_time
+          (operational priority — when to start), table_number (where
+          to send food), arrived (pacing context). All three can fire
+          on the same card. */}
+      {(order.target_serve_time || order.table_number || order.dine_in_arrive_at) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-line bg-shell/40 px-3.5 py-1.5 pl-[18px] font-mono text-[11px] tracking-wide text-fg-muted">
+          {order.target_serve_time && (
+            <span className="text-accent-purple">
+              📅 Serve at {formatPickupTime(order.target_serve_time)} ({formatCountdown(order.target_serve_time)})
+            </span>
+          )}
+          {order.table_number && (
+            <span className="text-fg">
+              🪑 Table {order.table_number}
+            </span>
+          )}
+          {order.dine_in_arrive_at && (
+            <span className="text-accent-green">
+              ✓ Arrived {formatRelativeAgo(order.dine_in_arrive_at)}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Alcohol indicator (any line item with is_alcohol=true).
           Compliance-critical: someone in the hand-off chain has to check
           ID. The "WHERE" branches on fulfillment — pickup orders, the
@@ -1191,6 +1276,39 @@ function formatPickupTime(iso: string) {
     minute: '2-digit',
     hour12: true,
   }).format(new Date(iso));
+}
+
+/**
+ * Compact countdown for the Scheduled section + per-card serve time:
+ * "in 2h 14m" / "in 25m" / "now". Negative deltas (target already
+ * passed) render as "now" — the order has been promoted to the New
+ * column so a stale "in -3m" never shows; the helper still defends.
+ */
+function formatCountdown(targetIso: string): string {
+  const deltaMs = Date.parse(targetIso) - Date.now();
+  if (Number.isNaN(deltaMs) || deltaMs <= 0) return 'now';
+  const totalMinutes = Math.round(deltaMs / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours === 0) return `in ${minutes}m`;
+  if (minutes === 0) return `in ${hours}h`;
+  return `in ${hours}h ${minutes}m`;
+}
+
+/**
+ * "14m ago" / "1h 5m ago" — relative-past for dine_in_arrive_at.
+ * Future timestamps render as "just now" defensively.
+ */
+function formatRelativeAgo(iso: string): string {
+  const deltaMs = Date.now() - Date.parse(iso);
+  if (Number.isNaN(deltaMs) || deltaMs <= 0) return 'just now';
+  const totalMinutes = Math.round(deltaMs / 60_000);
+  if (totalMinutes < 1) return 'just now';
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours === 0) return `${minutes}m ago`;
+  if (minutes === 0) return `${hours}h ago`;
+  return `${hours}h ${minutes}m ago`;
 }
 
 function formatSource(source: string): string {
