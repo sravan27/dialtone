@@ -106,6 +106,30 @@ describe('vapi_call_start', () => {
   const callId = uniqueCallId('start');
   afterEach(async () => cleanupCall(callId));
 
+  // #181 — the seed now ships Sui's KB sources as `index_status='pending'`
+  // so the admin Knowledge Base page shows an honest "needs reindex"
+  // state. The voice prompt's `knowledge_base_enabled` gate is computed
+  // from "any source with is_active=true AND index_status='ready'" —
+  // when all are pending, the gate is FALSE and `lookup_knowledge` is
+  // dropped from the tool catalog. The shape assertion below expects
+  // the post-reindex catalog (gate=TRUE), so flip the seeded sources
+  // to 'ready' here. We don't need actual chunks for this test —
+  // only the gate's status check matters. Restored in afterAll so
+  // subsequent test runs see seed state.
+  beforeAll(async () => {
+    await serviceClient
+      .from('knowledge_sources')
+      .update({ index_status: 'ready' })
+      .eq('restaurant_id', SUIS_SUSHI_ID);
+  });
+  afterAll(async () => {
+    // Don't restore to 'pending' across the whole table — other test
+    // suites (knowledge.test.ts) reindex sources to 'ready' as part of
+    // their own beforeAll, so leaving them 'ready' here matches that
+    // post-reindex invariant. The seed reset on next `db reset` puts
+    // them back to 'pending' for fresh local development.
+  });
+
   it('returns Vapi assistant-request response shape for Sui\'s Sushi', async () => {
     const { status, json } = await callFn<{
       assistant: {

@@ -422,11 +422,16 @@ VALUES (
 
 -- =====================================================================
 -- KNOWLEDGE BASE — Sui's Sushi
--- Sources are seeded with `index_status='ready'` (no chunks yet) so the
--- voice prompt's `knowledge_base_enabled` flag is true at call start.
--- The integration test suite reindexes them via the knowledge_reindex
--- Edge Function in beforeAll to populate knowledge_chunks before
--- retrieval assertions. Fixed UUIDs let tests reference rows by ID.
+-- Sources are seeded with `index_status='pending'` because no chunks
+-- exist for them at seed time. The admin UI then honestly shows
+-- "pending — needs reindex" rather than the misleading "ready / 0
+-- chunks" state (#181). The voice prompt's `knowledge_base_enabled`
+-- gate goes false until at least one source has been reindexed.
+-- The integration test suite reindexes them via the `knowledge_reindex`
+-- Edge Function in `beforeAll` — the embedder produces chunks AND
+-- flips `index_status='ready'`, so retrieval assertions run against
+-- the same post-reindex state operators see in production after they
+-- click the Reindex button. Fixed UUIDs let tests reference rows by ID.
 -- =====================================================================
 INSERT INTO knowledge_sources (id, restaurant_id, title, category, body, is_active, index_status)
 VALUES
@@ -437,7 +442,7 @@ VALUES
     'dietary',
     'We offer gluten-free options on request — most rolls can be prepared with gluten-free soy sauce. The salmon is gluten-free and dairy-free. Our salmon is prepared on a shared grill, so we cannot guarantee zero cross-contact for severe allergies. Vegetarian and vegan rolls are available; the cucumber roll and avocado roll are vegan. If you have a severe nut, shellfish, or gluten allergy, please tell our team in person before ordering — we can prepare items in a separate area when given advance notice.',
     true,
-    'ready'
+    'pending'
   ),
   (
     'd1000000-0000-0000-0000-000000000002',
@@ -446,7 +451,7 @@ VALUES
     'parking',
     'We offer free street parking on Clark Street directly in front of the restaurant. There is also a paid parking garage half a block north on Clark — about a two-minute walk. The CTA Brown Line stops at Chicago Avenue, three blocks east. We do not have a private lot. Bike racks are available at the corner.',
     true,
-    'ready'
+    'pending'
   ),
   (
     'd1000000-0000-0000-0000-000000000003',
@@ -455,7 +460,7 @@ VALUES
     'faq',
     'Yes, we have a kids menu. Popular options for younger guests include the chicken teriyaki bowl and the cucumber roll. Both are mild, kid-friendly, and modestly priced.',
     true,
-    'ready'
+    'pending'
   ),
   (
     'd1000000-0000-0000-0000-000000000005',
@@ -464,7 +469,7 @@ VALUES
     'faq',
     'We accept all major credit cards, Apple Pay, and Google Pay. We do not accept personal checks. Tipping is welcome but not required for pickup orders.',
     true,
-    'ready'
+    'pending'
   ),
   (
     'd1000000-0000-0000-0000-000000000006',
@@ -473,7 +478,7 @@ VALUES
     'faq',
     'We are closed on Mondays. We are open Tuesday through Sunday. Walk-ins are welcome at the bar. We recommend reservations for parties of four or more on Friday and Saturday evenings. Our wifi password is printed on the table cards in each booth.',
     true,
-    'ready'
+    'pending'
   ),
   (
     'd1000000-0000-0000-0000-000000000004',
