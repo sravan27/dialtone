@@ -24,7 +24,7 @@ import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_s
 import { loadCallState } from '../_shared/call-state.ts';
 import { optionalEnv } from '../_shared/env.ts';
 import {
-  formatSpokenTime,
+  formatSpokenPickup,
   validateTargetServeTime,
   type OperatingHoursRow,
 } from '../_shared/serve-window.ts';
@@ -260,7 +260,21 @@ Deno.serve(async (req) => {
       optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
     const paymentLinkUrl = `${publicBaseUrl}/p/${orderRow.payment_short_code}`;
 
-    const readback = readbackText(state.cart, args.fulfillment, totals);
+    // Pre-format the spoken target_serve_time once — used by both
+    // the readback (so the caller hears immediate acknowledgment of
+    // the time during cart confirmation) and the wait-time text
+    // (after SMS consent). Without including it in the readback the
+    // caller hears "for pickup, total comes to $7. Sound good?" with
+    // no audible signal that 8 PM was registered — bit live during
+    // #175 staging smoke ("the agent isn't acknowledging the
+    // pickup time"). Day-aware formatter so cross-day pre-orders
+    // read as "1:00 PM tomorrow" / "1:00 PM on Wednesday" — ambiguous
+    // "1:00 PM" alone bit again ("agent should state 1 PM tomorrow").
+    const targetSpoken = args.target_serve_time
+      ? formatSpokenPickup(new Date(args.target_serve_time), nowDate, restaurantTz)
+      : undefined;
+
+    const readback = readbackText(state.cart, args.fulfillment, totals, targetSpoken);
     // The readback (order + total) is spoken before payment-consent;
     // the wait-time line is reserved for AFTER the caller agrees to
     // receive the SMS payment link. Splitting these two into separate
@@ -274,9 +288,8 @@ Deno.serve(async (req) => {
     // agent still said "ready in 20 minutes").
     let waitTimeText: string;
     let waitMinutesForResponse: number;
-    if (args.target_serve_time) {
+    if (args.target_serve_time && targetSpoken) {
       const targetDate = new Date(args.target_serve_time);
-      const targetSpoken = formatSpokenTime(targetDate, restaurantTz);
       waitTimeText = `Your order will be ready by ${targetSpoken}.`;
       waitMinutesForResponse = Math.max(
         0,

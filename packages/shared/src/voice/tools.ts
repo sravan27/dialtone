@@ -103,6 +103,11 @@ const finalizeOrder: ToolSchema = {
         description:
           'Optional E.164 phone number to send the SMS payment link to. Pass ONLY if the caller corrected the auto-detected caller ID; otherwise omit and the order will text the caller ID.',
       },
+      target_serve_time: {
+        type: 'string',
+        description:
+          "Optional ISO 8601 datetime with timezone offset (e.g. '2026-05-15T13:00:00-05:00') for a scheduled pickup or pre-order — pass when the caller explicitly mentioned a time ('have it ready for 7', 'I have a reservation at 8'). Omit for ASAP. If the caller said a time without a date qualifier, interpret as the next occurrence of that time. Server validates against today's hours; on validation_error speak the message field verbatim.",
+      },
       delivery_address: {
         type: 'object',
         description: "Required if fulfillment is 'delivery'.",
@@ -118,6 +123,23 @@ const finalizeOrder: ToolSchema = {
       },
     },
     required: ['fulfillment', 'customer_name'],
+  },
+};
+
+const updatePickupTime: ToolSchema = {
+  name: 'update_pickup_time',
+  description:
+    "Update the pickup time on a finalized order. Call when the caller corrects the pickup time AFTER hearing the readback ('actually make it 2 PM', 'no, today instead of tomorrow'). Re-validates the new time and returns updated readback / wait_time_text. Only call after finalize_order has run; if there's no order yet, this returns a validation_error you should ignore (the agent should be calling finalize_order first).",
+  parameters: {
+    type: 'object',
+    properties: {
+      target_serve_time: {
+        type: 'string',
+        description:
+          "New pickup time as ISO 8601 with timezone offset (e.g. '2026-05-14T14:00:00-05:00'). Same format as finalize_order's target_serve_time.",
+      },
+    },
+    required: ['target_serve_time'],
   },
 };
 
@@ -290,6 +312,7 @@ export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
     removeLastItem,
     getCartState,
     finalizeOrder,
+    updatePickupTime,
     sendPaymentLink,
     cancelOrder,
   ];
@@ -309,6 +332,7 @@ export const ORDERING_TOOLS: readonly ToolSchema[] = [
   removeLastItem,
   getCartState,
   finalizeOrder,
+  updatePickupTime,
   sendPaymentLink,
   cancelOrder,
   endCall,

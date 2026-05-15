@@ -89,7 +89,8 @@ export function computeValidServeWindow(
   };
 }
 
-/** "2:25 PM" in the restaurant's local wall clock. */
+/** "2:25 PM" in the restaurant's local wall clock — time only. Used
+ *  for validation-error messages where the day is implicit (today). */
 export function formatSpokenTime(date: Date, tz: string): string {
   return new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
@@ -97,6 +98,46 @@ export function formatSpokenTime(date: Date, tz: string): string {
     minute: '2-digit',
     hour12: true,
   }).format(date);
+}
+
+/**
+ * Day-aware spoken pickup time. Used in cart readback + wait_time_text
+ * where the caller could have specified a future-day pickup and needs
+ * to hear an unambiguous confirmation ("at 1:00 PM" alone is
+ * ambiguous when the call is in the evening — today or tomorrow?).
+ *
+ *   Same day:        "1:00 PM"
+ *   Tomorrow:        "1:00 PM tomorrow"
+ *   2-6 days out:    "1:00 PM on Wednesday"
+ *   7+ days out:     "1:00 PM on May 21"
+ *
+ * Today's case omits the day prefix so the most common path stays
+ * concise — adding "today" feels stilted in normal conversation.
+ */
+export function formatSpokenPickup(target: Date, now: Date, tz: string): string {
+  const time = formatSpokenTime(target, tz);
+  const targetDay = formatLocalDay(target, tz);
+  const todayDay = formatLocalDay(now, tz);
+  if (targetDay === todayDay) return time;
+
+  const tomorrow = formatLocalDay(new Date(now.getTime() + 24 * 60 * 60 * 1000), tz);
+  if (targetDay === tomorrow) return `${time} tomorrow`;
+
+  const dayDiffMs = Date.parse(`${targetDay}T00:00:00Z`) - Date.parse(`${todayDay}T00:00:00Z`);
+  const daysOut = Math.round(dayDiffMs / (24 * 60 * 60 * 1000));
+
+  if (daysOut >= 2 && daysOut <= 6) {
+    const weekday = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long' }).format(target);
+    return `${time} on ${weekday}`;
+  }
+
+  // 7+ days: full date + month for clarity beyond a week
+  const monthDay = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    month: 'long',
+    day: 'numeric',
+  }).format(target);
+  return `${time} on ${monthDay}`;
 }
 
 /** "YYYY-MM-DD" in the restaurant's wall-clock day. Used to detect

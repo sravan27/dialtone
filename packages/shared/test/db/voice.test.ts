@@ -148,6 +148,7 @@ describe('vapi_call_start', () => {
       'remove_last_item',
       'get_cart_state',
       'finalize_order',
+      'update_pickup_time',
       'send_payment_link',
       'cancel_order',
       'check_availability',

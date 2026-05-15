@@ -662,6 +662,8 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
                 ? 'vapi_get_cart_state'
                 : name === 'finalize_order'
                   ? 'vapi_finalize_order'
+                  : name === 'update_pickup_time'
+                    ? 'vapi_update_pickup_time'
                   : name === 'send_payment_link'
                     ? 'vapi_send_payment_link'
                   : name === 'cancel_order'

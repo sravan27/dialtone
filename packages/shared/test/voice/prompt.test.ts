@@ -229,6 +229,12 @@ describe('renderPrompt — branching sections', () => {
     // 1:20 PM (also past). Server now anchors the recovery copy.
     expect(rendered).toContain('VERBATIM');
     expect(rendered).toContain('LLM time arithmetic is unreliable');
+    // #176 — caller-correctable pickup time after readback. Agent
+    // uses update_pickup_time, NOT another finalize_order call,
+    // because the order already exists and re-finalizing would
+    // create a duplicate.
+    expect(rendered).toContain('update_pickup_time');
+    expect(rendered).toContain('Do NOT call finalize');
   });
 
   it('captures customer name and confirms phone number with spoken-form readback', () => {
@@ -390,6 +396,7 @@ describe('selectTools', () => {
       'remove_last_item',
       'get_cart_state',
       'finalize_order',
+      'update_pickup_time',
       'send_payment_link',
       'cancel_order',
       'end_call',
@@ -415,10 +422,12 @@ describe('selectTools', () => {
     // cancel_order flips orders.status to cancelled and the SMS
     // dispatcher checks order status as Gate 1.
     expect(names).toContain('cancel_order');
-    // send_payment_link now sits directly after finalize_order for the
-    // consented happy path, then cancel_order remains adjacent in the
-    // same post-finalize transition block.
-    expect(names.indexOf('send_payment_link')).toBe(names.indexOf('finalize_order') + 1);
+    // update_pickup_time sits between finalize_order and
+    // send_payment_link — the agent calls it when the caller
+    // corrects the time AFTER the readback. send_payment_link
+    // remains adjacent to update_pickup_time, then cancel_order.
+    expect(names.indexOf('update_pickup_time')).toBe(names.indexOf('finalize_order') + 1);
+    expect(names.indexOf('send_payment_link')).toBe(names.indexOf('update_pickup_time') + 1);
     expect(names.indexOf('cancel_order')).toBe(names.indexOf('send_payment_link') + 1);
   });
 
