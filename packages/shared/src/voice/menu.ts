@@ -90,6 +90,20 @@ export function normalizeMenu(raw: RawMenuData): Menu {
   const optionsByGroup = new Map<string, MenuModifierOption[]>();
   for (const opt of raw.modifier_options) {
     if (!opt.is_available || !opt.is_active) continue;
+    // #166 — drop "None" options before the agent ever sees them.
+    // The voice prompt was reading them aloud ("your options are
+    // none, eel sauce, or ponzu") which is awkward and confusing.
+    // Filtering server-side is more reliable than a prompt rule
+    // (LLM compliance varies and adjacent rules get diluted per
+    // feedback_prompt_rule_dilution.md). The existing cart-readback
+    // filter in cart.ts stays as belt-and-suspenders for any
+    // historical orders that already have "None" persisted.
+    //
+    // Trade-off: an optional group that ONLY has "None" + one real
+    // option becomes a single-option group post-filter. That's
+    // fine — the customer either picks the real option or doesn't
+    // pick anything (empty modifier array = same outcome as "None").
+    if (opt.name.trim().toLowerCase() === 'none') continue;
     const list = optionsByGroup.get(opt.modifier_group_id) ?? [];
     list.push({
       id: opt.id,

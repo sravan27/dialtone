@@ -106,6 +106,26 @@ function buildRaw(): RawMenuData {
         is_active: true,
         sort_order: 1,
       },
+      {
+        id: 'o3',
+        modifier_group_id: 'g1',
+        name: 'None', // #166 — should be dropped, never spoken
+        price_delta_cents: 0,
+        is_default: false,
+        is_available: true,
+        is_active: true,
+        sort_order: 2,
+      },
+      {
+        id: 'o4',
+        modifier_group_id: 'g1',
+        name: 'none', // case-insensitive — also dropped
+        price_delta_cents: 0,
+        is_default: false,
+        is_available: true,
+        is_active: true,
+        sort_order: 3,
+      },
     ],
   };
 }
@@ -139,6 +159,23 @@ describe('normalizeMenu', () => {
     // Sake (is_alcohol=true) is dropped — the agent literally doesn't
     // see it in its tool catalog.
     expect(drinks.items.find((i) => i.name === 'Sake')).toBeUndefined();
+  });
+
+  it('drops "None" modifier options before they reach the agent (#166)', () => {
+    // The voice prompt was reading "None" aloud as a real option
+    // when listing modifier choices ("your options are none, eel
+    // sauce, or ponzu"). Server filters it out so the agent
+    // literally doesn't see it. Case-insensitive — both "None"
+    // and "none" should drop.
+    const menu = normalizeMenu(buildRaw());
+    const edamame = menu.categories
+      .find((c) => c.name === 'Apps')!
+      .items.find((i) => i.name === 'Edamame')!;
+    const optionNames = edamame.modifier_groups[0]?.options.map((o) => o.name) ?? [];
+    expect(optionNames).not.toContain('None');
+    expect(optionNames).not.toContain('none');
+    // Real options still pass through.
+    expect(optionNames).toContain('Light salt');
   });
 
   it('includes is_alcohol items when alcohol_enabled is true', () => {
