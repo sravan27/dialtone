@@ -125,4 +125,18 @@ export interface PromptContext {
    * embedding inline SSML phoneme tags. Null = LLM picks its own name.
    */
   agent_name: string | null;
+  /**
+   * #183 — spoken-friendly label for when the restaurant will reopen
+   * (e.g. "tomorrow at 11am", "Wednesday at 11am"). Computed from the
+   * full week of operating_hours rows. Null when every day is closed
+   * (rare — permanently closed restaurant). Only consumed by the
+   * closed-state firstMessage; the open-state prompt ignores it.
+   */
+  next_opening_label: string | null;
+  /**
+   * #183 — operator override for the closed-state firstMessage.
+   * Mirrors `voice_agent_greeting` (open-state override). Null = use
+   * the tone-driven default.
+   */
+  voice_agent_closed_greeting: string | null;
 }

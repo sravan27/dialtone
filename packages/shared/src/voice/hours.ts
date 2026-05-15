@@ -129,6 +129,84 @@ export function localDayOfWeek(now: Date, timeZone: string): number {
   return wallClockIn(now, timeZone).dayOfWeek;
 }
 
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export interface NextOpening {
+  /** Spoken-friendly day label: "today", "tomorrow", or weekday name. */
+  day_label: string;
+  /** Spoken-friendly opening time in 12-hour: "11am" or "5:30pm". */
+  time_label: string;
+}
+
+/**
+ * Find the next time the restaurant will be open, given all 7 weekly
+ * hours rows (one per day_of_week) and the current instant.
+ *
+ * Returns:
+ * - "today at 5pm" — restaurant has hours later today and we're before
+ *   open_time on a non-closed day
+ * - "tomorrow at 11am" — next opening is the following day
+ * - "Wednesday at 11am" — 2-6 days out, named weekday
+ * - "next Sunday at 11am" — 7+ days out (rare; means restaurant is
+ *   closed for nearly a week — we still want to give the caller an
+ *   actual answer rather than handwave)
+ * - null — every day in `hoursRows` has `is_closed=true` (rare,
+ *   permanently-closed restaurant). Caller falls back to a generic
+ *   "we'll be back soon" line.
+ *
+ * Walks forward from `now`'s local day, day by day, looking for the
+ * earliest open window we haven't yet passed. Today counts only if
+ * `now` is before today's `open_time` — once we're past it the day is
+ * "in the past" for next-opening purposes (the agent has already
+ * decided the store is closed at `now`, so today's window is either
+ * over or we're inside a closing-already-happened state).
+ */
+export function findNextOpening(
+  hoursRows: readonly OperatingHourRow[],
+  now: Date,
+  timeZone: string,
+): NextOpening | null {
+  if (hoursRows.length === 0) return null;
+  const byDow = new Map<number, OperatingHourRow>();
+  for (const row of hoursRows) byDow.set(row.day_of_week, row);
+
+  const wall = wallClockIn(now, timeZone);
+  const todayDow = wall.dayOfWeek;
+  const minutesNow = wall.hour * 60 + wall.minute;
+
+  for (let offset = 0; offset < 14; offset++) {
+    const dow = (todayDow + offset) % 7;
+    const row = byDow.get(dow);
+    if (!row || row.is_closed) continue;
+
+    const [oh, om] = row.open_time.split(':').map((s) => Number.parseInt(s, 10));
+    const openMinutes = (oh ?? 0) * 60 + (om ?? 0);
+
+    // For offset=0 (today), the open time must still be in the future.
+    // Any other offset means a future day, so the open time always
+    // qualifies. The caller has already established we're closed *now*,
+    // so an open_time in the past on day-zero means today's window is
+    // already done.
+    if (offset === 0 && openMinutes <= minutesNow) continue;
+
+    return {
+      day_label: dayLabel(offset, dow),
+      time_label: toTwelveHour(row.open_time),
+    };
+  }
+
+  return null;
+}
+
+function dayLabel(offset: number, dow: number): string {
+  if (offset === 0) return 'today';
+  if (offset === 1) return 'tomorrow';
+  if (offset >= 2 && offset <= 6) return DAY_NAMES[dow]!;
+  // 7+ days out — clarify with "next" so the caller doesn't think we
+  // mean THIS Sunday in a 6-day-from-now sense.
+  return `next ${DAY_NAMES[dow]}`;
+}
+
 /**
  * "2026-04-19 (Sunday)" in the given IANA timezone. Used as the
  * `current_date` substitution in the Vapi prompt; the agent reads this

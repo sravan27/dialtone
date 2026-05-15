@@ -1165,6 +1165,7 @@ export type Database = {
           tagline: string | null
           timezone: string
           updated_at: string
+          voice_agent_closed_greeting: string | null
           voice_agent_greeting: string | null
           voice_agent_name: string | null
           voice_agent_tone: string
@@ -1188,6 +1189,7 @@ export type Database = {
           tagline?: string | null
           timezone?: string
           updated_at?: string
+          voice_agent_closed_greeting?: string | null
           voice_agent_greeting?: string | null
           voice_agent_name?: string | null
           voice_agent_tone?: string
@@ -1211,6 +1213,7 @@ export type Database = {
           tagline?: string | null
           timezone?: string
           updated_at?: string
+          voice_agent_closed_greeting?: string | null
           voice_agent_greeting?: string | null
           voice_agent_name?: string | null
           voice_agent_tone?: string

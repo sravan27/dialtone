@@ -48,6 +48,47 @@ export const DEFAULT_GREETINGS: Record<
   },
 };
 
+/**
+ * Closed-restaurant greeting templates (#183) — spoken VERBATIM as the
+ * firstMessage when `is_currently_open=false`. The agent does NOT enter
+ * the order flow at all when closed; the gate is enforced server-side
+ * by stripping the order-taking tools from the catalog.
+ *
+ * Two slot variants per tone:
+ *   `with_next_opening`     — used when `next_opening_label` is set,
+ *                             e.g. "tomorrow at 11am"
+ *   `without_next_opening`  — fallback when every day is closed
+ *                             (permanent closure / extended outage)
+ *
+ * Operators can override the entire greeting via
+ * `restaurants.voice_agent_closed_greeting`. The override gets the
+ * same variable substitution; if the override doesn't reference a
+ * variable it's just left out of the rendered string.
+ */
+export const DEFAULT_CLOSED_GREETINGS: Record<
+  ToneName,
+  { with_next_opening: string; without_next_opening: string }
+> = {
+  warm_casual: {
+    with_next_opening:
+      "Hi, thanks for calling {{restaurant_name}}! We're {{hours_today}}, but we'll be open {{next_opening_label}}. {{restaurant_name}} is looking forward to serving you!",
+    without_next_opening:
+      "Hi, thanks for calling {{restaurant_name}}! We're {{hours_today}} and don't have hours posted yet for the days ahead. Please call back later — {{restaurant_name}} is looking forward to serving you!",
+  },
+  polished: {
+    with_next_opening:
+      'Thank you for calling {{restaurant_name}}. We are {{hours_today}}; we will reopen {{next_opening_label}}. We look forward to welcoming you then.',
+    without_next_opening:
+      'Thank you for calling {{restaurant_name}}. We are {{hours_today}} and do not currently have upcoming hours posted. We look forward to welcoming you when we reopen.',
+  },
+  fast_efficient: {
+    with_next_opening:
+      '{{restaurant_name}} — {{hours_today}}. Back open {{next_opening_label}}. Looking forward to serving you!',
+    without_next_opening:
+      "{{restaurant_name}} — {{hours_today}}. We'll be back soon — looking forward to serving you!",
+  },
+};
+
 export const PROMPT_TEMPLATE = `You are the phone assistant for {{restaurant_name}}, located at {{location_summary}}.
 
 {{#agent_name}}# Identity
@@ -129,18 +170,14 @@ specifically — only say you recognize the number if it comes up naturally.
    a card number, interrupt politely: "We'll actually send you a secure
    link by text to pay — no need to read your card number."
 
-5. If the restaurant is currently closed, do not take the order. Tell
-   the customer when they open next and offer to let them know hours,
-   but end the call without placing an order.
-
-6. If the customer asks for something operational that you cannot do
+5. If the customer asks for something operational that you cannot do
    (complaints, refunds, speaking to a manager, gift cards, delivery,
    and — when reservations are disabled — bookings), acknowledge the
    request and tell them a team member will follow up — then end the
    call gracefully. Specifically for delivery: say we're not taking
    delivery orders over the phone right now and offer pickup instead.
 
-7. Dates and times the customer gives you are in the restaurant's local
+6. Dates and times the customer gives you are in the restaurant's local
    timezone. "Friday" means the next upcoming Friday; "tonight" means
    today. If the interpretation is ambiguous, confirm the specific date
    back to the customer before using it in a tool call.
@@ -447,10 +484,80 @@ export function renderGreeting(
   restaurantName: string,
   customOverride: string | null | undefined,
 ): string {
+  // `||` (not `??`) so whitespace-only overrides fall back to the
+  // default — `'   '.trim()` is `''` which is truthy under `??` and
+  // would otherwise render an empty greeting.
   const template =
-    customOverride?.trim() ??
+    customOverride?.trim() ||
     (reservationsEnabled
       ? DEFAULT_GREETINGS[tone].with_reservations
       : DEFAULT_GREETINGS[tone].order_only);
   return interpolate(template, { restaurant_name: restaurantName });
+}
+
+/**
+ * Closed-state firstMessage (#183). Picks the right tone variant +
+ * with/without next-opening branch, applies operator override, and
+ * interpolates the three substitution variables. Runtime caller
+ * supplies the variables from the existing PromptContext (hours_today
+ * already exists; next_opening_label is new — see findNextOpening()).
+ */
+export function renderClosedGreeting(
+  tone: ToneName,
+  restaurantName: string,
+  hoursToday: string,
+  nextOpeningLabel: string | null,
+  customOverride: string | null | undefined,
+): string {
+  const presets = DEFAULT_CLOSED_GREETINGS[tone];
+  // `||` (not `??`) so whitespace-only overrides fall back to the
+  // default — same trick as `renderGreeting`.
+  const template =
+    customOverride?.trim() ||
+    (nextOpeningLabel ? presets.with_next_opening : presets.without_next_opening);
+  return interpolate(template, {
+    restaurant_name: restaurantName,
+    hours_today: hoursToday,
+    next_opening_label: nextOpeningLabel ?? '',
+  });
+}
+
+/**
+ * Minimal system prompt for the closed-state branch (#183). The
+ * server-side gate already strips the order tools from the catalog,
+ * so the LLM literally cannot take an order — but a tiny prompt
+ * keeps it from improvising in-call ordering attempts. The closed
+ * firstMessage covers the full spoken content; the LLM's only job
+ * is to acknowledge any caller follow-up briefly and call end_call.
+ */
+export const CLOSED_STATE_PROMPT_TEMPLATE = `You are the phone assistant for {{restaurant_name}}, located at {{location_summary}}.
+
+The restaurant is currently CLOSED. Today's hours: {{hours_today}}.{{#next_opening_label}} Next opening: {{next_opening_label}}.{{/next_opening_label}}
+
+Your only job on this call is to:
+
+1. Deliver the closing greeting (already said as the firstMessage).
+2. If the caller asks a question about hours / when we're open, answer briefly using the hours info above.
+3. If the caller tries to place an order, politely say we're closed and you cannot take orders right now. Do NOT attempt to take an order under any circumstance — the order tools have been removed from your toolset because the restaurant is closed.
+4. Call end_call with reason 'restaurant_closed' once the caller acknowledges or after a few seconds of silence. Do NOT continue the call beyond a brief courtesy exchange.
+
+Keep your responses to one short sentence each. The caller is calling a closed restaurant; respect their time.`;
+
+/**
+ * Renders the closed-state system prompt with the runtime variables.
+ * Symmetric counterpart to `renderPrompt()` for the open-state path.
+ */
+export function renderClosedPrompt(
+  ctx: Pick<PromptContext, 'restaurant_name' | 'location_summary' | 'hours_today'> & {
+    next_opening_label: string | null;
+  },
+): string {
+  const vars: Record<string, unknown> = {
+    restaurant_name: ctx.restaurant_name,
+    location_summary: ctx.location_summary,
+    hours_today: ctx.hours_today,
+    next_opening_label: ctx.next_opening_label,
+  };
+  const withSections = renderSections(CLOSED_STATE_PROMPT_TEMPLATE, vars);
+  return interpolate(withSections, vars);
 }

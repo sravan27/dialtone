@@ -106,28 +106,74 @@ describe('vapi_call_start', () => {
   const callId = uniqueCallId('start');
   afterEach(async () => cleanupCall(callId));
 
-  // #181 — the seed now ships Sui's KB sources as `index_status='pending'`
-  // so the admin Knowledge Base page shows an honest "needs reindex"
-  // state. The voice prompt's `knowledge_base_enabled` gate is computed
-  // from "any source with is_active=true AND index_status='ready'" —
-  // when all are pending, the gate is FALSE and `lookup_knowledge` is
-  // dropped from the tool catalog. The shape assertion below expects
-  // the post-reindex catalog (gate=TRUE), so flip the seeded sources
-  // to 'ready' here. We don't need actual chunks for this test —
-  // only the gate's status check matters. Restored in afterAll so
-  // subsequent test runs see seed state.
+  // The shape assertion below expects the OPEN-state catalog (13 tools
+  // including order tools + reservations + KB). Two pieces have to be
+  // forced into the assertion-expected state, both as of recent PRs:
+  //
+  // 1. #183 introduces a closed-restaurant gate that returns a stripped
+  //    5-tool catalog when Sui's is closed at call time. CI runs at all
+  //    hours of the day — when it lands outside Sui's seeded
+  //    11am-9:30pm Chicago window, the gate kicks in and drops the
+  //    order tools.
+  // 2. #181 ships Sui's seeded KB sources as `index_status='pending'`
+  //    (honest admin UI state). The `knowledge_base_enabled` gate
+  //    requires >=1 source with status='ready', so the seeded state
+  //    drops `lookup_knowledge` from the catalog.
+  //
+  // Force both into the assertion-expected state in beforeAll:
+  // - Sui's hours: snapshot all 7 weekly rows, set every day to
+  //   00:00-23:59:59 with is_closed=false. afterAll restores from snapshot.
+  // - Sui's KB: flip all sources to index_status='ready'. NOT restored
+  //   in afterAll — knowledge.test.ts expects the post-reindex 'ready'
+  //   state and seed reset on next `db reset` puts them back to
+  //   'pending' for fresh local development.
+  type HoursSnapshot = {
+    day_of_week: number;
+    open_time: string;
+    close_time: string;
+    is_closed: boolean;
+  };
+  let hoursSnapshot: HoursSnapshot[] = [];
+
   beforeAll(async () => {
+    // Snapshot first so afterAll can restore exactly.
+    const { data } = await serviceClient
+      .from('operating_hours')
+      .select('day_of_week, open_time, close_time, is_closed')
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+    hoursSnapshot = (data as HoursSnapshot[]) ?? [];
+    // Wide-open daily window — 00:00-23:59:59 covers any wall clock.
+    await serviceClient
+      .from('operating_hours')
+      .update({
+        open_time: '00:00:00',
+        close_time: '23:59:59',
+        is_closed: false,
+      })
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+
+    // KB sources → 'ready' so the gate flips on. Only the status
+    // check matters for the catalog-shape assertion; chunks not needed.
     await serviceClient
       .from('knowledge_sources')
       .update({ index_status: 'ready' })
       .eq('restaurant_id', SUIS_SUSHI_ID);
   });
+
   afterAll(async () => {
-    // Don't restore to 'pending' across the whole table — other test
-    // suites (knowledge.test.ts) reindex sources to 'ready' as part of
-    // their own beforeAll, so leaving them 'ready' here matches that
-    // post-reindex invariant. The seed reset on next `db reset` puts
-    // them back to 'pending' for fresh local development.
+    if (hoursSnapshot.length === 0) return;
+    for (const row of hoursSnapshot) {
+      await serviceClient
+        .from('operating_hours')
+        .update({
+          open_time: row.open_time,
+          close_time: row.close_time,
+          is_closed: row.is_closed,
+        })
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+        .eq('day_of_week', row.day_of_week);
+    }
+    hoursSnapshot = [];
   });
 
   it('returns Vapi assistant-request response shape for Sui\'s Sushi', async () => {
@@ -210,6 +256,126 @@ describe('vapi_call_start', () => {
     });
     expect(status).toBe(404);
     expect(json.status).toBe('not_found');
+  });
+
+  describe('closed-restaurant gate (#183)', () => {
+    // Closed-state tests temporarily flip Sui's operating hours so the
+    // call lands on the closed branch deterministically. Restored in
+    // afterEach so subsequent open-path tests still see the seed shape.
+    // Captures + restores the FULL set of 7 hours rows because the
+    // closed branch consults all of them via findNextOpening().
+    type HoursRow = {
+      day_of_week: number;
+      open_time: string;
+      close_time: string;
+      is_closed: boolean;
+    };
+    let originalHours: HoursRow[] = [];
+
+    const closeTodayUntilTomorrowOpen = async (): Promise<void> => {
+      // Snapshot first so afterEach can restore.
+      const { data: rows } = await serviceClient
+        .from('operating_hours')
+        .select('day_of_week, open_time, close_time, is_closed')
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+      originalHours = (rows as HoursRow[]) ?? [];
+      // Force every day closed for the closed-greeting "no next opening"
+      // case is overkill; the more interesting case is "today closed,
+      // tomorrow open" which exercises the next_opening_label branch.
+      // Mark Sui's CLOSED for today's day_of_week only.
+      // Use UTC date to stay aligned with the function's wall-clock
+      // computation in 'America/Chicago' — close to the same dow most
+      // of the time; if the test runs near midnight it might pick the
+      // wrong row, but tests run serially in CI so the window is small.
+      const todayDow = new Date().getUTCDay();
+      // Try Chicago tz dow first; fall back to UTC if Intl unavailable.
+      const chicagoDow = new Date().toLocaleString('en-US', {
+        timeZone: 'America/Chicago',
+        weekday: 'short',
+      });
+      const dowMap: Record<string, number> = {
+        Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+      };
+      const dow = dowMap[chicagoDow] ?? todayDow;
+      await serviceClient
+        .from('operating_hours')
+        .update({ is_closed: true })
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+        .eq('day_of_week', dow);
+    };
+
+    afterEach(async () => {
+      if (originalHours.length === 0) return;
+      // Restore each row individually — upsert isn't available on this
+      // table (no unique constraint by day_of_week alone in some
+      // schemas); explicit UPDATE per dow is safest.
+      for (const row of originalHours) {
+        await serviceClient
+          .from('operating_hours')
+          .update({
+            open_time: row.open_time,
+            close_time: row.close_time,
+            is_closed: row.is_closed,
+          })
+          .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+          .eq('day_of_week', row.day_of_week);
+      }
+      originalHours = [];
+    });
+
+    it('returns the closed greeting + stripped tool catalog when restaurant is closed', async () => {
+      await closeTodayUntilTomorrowOpen();
+      const closedCallId = uniqueCallId('start-closed');
+      const { status, json } = await callFn<{
+        assistant: {
+          firstMessage: string;
+          model: {
+            messages: Array<{ role: string; content: string }>;
+            tools: Array<{ function: { name: string } }>;
+          };
+        };
+      }>('vapi_call_start', {
+        message: {
+          type: 'assistant-request',
+          call: {
+            id: closedCallId,
+            customer: { number: '+15555550001' },
+            phoneNumber: { number: SUIS_DESTINATION },
+          },
+        },
+      });
+
+      try {
+        expect(status).toBe(200);
+        // Closed firstMessage: includes restaurant name + warm closing
+        // phrase, NEVER invites the caller into the order flow.
+        expect(json.assistant.firstMessage).toContain("Sui's Sushi");
+        expect(json.assistant.firstMessage).toContain('looking forward to serving you');
+        expect(json.assistant.firstMessage).not.toContain('what would you like to order');
+        expect(json.assistant.firstMessage).not.toContain('place an order');
+
+        // Closed system prompt: explicit "do not take an order" rule.
+        const systemContent = json.assistant.model.messages[0]?.content ?? '';
+        expect(systemContent).toContain('CLOSED');
+        expect(systemContent).toContain('Do NOT attempt to take an order');
+
+        // Tool catalog: ALL order-taking tools stripped. Reservations
+        // + lookup_knowledge stay because Sui's seed has both enabled.
+        const toolNames = json.assistant.model.tools.map((t) => t.function.name);
+        expect(toolNames).not.toContain('get_menu');
+        expect(toolNames).not.toContain('add_item_to_order');
+        expect(toolNames).not.toContain('finalize_order');
+        expect(toolNames).not.toContain('send_payment_link');
+        expect(toolNames).not.toContain('cancel_order');
+        // Reservation tools + KB stay (legitimate during closed hours).
+        expect(toolNames).toContain('check_availability');
+        expect(toolNames).toContain('lookup_knowledge');
+        // end_call is always last.
+        expect(toolNames[toolNames.length - 1]).toBe('end_call');
+      } finally {
+        await cleanupCall(closedCallId);
+      }
+    });
   });
 
   it('inserts a voice_calls row keyed by vapi_call_id', async () => {

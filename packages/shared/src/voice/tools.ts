@@ -282,25 +282,45 @@ const lookupKnowledge: ToolSchema = {
 export interface ToolAvailabilityFlags {
   reservations_enabled: boolean;
   knowledge_base_enabled: boolean;
+  /**
+   * #183 — when `true`, ALL order-taking tools (get_menu,
+   * add_item_to_order, remove_last_item, get_cart_state,
+   * finalize_order, update_pickup_time, send_payment_link,
+   * cancel_order) are stripped from the catalog. The agent
+   * literally cannot take an order on a closed-restaurant call.
+   *
+   * Reservation tools (check_availability, create_reservation,
+   * cancel_reservation) and the knowledge tool (lookup_knowledge)
+   * remain available when their respective flags are set —
+   * booking ahead and answering "what time do you open?" are
+   * legitimate things to do during closed hours.
+   *
+   * Only `end_call` is unconditional.
+   */
+  closed?: boolean;
 }
 
 /**
  * The tool list handed to Vapi at call start. Reservation tools are gated
  * behind `reservations_enabled`; the knowledge tool is gated behind
  * `knowledge_base_enabled` (true when at least one active+ready
- * knowledge_sources row exists for the restaurant).
+ * knowledge_sources row exists for the restaurant). When `closed=true`,
+ * order-taking tools are dropped entirely.
  */
 export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
-  const tools: ToolSchema[] = [
-    getMenu,
-    addItemToOrder,
-    removeLastItem,
-    getCartState,
-    finalizeOrder,
-    updatePickupTime,
-    sendPaymentLink,
-    cancelOrder,
-  ];
+  const tools: ToolSchema[] = [];
+  if (!flags.closed) {
+    tools.push(
+      getMenu,
+      addItemToOrder,
+      removeLastItem,
+      getCartState,
+      finalizeOrder,
+      updatePickupTime,
+      sendPaymentLink,
+      cancelOrder,
+    );
+  }
   if (flags.reservations_enabled) {
     tools.push(checkAvailability, createReservation, cancelReservation);
   }

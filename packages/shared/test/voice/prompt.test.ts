@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  DEFAULT_CLOSED_GREETINGS,
   DEFAULT_GREETINGS,
   TONE_GUIDANCE,
+  renderClosedGreeting,
+  renderClosedPrompt,
   renderGreeting,
   renderPrompt,
 } from '../../src/voice/prompt';
@@ -32,6 +35,8 @@ function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
     knowledge_base_enabled: false,
     knowledge_categories: '',
     agent_name: null,
+    next_opening_label: null,
+    voice_agent_closed_greeting: null,
     ...overrides,
   };
 }
@@ -472,5 +477,190 @@ describe('selectTools', () => {
       (t) => t.name,
     );
     expect(names).not.toContain('lookup_knowledge');
+  });
+
+  describe('closed-state mode (#183)', () => {
+    it('strips ALL order-taking tools when closed=true', () => {
+      const names = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: false,
+        closed: true,
+      }).map((t) => t.name);
+      // Only end_call survives — the agent literally cannot take an
+      // order on a closed-restaurant call.
+      expect(names).toEqual(['end_call']);
+      expect(names).not.toContain('get_menu');
+      expect(names).not.toContain('add_item_to_order');
+      expect(names).not.toContain('finalize_order');
+    });
+
+    it('keeps reservation tools when closed but reservations_enabled', () => {
+      const names = selectTools({
+        reservations_enabled: true,
+        knowledge_base_enabled: false,
+        closed: true,
+      }).map((t) => t.name);
+      // Booking ahead during closed hours is legitimate.
+      expect(names).toEqual(['check_availability', 'create_reservation', 'cancel_reservation', 'end_call']);
+    });
+
+    it('keeps lookup_knowledge when closed but knowledge_base_enabled', () => {
+      const names = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: true,
+        closed: true,
+      }).map((t) => t.name);
+      // "What time do you open?" is exactly what KB lookup is for.
+      expect(names).toEqual(['lookup_knowledge', 'end_call']);
+    });
+
+    it('keeps reservations + KB but never order tools when closed', () => {
+      const names = selectTools({
+        reservations_enabled: true,
+        knowledge_base_enabled: true,
+        closed: true,
+      }).map((t) => t.name);
+      expect(names).toEqual([
+        'check_availability',
+        'create_reservation',
+        'cancel_reservation',
+        'lookup_knowledge',
+        'end_call',
+      ]);
+      expect(names).not.toContain('get_menu');
+    });
+
+    it('falls back to open-mode tools when closed flag omitted', () => {
+      // Defensive: callers that don't pass `closed` get the open
+      // catalog. Default behavior unchanged from pre-#183.
+      const namesWithoutFlag = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: false,
+      }).map((t) => t.name);
+      expect(namesWithoutFlag).toContain('get_menu');
+      expect(namesWithoutFlag).toContain('finalize_order');
+    });
+  });
+});
+
+// ===========================================================================
+// Closed-restaurant gate (#183)
+// ===========================================================================
+
+describe('renderClosedGreeting (#183)', () => {
+  it('renders the with_next_opening variant when next_opening_label is set', () => {
+    const g = renderClosedGreeting(
+      'warm_casual',
+      "Sui's Sushi",
+      'closed today',
+      'tomorrow at 11am',
+      null,
+    );
+    expect(g).toContain("Sui's Sushi");
+    expect(g).toContain('closed today');
+    expect(g).toContain('tomorrow at 11am');
+    expect(g).toContain('looking forward to serving you');
+  });
+
+  it('renders the without_next_opening variant when next_opening_label is null', () => {
+    const g = renderClosedGreeting(
+      'warm_casual',
+      "Sui's Sushi",
+      'closed today',
+      null,
+      null,
+    );
+    // No "tomorrow at" / "open at" phrasing — the without_next_opening
+    // branch handles the permanently-closed case gracefully.
+    expect(g).toContain("Sui's Sushi");
+    expect(g).toContain('closed today');
+    expect(g).not.toMatch(/\{\{[^}]+\}\}/); // no unresolved tags
+  });
+
+  it('switches templates per tone preset', () => {
+    const warm = renderClosedGreeting('warm_casual', 'X', 'closed today', 'tomorrow at 11am', null);
+    const polished = renderClosedGreeting('polished', 'X', 'closed today', 'tomorrow at 11am', null);
+    const fast = renderClosedGreeting('fast_efficient', 'X', 'closed today', 'tomorrow at 11am', null);
+    // Each preset has distinctive phrasing — warm uses "thanks for
+    // calling", polished uses "Thank you for calling", fast uses the
+    // dash-separated terse form.
+    expect(warm).toContain('thanks for calling');
+    expect(polished).toContain('Thank you for calling');
+    expect(fast).toContain('—');
+    // None of them ever invite the caller into the order flow.
+    for (const g of [warm, polished, fast]) {
+      expect(g).not.toContain('what would you like to order');
+      expect(g).not.toContain('place an order');
+    }
+  });
+
+  it('honors operator override when set, ignoring tone preset', () => {
+    const g = renderClosedGreeting(
+      'warm_casual',
+      "Sui's Sushi",
+      'closed today',
+      'tomorrow at 11am',
+      "We're closed but back {{next_opening_label}} at {{restaurant_name}}.",
+    );
+    expect(g).toBe("We're closed but back tomorrow at 11am at Sui's Sushi.");
+  });
+
+  it('treats whitespace-only override as null and falls back to default', () => {
+    const g = renderClosedGreeting(
+      'warm_casual',
+      "Sui's Sushi",
+      'closed today',
+      'tomorrow at 11am',
+      '   ',
+    );
+    // Should match the default with_next_opening template, not the
+    // whitespace string.
+    expect(g).toContain("Sui's Sushi");
+    expect(g).toContain('tomorrow at 11am');
+    expect(g.trim()).not.toBe('');
+  });
+
+  it('every preset has both with_next_opening and without_next_opening templates', () => {
+    // Defensive — tone presets shouldn't drift in shape over time.
+    for (const tone of Object.keys(DEFAULT_CLOSED_GREETINGS) as ToneName[]) {
+      const presets = DEFAULT_CLOSED_GREETINGS[tone];
+      expect(presets.with_next_opening).toBeTruthy();
+      expect(presets.without_next_opening).toBeTruthy();
+      expect(presets.with_next_opening).toContain('{{restaurant_name}}');
+      expect(presets.without_next_opening).toContain('{{restaurant_name}}');
+    }
+  });
+});
+
+describe('renderClosedPrompt (#183)', () => {
+  it('renders the closed-state system prompt with hours + next opening', () => {
+    const out = renderClosedPrompt({
+      restaurant_name: "Sui's Sushi",
+      location_summary: '512 N Clark St, Chicago',
+      hours_today: 'closed today',
+      next_opening_label: 'tomorrow at 11am',
+    });
+    expect(out).toContain("Sui's Sushi");
+    expect(out).toContain('CLOSED');
+    expect(out).toContain('closed today');
+    expect(out).toContain('tomorrow at 11am');
+    // The "do not take an order" rule is the load-bearing one — drop
+    // it and the LLM might improvise.
+    expect(out).toContain('Do NOT attempt to take an order');
+    // Closing rule: end_call with reason 'restaurant_closed'.
+    expect(out).toContain("end_call");
+    expect(out).toContain("'restaurant_closed'");
+  });
+
+  it('omits the "Next opening" sentence when next_opening_label is null', () => {
+    const out = renderClosedPrompt({
+      restaurant_name: 'X',
+      location_summary: 'somewhere',
+      hours_today: 'closed today',
+      next_opening_label: null,
+    });
+    expect(out).not.toContain('Next opening');
+    // Shouldn't leave a literal "{{next_opening_label}}" tag either.
+    expect(out).not.toMatch(/\{\{[^}]+\}\}/);
   });
 });

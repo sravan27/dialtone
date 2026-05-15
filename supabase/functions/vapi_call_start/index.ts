@@ -14,7 +14,12 @@
 
 import { z } from 'zod';
 
-import { renderGreeting, renderPrompt } from '../../../packages/shared/src/voice/prompt.ts';
+import {
+  renderClosedGreeting,
+  renderClosedPrompt,
+  renderGreeting,
+  renderPrompt,
+} from '../../../packages/shared/src/voice/prompt.ts';
 import { selectTools } from '../../../packages/shared/src/voice/tools.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
@@ -390,17 +395,46 @@ async function handleAssistantRequest(
     now,
   });
 
-  const prompt = renderPrompt(context);
+  // #183 — closed-restaurant gate.
+  //
+  // When `is_currently_open=false`, the voice path takes a different
+  // shape end-to-end: the firstMessage is the closed greeting (with
+  // hours + next opening + warm closer), the system prompt is the
+  // minimal closed-state template (the LLM's only job is to politely
+  // hold the line for a brief courtesy and end_call), and the tool
+  // catalog is stripped of EVERY order-taking tool — the LLM
+  // literally cannot finalize an order even if it tried. Reservation
+  // tools and lookup_knowledge stay in the catalog when their flags
+  // are set, because booking ahead and answering "what time do you
+  // open?" are legitimate things to do during closed hours.
+  //
+  // DIALTONE_DEBUG_MODE=true forces is_currently_open=true upstream
+  // in `buildPromptContext`, so this branch is unreachable in staging
+  // smoke tests with that flag set. That's intentional — the bypass
+  // exists specifically so we can rehearse the open path outside
+  // business hours.
+  const prompt = context.is_currently_open
+    ? renderPrompt(context)
+    : renderClosedPrompt(context);
   const tools = selectTools({
     reservations_enabled: context.reservations_enabled,
     knowledge_base_enabled: context.knowledge_base_enabled,
+    closed: !context.is_currently_open,
   });
-  const firstMessage = renderGreeting(
-    context.tone,
-    context.reservations_enabled,
-    context.restaurant_name,
-    restaurant.voice_agent_greeting,
-  );
+  const firstMessage = context.is_currently_open
+    ? renderGreeting(
+        context.tone,
+        context.reservations_enabled,
+        context.restaurant_name,
+        restaurant.voice_agent_greeting,
+      )
+    : renderClosedGreeting(
+        context.tone,
+        context.restaurant_name,
+        context.hours_today,
+        context.next_opening_label,
+        context.voice_agent_closed_greeting,
+      );
 
   // Upsert with ignoreDuplicates: on a retry, this is a no-op; the
   // existing voice_calls row (and its in-progress cart) stays intact.

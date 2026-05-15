@@ -9,6 +9,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import type { PromptContext, ToneName } from '../../../packages/shared/src/voice/types.ts';
 import {
+  findNextOpening,
   formatCurrentDateInTz,
   formatHoursToday,
   isOpenNow,
@@ -23,6 +24,7 @@ export interface RestaurantLookup {
   restaurant_timezone: string;
   voice_agent_tone: ToneName;
   voice_agent_greeting: string | null;
+  voice_agent_closed_greeting: string | null;
   voice_agent_name: string | null;
   voice_id: string | null;
   location_id: string;
@@ -43,7 +45,9 @@ export async function lookupRestaurantByDestination(
 
   const { data: restaurants, error: rErr } = await client
     .from('restaurants')
-    .select('id, name, timezone, voice_agent_tone, voice_agent_greeting, voice_agent_name, voice_id, phone_number')
+    .select(
+      'id, name, timezone, voice_agent_tone, voice_agent_greeting, voice_agent_closed_greeting, voice_agent_name, voice_id, phone_number',
+    )
     .in('phone_number', lookupCandidates)
     .eq('is_active', true);
   if (rErr) throw rErr;
@@ -82,6 +86,7 @@ export async function lookupRestaurantByDestination(
     restaurant_timezone: restaurant.timezone,
     voice_agent_tone: restaurant.voice_agent_tone as ToneName,
     voice_agent_greeting: restaurant.voice_agent_greeting,
+    voice_agent_closed_greeting: restaurant.voice_agent_closed_greeting,
     voice_agent_name: restaurant.voice_agent_name,
     voice_id: restaurant.voice_id,
     location_id: location.id,
@@ -171,18 +176,28 @@ export async function buildPromptContext(
   const dow = localDayOfWeek(now, tz);
   const current_date_str = formatCurrentDateInTz(now, tz);
 
-  const { data: hoursRow } = await client
+  // #183 — fetch ALL 7 weekly rows so the closed-state branch can
+  // compute the next opening label ("tomorrow at 11am", "Wednesday
+  // at 11am"). The open-state branch only needs today's row, but
+  // the marginal cost of pulling 7 instead of 1 is negligible (still
+  // a single PostgREST request) and lets the closed branch be
+  // deterministic without a second round-trip.
+  const { data: hoursRows } = await client
     .from('operating_hours')
     .select('day_of_week, open_time, close_time, is_closed')
-    .eq('location_id', restaurant.location_id)
-    .eq('day_of_week', dow)
-    .maybeSingle();
+    .eq('location_id', restaurant.location_id);
 
-  const hours_today = formatHoursToday(hoursRow ?? null);
+  const allHoursRows = hoursRows ?? [];
+  const hoursRow = allHoursRows.find((row) => row.day_of_week === dow) ?? null;
+  const hours_today = formatHoursToday(hoursRow);
   // DIALTONE_DEBUG_MODE=true overrides the hours check so smoke tests
   // can run outside business hours. Never set this in production.
   const debugMode = Deno.env.get('DIALTONE_DEBUG_MODE') === 'true';
-  const is_currently_open = debugMode || isOpenNow(hoursRow ?? null, now, tz);
+  const is_currently_open = debugMode || isOpenNow(hoursRow, now, tz);
+  // Only compute the next-opening label when we'll actually use it
+  // (closed branch). Cheap call but the formatting allocates strings.
+  const nextOpening = is_currently_open ? null : findNextOpening(allHoursRows, now, tz);
+  const next_opening_label = nextOpening ? `${nextOpening.day_label} at ${nextOpening.time_label}` : null;
 
   const [categoriesRes, itemsRes] = await Promise.all([
     client
@@ -251,5 +266,7 @@ export async function buildPromptContext(
     knowledge_base_enabled: (kbRes.count ?? 0) > 0,
     knowledge_categories: '',
     agent_name: restaurant.voice_agent_name,
+    next_opening_label,
+    voice_agent_closed_greeting: restaurant.voice_agent_closed_greeting,
   };
 }
