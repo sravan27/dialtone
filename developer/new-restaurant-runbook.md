@@ -329,6 +329,14 @@ select label, capacity, tags from dining_tables where location_id = '<LOCATION_I
 
 Skip if the operator hasn't given you any general-info content. The voice agent's `lookup_knowledge` tool is gated on `knowledge_base_enabled`, which is **derived** from "at least one `knowledge_sources` row exists with `is_active=true` AND `index_status='ready'`." If no rows, the tool isn't offered to the LLM.
 
+> ⚠️ **`index_status='ready'` is necessary but NOT sufficient.** The status flag tracks whether reindex *was attempted*, not whether actual chunks exist. A source can be `'ready'` with **zero** rows in `knowledge_chunks` (this happens with seed-only data, or a reindex that ran before the embedder was wired up). When that happens:
+>
+> - `knowledge_base_enabled` flips TRUE → the agent's tool catalog includes `lookup_knowledge`
+> - But every `lookup_knowledge` call returns ZERO results → agent says "I don't have that information"
+> - Caller-side symptom: feels like a broken KB, not an unconfigured one
+>
+> **Always verify via the chunk-count query at the end of this section** (it surfaces the discrepancy explicitly). If a "ready" source shows 0 chunks, click **Reindex** in the admin UI to actually populate them.
+
 Two ways to seed:
 
 ### Option A — Use the admin Settings → Knowledge UI (recommended)
@@ -368,17 +376,31 @@ curl -X POST "$SUPABASE_FUNCTIONS_URL/knowledge_reindex" \
 
 **Verify:**
 
-```sql
-select title, category, index_status, indexed_at, index_error
-  from knowledge_sources where restaurant_id = '<RESTAURANT_ID>' order by category, title;
+Single combined query that surfaces the `'ready' / 0 chunks` trap explicitly. Each row's `effective_state` tells you what to do:
 
--- Should show one or more chunks per ready source
-select s.title, count(c.id) as chunk_count
-  from knowledge_sources s left join knowledge_chunks c on c.source_id = s.id
- where s.restaurant_id = '<RESTAURANT_ID>' group by s.title;
+```sql
+-- effective_state values:
+--   OK                  → ready AND chunk_count > 0 → operator can stop
+--   NEEDS_REINDEX       → ready but chunk_count = 0 → click Reindex in admin
+--   PENDING_FIRST_INDEX → never indexed yet → click Reindex in admin
+--   FAILED              → reindex attempted and errored → check index_error col
+select s.title, s.category, s.index_status, count(c.id) as chunk_count, s.indexed_at,
+       case when s.index_status='ready' and count(c.id) = 0 then 'NEEDS_REINDEX'
+            when s.index_status='ready' and count(c.id) > 0 then 'OK'
+            when s.index_status='pending' then 'PENDING_FIRST_INDEX'
+            when s.index_status='error' then 'FAILED'
+            else s.index_status
+       end as effective_state
+  from knowledge_sources s
+  left join knowledge_chunks c on c.source_id = s.id
+ where s.restaurant_id = '<RESTAURANT_ID>'
+ group by s.id
+ order by s.category, s.title;
 ```
 
-After the first source is indexed, the voice agent's tool catalog will include `lookup_knowledge` on the next call.
+Don't sign off until every row reports `OK`. `NEEDS_REINDEX` rows in particular look fine in the admin UI's status badge but break the voice agent silently — the bar to clear here is the chunk count, not the status flag.
+
+After at least one source reports `OK`, the voice agent's tool catalog will include `lookup_knowledge` on the next call.
 
 ---
 
@@ -574,6 +596,7 @@ Mandatory before you tell the operator they're live. Each test is independent �
 - Call **outside operating hours** → agent says "we're closed, we open at..." and ends gracefully.
 - Try to order an **alcohol item with `alcohol_enabled=false`** → item isn't offered (filtered server-side in `get_menu`).
 - Try to **schedule pickup for tomorrow** → agent confirms with "tomorrow at X" disambiguation (per #176).
+- **Ask a question covered by a KB source** ("do you have gluten-free options?", "where do I park?") → agent answers from the source content. If the agent says "I don't have that information" for a question the operator authored, the chunks for that source are missing — go back to Step 7 and run the discrepancy query. A source with `index_status='ready'` but `chunk_count=0` is the silent-failure mode; click Reindex.
 
 If all 5 pass, the restaurant is live. Tell the operator + add them to the [docs/project-status.md](../docs/project-status.md) tenant list.
 
