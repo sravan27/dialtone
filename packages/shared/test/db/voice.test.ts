@@ -348,16 +348,22 @@ describe('vapi_call_start', () => {
       try {
         expect(status).toBe(200);
         // Closed firstMessage: includes restaurant name + warm closing
-        // phrase, NEVER invites the caller into the order flow.
+        // phrase ending in "goodbye!", NEVER invites the caller into
+        // the order flow. The trailing "goodbye!" is a strong end-of-
+        // call signal added after staging caught the agent staying on
+        // the line indefinitely (was waiting for caller acknowledgment).
         expect(json.assistant.firstMessage).toContain("Sui's Sushi");
-        expect(json.assistant.firstMessage).toContain('looking forward to serving you');
+        expect(json.assistant.firstMessage).toContain('looking forward to serving you, goodbye!');
         expect(json.assistant.firstMessage).not.toContain('what would you like to order');
         expect(json.assistant.firstMessage).not.toContain('place an order');
 
-        // Closed system prompt: explicit "do not take an order" rule.
+        // Closed system prompt: aggressive end_call directive — the
+        // soft "after silence" version let the agent loiter on the
+        // line. Explicit "do this NOW / no text" wording is required.
         const systemContent = json.assistant.model.messages[0]?.content ?? '';
         expect(systemContent).toContain('CLOSED');
-        expect(systemContent).toContain('Do NOT attempt to take an order');
+        expect(systemContent).toContain('IMMEDIATE next action is to call end_call');
+        expect(systemContent).toContain('Never take an order under any circumstance');
 
         // Tool catalog: ALL order-taking tools stripped. Reservations
         // + lookup_knowledge stay because Sui's seed has both enabled.

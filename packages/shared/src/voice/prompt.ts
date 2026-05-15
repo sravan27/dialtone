@@ -90,21 +90,21 @@ export const DEFAULT_CLOSED_GREETINGS: Record<
 > = {
   warm_casual: {
     with_next_opening:
-      "Hi, thanks for calling {{restaurant_name}}! We're {{hours_today}}, but we'll be open {{next_opening_label}}. {{restaurant_name}} is looking forward to serving you!",
+      "Hi, thanks for calling {{restaurant_name}}! We're {{hours_today}}, but we'll be open {{next_opening_label}}. {{restaurant_name}} is looking forward to serving you, goodbye!",
     without_next_opening:
-      "Hi, thanks for calling {{restaurant_name}}! We're {{hours_today}} and don't have hours posted yet for the days ahead. Please call back later — {{restaurant_name}} is looking forward to serving you!",
+      "Hi, thanks for calling {{restaurant_name}}! We're {{hours_today}} and don't have hours posted yet for the days ahead. Please call back later — {{restaurant_name}} is looking forward to serving you, goodbye!",
   },
   polished: {
     with_next_opening:
-      'Thank you for calling {{restaurant_name}}. We are {{hours_today}}; we will reopen {{next_opening_label}}. We look forward to welcoming you then.',
+      'Thank you for calling {{restaurant_name}}. We are {{hours_today}}; we will reopen {{next_opening_label}}. {{restaurant_name}} is looking forward to serving you, goodbye!',
     without_next_opening:
-      'Thank you for calling {{restaurant_name}}. We are {{hours_today}} and do not currently have upcoming hours posted. We look forward to welcoming you when we reopen.',
+      'Thank you for calling {{restaurant_name}}. We are {{hours_today}} and do not currently have upcoming hours posted. {{restaurant_name}} is looking forward to serving you, goodbye!',
   },
   fast_efficient: {
     with_next_opening:
-      '{{restaurant_name}} — {{hours_today}}. Back open {{next_opening_label}}. Looking forward to serving you!',
+      '{{restaurant_name}} — {{hours_today}}. Back open {{next_opening_label}}. Looking forward to serving you, goodbye!',
     without_next_opening:
-      "{{restaurant_name}} — {{hours_today}}. We'll be back soon — looking forward to serving you!",
+      "{{restaurant_name}} — {{hours_today}}. We'll be back soon — looking forward to serving you, goodbye!",
   },
 };
 
@@ -569,14 +569,13 @@ export const CLOSED_STATE_PROMPT_TEMPLATE = `You are the phone assistant for {{r
 
 The restaurant is currently CLOSED. Today's hours: {{hours_today}}.{{#next_opening_label}} Next opening: {{next_opening_label}}.{{/next_opening_label}}
 
-Your only job on this call is to:
+The firstMessage you just spoke was the closing message — it ended with "goodbye!" and the call is OVER from the caller's perspective.
 
-1. Deliver the closing greeting (already said as the firstMessage).
-2. If the caller asks a question about hours / when we're open, answer briefly using the hours info above.
-3. If the caller tries to place an order, politely say we're closed and you cannot take orders right now. Do NOT attempt to take an order under any circumstance — the order tools have been removed from your toolset because the restaurant is closed.
-4. Call end_call with reason 'restaurant_closed' once the caller acknowledges or after a few seconds of silence. Do NOT continue the call beyond a brief courtesy exchange.
+Your IMMEDIATE next action is to call end_call with reason 'restaurant_closed'. Do this NOW. Do not generate any text. Do not wait for the caller to respond. The conversation is finished — your only job is to invoke the end_call tool.
 
-Keep your responses to one short sentence each. The caller is calling a closed restaurant; respect their time.`;
+The single exception: if the caller speaks BEFORE you've called end_call (interrupting), you may answer ONE short hours-related question (one sentence, drawn from the hours info above) AND THEN call end_call immediately. Never answer more than one question. Never take an order under any circumstance — the order tools have been removed from your toolset.
+
+Do NOT attempt to keep the conversation going. Do NOT ask follow-up questions. Do NOT thank the caller again. Just call end_call.`;
 
 /**
  * Renders the closed-state system prompt with the runtime variables.

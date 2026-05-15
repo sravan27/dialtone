@@ -624,7 +624,9 @@ describe('renderClosedGreeting (#183)', () => {
     expect(g).toContain("Sui's Sushi");
     expect(g).toContain('closed today');
     expect(g).toContain('tomorrow at 11am');
-    expect(g).toContain('looking forward to serving you');
+    // Trailing "goodbye!" per staging feedback — doubles as a stronger
+    // end-of-call signal for the LLM (and the caller).
+    expect(g).toContain('looking forward to serving you, goodbye!');
   });
 
   it('renders the without_next_opening variant when next_opening_label is null', () => {
@@ -709,12 +711,15 @@ describe('renderClosedPrompt (#183)', () => {
     expect(out).toContain('CLOSED');
     expect(out).toContain('closed today');
     expect(out).toContain('tomorrow at 11am');
-    // The "do not take an order" rule is the load-bearing one — drop
-    // it and the LLM might improvise.
-    expect(out).toContain('Do NOT attempt to take an order');
-    // Closing rule: end_call with reason 'restaurant_closed'.
-    expect(out).toContain("end_call");
+    // Aggressive end_call directive — staging smoke caught the agent
+    // staying on the line after speaking the firstMessage. The fix is
+    // a directive system prompt, not a soft "after silence" hint.
+    expect(out).toContain('IMMEDIATE next action is to call end_call');
+    expect(out).toContain('Do this NOW');
+    expect(out).toContain('Do not generate any text');
     expect(out).toContain("'restaurant_closed'");
+    // No-orders rule still load-bearing — caller could try to insist.
+    expect(out).toContain('Never take an order under any circumstance');
   });
 
   it('omits the "Next opening" sentence when next_opening_label is null', () => {
