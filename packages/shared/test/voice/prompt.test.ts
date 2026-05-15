@@ -42,11 +42,22 @@ describe('renderPrompt — branching sections', () => {
     expect(renderPrompt(baseContext({ is_currently_open: false }))).toContain('Currently CLOSED');
   });
 
-  it('renders delivery availability when delivery_enabled', () => {
-    const open = renderPrompt(baseContext({ delivery_enabled: true }));
-    expect(open).toContain('available within 5 miles with a $20 minimum');
-    const closed = renderPrompt(baseContext({ delivery_enabled: false }));
-    expect(closed).toContain('not available — pickup only');
+  it('declares pickup-only fulfillment with no delivery copy (#147)', () => {
+    // Voice agent is pickup-only as of #147. The Restaurant context line
+    // and the prompt body must NEVER advertise delivery, regardless of
+    // delivery_enabled — the gate now lives in admin Manual Order, not
+    // the LLM. delivery_enabled / delivery_radius / delivery_minimum
+    // remain on PromptContext so the producer in _shared/context.ts
+    // doesn't have to special-case voice (admin reads the same
+    // restaurant row); the prompt template just doesn't reference them.
+    const enabled = renderPrompt(baseContext({ delivery_enabled: true }));
+    expect(enabled).toContain('pickup only via the phone agent');
+    expect(enabled).not.toContain('available within 5 miles');
+    expect(enabled).not.toContain('pickup or delivery');
+
+    const disabled = renderPrompt(baseContext({ delivery_enabled: false }));
+    expect(disabled).toContain('pickup only via the phone agent');
+    expect(disabled).not.toContain('pickup or delivery');
   });
 
   it('includes reservations block and tools hint when reservations_enabled', () => {
@@ -375,8 +386,11 @@ describe('renderGreeting', () => {
   });
 
   it('uses the order_only variant when reservations are disabled', () => {
+    // #147 — order_only greetings no longer mention "pickup or delivery"
+    // (voice path is pickup-only, asking the question is misleading).
     const g = renderGreeting('fast_efficient', false, "Sui's Sushi", null);
-    expect(g).toBe("Sui's Sushi, pickup or delivery?");
+    expect(g).toBe("Sui's Sushi — what would you like to order?");
+    expect(g).not.toContain('delivery');
   });
 
   it('prefers a custom override when provided', () => {

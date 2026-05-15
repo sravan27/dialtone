@@ -568,21 +568,12 @@ describe('vapi_finalize_order', () => {
     expect(json.error).toBe('empty_cart');
   });
 
-  it('requires a delivery address when fulfillment is delivery', async () => {
-    await startCall(callId);
-    await addCaliforniaRoll(1);
-    const { json } = await callFn<{ status: string; error?: string }>(
-      'vapi_finalize_order',
-      {
-        call_id: callId,
-        arguments: { fulfillment: 'delivery', customer_name: 'Deliveree' },
-      },
-    );
-    expect(json.status).toBe('validation_error');
-    expect(json.error).toBe('delivery_address_required');
-  });
-
-  it('applies delivery fee for fulfillment=delivery with an address', async () => {
+  it('ignores fulfillment/delivery_address from the agent and finalizes as pickup (#147)', async () => {
+    // The voice path is pickup-only — the LLM cannot offer delivery
+    // because the prompt + tool schema don't expose it. Even if a
+    // stale Vapi run somehow passes `fulfillment: 'delivery'` /
+    // `delivery_address`, Zod's default-strip drops the unknown keys
+    // and the order finalizes as pickup with no delivery fee.
     await startCall(callId);
     await addCaliforniaRoll(1);
     const { json } = await callFn<{
@@ -597,8 +588,8 @@ describe('vapi_finalize_order', () => {
       },
     });
     expect(json.status).toBe('ok');
-    expect(json.totals.delivery_fee_cents).toBe(399);
-    expect(json.totals.total_cents).toBe(999 + 102 + 399);
+    expect(json.totals.delivery_fee_cents).toBe(0);
+    expect(json.totals.total_cents).toBe(999 + 102);
   });
 });
 

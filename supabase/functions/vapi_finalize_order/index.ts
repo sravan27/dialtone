@@ -1,10 +1,17 @@
 /**
  * vapi_finalize_order — single source of truth for order totals (core
  * rule #3). The agent never computes money; we read the cart persisted
- * on `voice_calls.raw_payload`, compute tax + delivery against the
- * location's `tax_rate_bps` and `delivery_fee_cents`, write the order
- * tree atomically via `finalize_voice_order()` SQL, and return the
- * readback text the agent speaks verbatim.
+ * on `voice_calls.raw_payload`, compute tax against the location's
+ * `tax_rate_bps`, write the order tree atomically via
+ * `finalize_voice_order()` SQL, and return the readback text the agent
+ * speaks verbatim.
+ *
+ * #147 — voice path is pickup-only. The agent never offers delivery
+ * over the phone (admin Manual Order still creates delivery orders for
+ * staff-handled channels), so `fulfillment` is hardcoded to 'pickup'
+ * here. Any `delivery_address` / `fulfillment` keys the LLM might pass
+ * are silently stripped by Zod's default-strip behavior — fail-open to
+ * pickup is the right shape since the agent has no path to delivery.
  *
  * Payment-funnel delta (issue #90): Stripe Checkout Session creation
  * is deferred to `create_payment_session` (#91), invoked by the
@@ -29,15 +36,6 @@ import {
   type OperatingHoursRow,
 } from '../_shared/serve-window.ts';
 
-const DeliveryAddressSchema = z.object({
-  line1: z.string().min(1),
-  line2: z.string().optional(),
-  city: z.string().min(1),
-  state: z.string().min(1),
-  postal_code: z.string().min(1),
-  instructions: z.string().optional(),
-});
-
 // Loose E.164 check — leading "+", 8-15 digits. We don't try to
 // validate carrier or country specifics here; Telnyx will reject a
 // truly malformed number when the SMS is sent. The check is purely
@@ -47,10 +45,8 @@ const E164 = /^\+\d{8,15}$/;
 const RequestSchema = z.object({
   call_id: z.string().min(1),
   arguments: z.object({
-    fulfillment: z.enum(['pickup', 'delivery']),
     customer_name: z.string().min(1),
     sms_phone: z.string().regex(E164).optional(),
-    delivery_address: DeliveryAddressSchema.optional(),
     // #149 — optional pre-order metadata. The agent passes
     // target_serve_time when the caller mentions a specific time
     // ("have it ready for 7pm" / "I have a reservation at 8");
@@ -69,10 +65,9 @@ const RequestSchema = z.object({
   }),
 });
 
-/** Simple pickup-time heuristic; refined when kitchen ack lands. */
-function estimatedReadyMinutes(fulfillment: Fulfillment): number {
-  return fulfillment === 'delivery' ? 45 : 20;
-}
+/** #147 — voice path only takes pickup orders. */
+const VOICE_FULFILLMENT: Fulfillment = 'pickup';
+const ESTIMATED_READY_MINUTES = 20;
 
 Deno.serve(async (req) => {
   try {
@@ -93,24 +88,16 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (args.fulfillment === 'delivery' && !args.delivery_address) {
-      return jsonResponse({
-        status: 'validation_error',
-        error: 'delivery_address_required',
-        message: "I need the delivery address to finish up — what's the street address?",
-      });
-    }
-
     // Load location + restaurant tz + today's hours in parallel —
-    // needed for delivery_enabled gate AND for the target_serve_time
-    // valid-window computation below. Restaurant timezone is the load-
-    // bearing piece: without it, the spoken bounds in the validation
-    // error would land in UTC and the agent would relay the wrong
-    // wall-clock time to the caller.
+    // location's tax_rate_bps drives the totals computation; restaurant
+    // timezone is needed for the target_serve_time valid-window
+    // computation below. Restaurant timezone is load-bearing: without
+    // it, the spoken bounds in the validation error would land in UTC
+    // and the agent would relay the wrong wall-clock time to the caller.
     const [locationRes, restaurantRes, hoursRes] = await Promise.all([
       client
         .from('locations')
-        .select('tax_rate_bps, delivery_fee_cents, delivery_enabled')
+        .select('tax_rate_bps')
         .eq('id', state.location_id)
         .single(),
       client
@@ -156,19 +143,11 @@ Deno.serve(async (req) => {
       }
     }
 
-    if (args.fulfillment === 'delivery' && !location.delivery_enabled) {
-      return jsonResponse({
-        status: 'validation_error',
-        error: 'delivery_disabled',
-        message: "We don't offer delivery right now — can I set this up as a pickup instead?",
-      });
-    }
-
     const totals = computeTotals(
       state.cart,
-      args.fulfillment,
+      VOICE_FULFILLMENT,
       location.tax_rate_bps,
-      location.delivery_fee_cents,
+      0,
     );
 
     const itemsPayload = state.cart.items.map((i, idx) => ({
@@ -206,13 +185,13 @@ Deno.serve(async (req) => {
 
     const { data: orderId, error: rpcErr } = await client.rpc('finalize_voice_order', {
       p_vapi_call_id: call_id,
-      p_fulfillment: args.fulfillment,
+      p_fulfillment: VOICE_FULFILLMENT,
       p_customer_name: args.customer_name,
       p_subtotal_cents: totals.subtotal_cents,
       p_tax_cents: totals.tax_cents,
       p_delivery_fee_cents: totals.delivery_fee_cents,
       p_total_cents: totals.total_cents,
-      p_delivery_address: args.delivery_address ?? {},
+      p_delivery_address: {},
       p_items: itemsPayload,
     });
     if (rpcErr) throw rpcErr;
@@ -274,7 +253,7 @@ Deno.serve(async (req) => {
       ? formatSpokenPickup(new Date(args.target_serve_time), nowDate, restaurantTz)
       : undefined;
 
-    const readback = readbackText(state.cart, args.fulfillment, totals, targetSpoken);
+    const readback = readbackText(state.cart, VOICE_FULFILLMENT, totals, targetSpoken);
     // The readback (order + total) is spoken before payment-consent;
     // the wait-time line is reserved for AFTER the caller agrees to
     // receive the SMS payment link. Splitting these two into separate
@@ -296,7 +275,7 @@ Deno.serve(async (req) => {
         Math.round((targetDate.getTime() - nowDate.getTime()) / 60_000),
       );
     } else {
-      waitMinutesForResponse = estimatedReadyMinutes(args.fulfillment);
+      waitMinutesForResponse = ESTIMATED_READY_MINUTES;
       waitTimeText = `Should be ready in about ${waitMinutesForResponse} minutes.`;
     }
 
