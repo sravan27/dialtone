@@ -117,14 +117,23 @@ const RequestSchema = z.object({
 });
 
 Deno.serve(async (req) => {
+  // Diagnostic breadcrumb — temporarily added (post-#202) to track
+  // down EDGE_FUNCTION_ERROR 500s that bypass our serverError() catch.
+  // Logging at every step so the next 500 shows the last reached
+  // point in the handler. Remove once root cause is found.
+  const traceId = crypto.randomUUID().slice(0, 8);
+  console.log(`[trace ${traceId}] vapi_call_start invoked`);
   try {
     const raw = await readJson(req);
+    console.log(`[trace ${traceId}] readJson ok`);
     const envelope = (raw ?? {}) as VapiEnvelope;
     const messageType = envelope.message?.type;
+    console.log(`[trace ${traceId}] messageType=${messageType ?? '(none)'}`);
 
     // Legacy internal payload support (used by older tests and local probes).
     const parsed = RequestSchema.safeParse(raw);
     if (parsed.success) {
+      console.log(`[trace ${traceId}] legacy payload, dispatching handleAssistantRequest`);
       return await handleAssistantRequest(
         parsed.data.call_id,
         parsed.data.caller_phone,
@@ -134,6 +143,7 @@ Deno.serve(async (req) => {
     }
 
     if (!messageType) {
+      console.log(`[trace ${traceId}] no messageType, returning 400`);
       return badRequest('Invalid payload: expected legacy call payload or message.type');
     }
 
@@ -160,28 +170,37 @@ Deno.serve(async (req) => {
       );
 
       if (!callId || !callerPhone || !destinationPhone) {
+        console.log(`[trace ${traceId}] missing fields, returning 400`);
         return badRequest(
           'assistant-request is missing call.id, customer.number, or destination phone (phoneNumber.number or phoneNumber string)',
         );
       }
 
+      console.log(`[trace ${traceId}] dispatching handleAssistantRequest`);
       return await handleAssistantRequest(callId, callerPhone, destinationPhone, true);
     }
 
     if (messageType === 'tool-calls') {
+      console.log(`[trace ${traceId}] dispatching handleToolCalls`);
       return await handleToolCalls(envelope);
     }
 
     if (messageType === 'end-of-call-report') {
-      return await handleEndOfCallReport(envelope);
+      console.log(`[trace ${traceId}] dispatching handleEndOfCallReport (payload bytes ~${(req.headers.get('content-length') ?? 'unknown')})`);
+      const result = await handleEndOfCallReport(envelope);
+      console.log(`[trace ${traceId}] handleEndOfCallReport returned ${result.status}`);
+      return result;
     }
 
     if (messageType === 'status-update' || messageType === 'hang') {
+      console.log(`[trace ${traceId}] ignored messageType=${messageType}`);
       return jsonResponse({ received: true, ignored: messageType });
     }
 
+    console.log(`[trace ${traceId}] unknown messageType=${messageType}, ignoring`);
     return jsonResponse({ received: true, ignored: messageType });
   } catch (e) {
+    console.error(`[trace ${traceId}] caught exception in Deno.serve`, e);
     return serverError('call_start_failed', e);
   }
 });
