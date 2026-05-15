@@ -64,13 +64,31 @@ export function computeValidServeWindow(
     };
   }
 
+  // Normalize close_time to HH:MM. The schema declares it `text`, the
+  // seed uses 'HH:MM', but the admin Hours page (or any future writer)
+  // may persist 'HH:MM:SS'. Without trimming, `localToUtc` appends its
+  // own `:00` and produces 'HH:MM:SS:00' which Date() rejects as
+  // Invalid Date — bit live: every scheduled-pickup finalize on
+  // staging crashed with RangeError after staff edited hours via
+  // admin. Defensive: skip the today-cutoff branch entirely if the
+  // close_time is unparseable, so the caller still gets a usable
+  // ValidServeWindow (latest_iso=null, agent re-asks tomorrow).
+  const closeTimeHHMM = normalizeCloseTimeHHMM(hoursRow.close_time);
+  if (!closeTimeHHMM) {
+    return {
+      earliest_iso: earliestIso,
+      earliest_spoken: earliestSpoken,
+      latest_iso: null,
+      latest_spoken: null,
+    };
+  }
   const todayLocal = new Intl.DateTimeFormat('en-CA', {
     timeZone: tz,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
   }).format(now); // 'YYYY-MM-DD'
-  const todayCloseUtcIso = localToUtc(todayLocal, hoursRow.close_time, tz);
+  const todayCloseUtcIso = localToUtc(todayLocal, closeTimeHHMM, tz);
   const latestMs = Date.parse(todayCloseUtcIso) - CLOSE_BUFFER_MINUTES * 60_000;
   if (latestMs <= roundedEarliest.getTime()) {
     return {
@@ -87,6 +105,32 @@ export function computeValidServeWindow(
     latest_iso: latestDate.toISOString(),
     latest_spoken: formatSpokenTime(latestDate, tz),
   };
+}
+
+/**
+ * Coerce an `operating_hours.close_time` text value into the strict
+ * 'HH:MM' shape `localToUtc` expects. Accepts:
+ *   '21:30'      → '21:30'
+ *   '21:30:00'   → '21:30'  (trim seconds)
+ *   '9:30'       → '09:30'  (zero-pad single-digit hour)
+ *   ' 21:30 '    → '21:30'  (whitespace tolerance)
+ *   '' or junk   → null     (caller treats as closed)
+ *
+ * Returns null on anything that doesn't look like a valid 24h
+ * wall-clock string. Caller should fail-soft (skip the today-cutoff
+ * guard) rather than 500 — bit live: a staging admin edit produced
+ * 'HH:MM:SS' close_time, every scheduled finalize crashed with
+ * RangeError when the result was concatenated into a Date.
+ */
+export function normalizeCloseTimeHHMM(input: string | null | undefined): string | null {
+  if (!input) return null;
+  const m = /^\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*$/.exec(input);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isFinite(hh) || hh < 0 || hh > 23) return null;
+  if (!Number.isFinite(mm) || mm < 0 || mm > 59) return null;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
 /** "2:25 PM" in the restaurant's local wall clock — time only. Used
