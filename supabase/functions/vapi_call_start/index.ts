@@ -51,7 +51,15 @@ interface VapiEnvelope {
     call?: Record<string, unknown>;
     toolCallList?: Array<VapiToolCall>;
     endedReason?: string;
-    timestamp?: string;
+    // Vapi sends `timestamp` as either:
+    //  - a number (epoch ms) for `end-of-call-report` envelopes
+    //    (observed live 2026-05-15 — caused vapi_call_end to 400 with
+    //    "expected string, received number" since its Zod schema uses
+    //    z.string().datetime())
+    //  - a string (ISO 8601) in some legacy / test fixtures
+    // Type accepts both; `handleEndOfCallReport` coerces to ISO string
+    // before passing downstream.
+    timestamp?: string | number;
     cost?: number;
     artifact?: {
       transcript?: string;
@@ -221,6 +229,45 @@ function deepReadString(obj: Record<string, unknown>, path: string[]): string | 
     cur = (cur as Record<string, unknown>)[key];
   }
   return typeof cur === 'string' && cur.trim().length > 0 ? cur : null;
+}
+
+/**
+ * Vapi sends `message.timestamp` as a NUMBER (epoch ms) on
+ * end-of-call-report envelopes, but as a STRING (ISO 8601) in some
+ * legacy / test fixtures. `vapi_call_end`'s Zod schema requires
+ * `z.string().datetime()`. Coerce both shapes to ISO 8601 here so
+ * the downstream schema validation passes regardless of which
+ * variant Vapi delivers.
+ *
+ * Returns undefined for null/undefined/invalid input so the optional
+ * Zod field accepts the absence cleanly.
+ *
+ * Bit live 2026-05-15: closed-state calls 500'd because Vapi
+ * delivered timestamp as a number and the field arrived at
+ * vapi_call_end as a number, failing schema validation.
+ */
+export function coerceVapiTimestamp(input: string | number | undefined | null): string | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input === 'number') {
+    if (!Number.isFinite(input) || input <= 0) return undefined;
+    // `new Date(finiteNumber)` always produces a valid Date — no
+    // additional NaN guard needed (Number.isFinite already excluded
+    // ±Infinity and NaN).
+    return new Date(input).toISOString();
+  }
+  if (typeof input === 'string') {
+    if (input.trim().length === 0) return undefined;
+    // Already ISO-shaped — pass through. If it's some other string
+    // shape (e.g. RFC 2822, "now"), try to parse and re-emit; on
+    // unparseable input return undefined so the optional Zod field
+    // accepts the absence cleanly. Returning the raw input would
+    // re-trigger the same `z.string().datetime()` 400 this PR fixes.
+    if (/^\d{4}-\d{2}-\d{2}T/.test(input)) return input;
+    const parsed = Date.parse(input);
+    if (Number.isNaN(parsed)) return undefined;
+    return new Date(parsed).toISOString();
+  }
+  return undefined;
 }
 
 /**
@@ -755,7 +802,13 @@ async function handleEndOfCallReport(envelope: VapiEnvelope): Promise<Response> 
   const payload = {
     call_id: callId,
     ended_reason: envelope.message?.endedReason,
-    ended_at: envelope.message?.timestamp,
+    // Vapi sends `timestamp` as a number (epoch ms) for end-of-call-
+    // reports. vapi_call_end's Zod schema expects ISO 8601 string
+    // (z.string().datetime()), so coerce here. Bit live 2026-05-15:
+    // closed-state calls failed end-of-call recording with 400
+    // "expected string, received number". Normal order calls also hit
+    // this bug; the closed-state test just exposed it.
+    ended_at: coerceVapiTimestamp(envelope.message?.timestamp),
     duration_seconds:
       typeof call['durationSeconds'] === 'number'
         ? (call['durationSeconds'] as number)
