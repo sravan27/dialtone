@@ -774,6 +774,16 @@ async function handleEndOfCallReport(envelope: VapiEnvelope): Promise<Response> 
   };
 
   const result = await invokeEdgeFunction('vapi_call_end', payload);
+  // Diagnostic — capture the full vapi_call_end response so we can
+  // see WHY the function-to-function call returned non-OK. vapi_call_end
+  // shows zero invocations in its own log when this 500s, so the
+  // request isn't reaching it — the response shape (http_status +
+  // detail) will tell us where it's being intercepted (404 from
+  // gateway? auth rejection? wrong URL?). Stripped after root cause.
+  console.log(
+    '[handleEndOfCallReport] invokeEdgeFunction(vapi_call_end) returned',
+    JSON.stringify(result).slice(0, 500),
+  );
   if (typeof result === 'object' && result !== null && (result as { status?: string }).status === 'error') {
     return jsonResponse(result, 500);
   }
