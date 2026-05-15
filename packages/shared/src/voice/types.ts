@@ -139,4 +139,13 @@ export interface PromptContext {
    * the tone-driven default.
    */
   voice_agent_closed_greeting: string | null;
+  /**
+   * #184 — spoken summary of items in the conventional "Today's
+   * Special" menu category (case-insensitive match). Null when no
+   * such category exists for this restaurant OR the category has no
+   * available items right now. When set, the open-state greeting
+   * mentions specials before asking "what can I get started for you?".
+   * Capped at 3 items spoken with a "and a few more" overflow phrase.
+   */
+  specials_summary: string | null;
 }

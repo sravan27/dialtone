@@ -378,6 +378,109 @@ describe('vapi_call_start', () => {
     });
   });
 
+  describe("Today's Special announcement (#184)", () => {
+    // Specials live in a conventional menu category named "Today's
+    // Special" (case-insensitive). The voice agent surfaces them in
+    // the opening turn ONLY when reservations are disabled — when
+    // reservations are enabled, mentioning specials before "order or
+    // reserve?" pre-frames the call.
+    //
+    // Sui's seed has reservations_enabled=true, so the open-state
+    // greeting won't include specials by default. To test the path,
+    // we temporarily flip Sui's reservations_enabled=false AND seed
+    // a Today's Special category. Restored in afterEach.
+    let categoryId: string | null = null;
+    let originalReservationsEnabled: boolean | null = null;
+
+    afterEach(async () => {
+      if (categoryId) {
+        await serviceClient.from('menu_items').delete().eq('category_id', categoryId);
+        await serviceClient.from('menu_categories').delete().eq('id', categoryId);
+        categoryId = null;
+      }
+      if (originalReservationsEnabled !== null) {
+        await serviceClient
+          .from('reservation_rules')
+          .update({ reservations_enabled: originalReservationsEnabled })
+          .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+        originalReservationsEnabled = null;
+      }
+    });
+
+    async function seedSpecialsCategory(items: Array<{ name: string; price_cents: number }>): Promise<void> {
+      // Snapshot reservations flag, then disable so the order-only
+      // greeting variant runs.
+      const { data: rules } = await serviceClient
+        .from('reservation_rules')
+        .select('reservations_enabled')
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+        .single();
+      originalReservationsEnabled = rules?.reservations_enabled ?? true;
+      await serviceClient
+        .from('reservation_rules')
+        .update({ reservations_enabled: false })
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+
+      // Insert the conventional category.
+      const { data: catRow, error: catErr } = await serviceClient
+        .from('menu_categories')
+        .insert({
+          restaurant_id: SUIS_SUSHI_ID,
+          name: "Today's Special",
+          sort_order: 99,
+          is_active: true,
+        })
+        .select('id')
+        .single();
+      if (catErr) throw catErr;
+      categoryId = catRow!.id;
+      // Items in the category.
+      const itemRows = items.map((it, idx) => ({
+        restaurant_id: SUIS_SUSHI_ID,
+        category_id: categoryId!,
+        name: it.name,
+        base_price_cents: it.price_cents,
+        sort_order: idx,
+        is_available: true,
+        is_active: true,
+      }));
+      const { error: itemErr } = await serviceClient.from('menu_items').insert(itemRows);
+      if (itemErr) throw itemErr;
+    }
+
+    it('announces specials in opening turn when category has items + reservations off', async () => {
+      await seedSpecialsCategory([
+        { name: 'Dragon Roll', price_cents: 1499 },
+        { name: 'Miso Soup', price_cents: 399 },
+      ]);
+      const specialsCallId = uniqueCallId('start-specials');
+      const { status, json } = await callFn<{
+        assistant: { firstMessage: string };
+      }>('vapi_call_start', {
+        message: {
+          type: 'assistant-request',
+          call: {
+            id: specialsCallId,
+            customer: { number: '+15555550005' },
+            phoneNumber: { number: SUIS_DESTINATION },
+          },
+        },
+      });
+
+      try {
+        expect(status).toBe(200);
+        // Specials sentence appears with prices spoken naturally.
+        expect(json.assistant.firstMessage).toContain("Today's specials are");
+        expect(json.assistant.firstMessage).toContain('Dragon Roll');
+        expect(json.assistant.firstMessage).toContain('Miso Soup');
+        // Open-question still tail-ends the greeting.
+        expect(json.assistant.firstMessage).toContain('What can I get started');
+      } finally {
+        await cleanupCall(specialsCallId);
+      }
+    });
+  });
+
   it('inserts a voice_calls row keyed by vapi_call_id', async () => {
     await startCall(callId);
     const { data } = await serviceClient

@@ -37,6 +37,7 @@ function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
     agent_name: null,
     next_opening_label: null,
     voice_agent_closed_greeting: null,
+    specials_summary: null,
     ...overrides,
   };
 }
@@ -401,6 +402,70 @@ describe('renderGreeting', () => {
   it('prefers a custom override when provided', () => {
     const g = renderGreeting('polished', true, "Sui's Sushi", 'Welcome to {{restaurant_name}}!');
     expect(g).toBe("Welcome to Sui's Sushi!");
+  });
+
+  describe('specials announcement (#184)', () => {
+    const summary = 'the Dragon Roll for 14 dollars';
+
+    it('uses order_only_with_specials when reservations OFF and specials set', () => {
+      const g = renderGreeting('warm_casual', false, "Sui's Sushi", null, summary);
+      expect(g).toContain("Today's specials are");
+      expect(g).toContain(summary);
+      // Still ends with the open question — caller flow unchanged.
+      expect(g).toContain('What can I get started');
+    });
+
+    it('uses order_only (no specials line) when specials_summary is null', () => {
+      const g = renderGreeting('warm_casual', false, "Sui's Sushi", null, null);
+      expect(g).not.toContain("Today's specials");
+      expect(g).toContain('What can I get started');
+    });
+
+    it('uses order_only (no specials line) when specials_summary omitted', () => {
+      // Backwards-compat: callers that don't pass the 5th arg get the
+      // old behavior. Important for any external code paths that
+      // construct greetings without the new context.
+      const g = renderGreeting('warm_casual', false, "Sui's Sushi", null);
+      expect(g).not.toContain("Today's specials");
+      expect(g).toContain('What can I get started');
+    });
+
+    it('does NOT inject specials when reservations are enabled', () => {
+      // Mentioning specials before "order or reserve?" pre-frames the
+      // call. Callers wanting reservations would hear an awkward
+      // mismatch. Specials only render in the order-only path.
+      const g = renderGreeting('warm_casual', true, "Sui's Sushi", null, summary);
+      expect(g).not.toContain("Today's specials");
+      expect(g).toContain('order or make a reservation');
+    });
+
+    it('honors operator override even when specials are set', () => {
+      // Override is explicit operator copy. Don't auto-inject specials
+      // into a hand-authored greeting.
+      const g = renderGreeting(
+        'warm_casual',
+        false,
+        "Sui's Sushi",
+        'Custom welcome at {{restaurant_name}}!',
+        summary,
+      );
+      expect(g).toBe("Custom welcome at Sui's Sushi!");
+      expect(g).not.toContain("Today's specials");
+    });
+
+    it('renders specials variant per tone', () => {
+      const warm = renderGreeting('warm_casual', false, 'X', null, summary);
+      const polished = renderGreeting('polished', false, 'X', null, summary);
+      const fast = renderGreeting('fast_efficient', false, 'X', null, summary);
+      // Each tone has distinctive phrasing for the specials line.
+      expect(warm).toContain("Today's specials are");
+      expect(polished).toContain('We have specials today:');
+      expect(fast).toContain('specials today are');
+      // All include the summary verbatim.
+      for (const g of [warm, polished, fast]) {
+        expect(g).toContain(summary);
+      }
+    });
   });
 });
 

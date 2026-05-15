@@ -15,7 +15,11 @@ import {
   isOpenNow,
   localDayOfWeek,
 } from '../../../packages/shared/src/voice/hours.ts';
-import { menuSummary, normalizeMenu } from '../../../packages/shared/src/voice/menu.ts';
+import {
+  formatSpecialsSummary,
+  menuSummary,
+  normalizeMenu,
+} from '../../../packages/shared/src/voice/menu.ts';
 import { formatPhoneForSpeech } from '../../../packages/shared/src/voice/numbers.ts';
 
 export interface RestaurantLookup {
@@ -268,5 +272,6 @@ export async function buildPromptContext(
     agent_name: restaurant.voice_agent_name,
     next_opening_label,
     voice_agent_closed_greeting: restaurant.voice_agent_closed_greeting,
+    specials_summary: formatSpecialsSummary(menu),
   };
 }

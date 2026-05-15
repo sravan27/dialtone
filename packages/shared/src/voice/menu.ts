@@ -184,3 +184,77 @@ export function filterMenuByCategory(menu: Menu, categoryName: string | undefine
     categories: menu.categories.filter((c) => c.name.toLowerCase() === normalized),
   };
 }
+
+/**
+ * #184 — convention name for the daily-specials category. Operators
+ * create exactly this category (case-insensitive match) on the admin
+ * Menu page and toggle items in/out via existing `is_available`
+ * each day. Detection is server-side; the agent surfaces the
+ * resulting list in the opening turn.
+ */
+export const SPECIALS_CATEGORY_NAME = "Today's Special";
+
+const MAX_SPOKEN_SPECIALS = 3;
+
+/**
+ * Build the spoken summary the voice agent reads in the opening turn
+ * (#184). Returns null when the convention category isn't present
+ * OR has no available items, so the caller falls through to the
+ * existing greeting unchanged. Cap at 3 items spoken; overflow
+ * appends "plus a few more — ask me about specials." Reading 8 items
+ * aloud feels stilted and tanks the prompt-cost benefit of the
+ * announcement.
+ *
+ * "Plus" not "and" because the Oxford-comma list already ends with
+ * "...and the C for 3 dollars" — chaining "and a few more" produces
+ * back-to-back "and"s that TTS doesn't separate cleanly even with
+ * the em-dash pause hint.
+ *
+ * Item-side filtering (is_available, is_active, alcohol gate) is
+ * already done by `normalizeMenu`, so we trust the menu shape here
+ * and just pluck the bucket.
+ */
+export function formatSpecialsSummary(menu: Menu): string | null {
+  const category = menu.categories.find(
+    (c) => c.name.trim().toLowerCase() === SPECIALS_CATEGORY_NAME.toLowerCase(),
+  );
+  if (!category || category.items.length === 0) return null;
+
+  const head = category.items.slice(0, MAX_SPOKEN_SPECIALS).map(specialAsSpokenLine);
+  const summary = joinNaturalList(head);
+  if (category.items.length > MAX_SPOKEN_SPECIALS) {
+    return `${summary} — plus a few more, ask me about specials`;
+  }
+  return summary;
+}
+
+function specialAsSpokenLine(item: Menu['categories'][number]['items'][number]): string {
+  const price = centsToSpokenPrice(item.base_price_cents);
+  return price ? `the ${item.name} for ${price}` : `the ${item.name}`;
+}
+
+function centsToSpokenPrice(cents: number): string | null {
+  if (cents <= 0) return null; // free / promotional → no price clause
+  const dollars = Math.floor(cents / 100);
+  const remainder = cents % 100;
+  if (remainder === 0) {
+    return `${dollars} dollar${dollars === 1 ? '' : 's'}`;
+  }
+  if (dollars === 0) {
+    // sub-dollar price (e.g. 50¢) — skip "0 dollars and"; "50 cents"
+    // alone is the natural spoken form. Without this branch the agent
+    // says "0 dollars and 50 cents" which sounds like a TTS bug.
+    return `${remainder} cent${remainder === 1 ? '' : 's'}`;
+  }
+  // "twelve dollars and fifty cents" — go with the explicit form for
+  // clarity over brevity ("twelve fifty" works for cashiers but not
+  // for menu-readback context).
+  return `${dollars} dollar${dollars === 1 ? '' : 's'} and ${remainder} cent${remainder === 1 ? '' : 's'}`;
+}
+
+function joinNaturalList(items: readonly string[]): string {
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0]!;
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
+}

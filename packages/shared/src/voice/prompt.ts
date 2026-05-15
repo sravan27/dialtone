@@ -29,22 +29,41 @@ export const TONE_GUIDANCE: Record<ToneName, string> = {
 
 export const DEFAULT_GREETINGS: Record<
   ToneName,
-  { with_reservations: string; order_only: string }
+  {
+    with_reservations: string;
+    order_only: string;
+    /**
+     * #184 — order-only variant that announces today's specials.
+     * Used when `specials_summary` is set AND reservations are
+     * disabled. Reservations + specials together is intentionally
+     * NOT a combined variant: mentioning specials before "order or
+     * reserve?" pre-frames the call as an order, which is wrong for
+     * callers who actually want to book a table. They can still hear
+     * specials by asking; the agent calls `get_menu({category: "Today's Special"})`.
+     */
+    order_only_with_specials: string;
+  }
 > = {
   warm_casual: {
     with_reservations:
       'Hi, thanks for calling {{restaurant_name}}! Are you calling to place an order or make a reservation?',
     order_only:
       'Hi, thanks for calling {{restaurant_name}}! What can I get started for you today?',
+    order_only_with_specials:
+      "Hi, thanks for calling {{restaurant_name}}! Today's specials are {{specials_summary}}. What can I get started for you today?",
   },
   polished: {
     with_reservations:
       'Thank you for calling {{restaurant_name}}. Are you calling to place an order or to book a reservation?',
     order_only: 'Thank you for calling {{restaurant_name}}. How may I help you?',
+    order_only_with_specials:
+      'Thank you for calling {{restaurant_name}}. We have specials today: {{specials_summary}}. How may I help you?',
   },
   fast_efficient: {
     with_reservations: '{{restaurant_name}} — order or reservation?',
     order_only: '{{restaurant_name}} — what would you like to order?',
+    order_only_with_specials:
+      "{{restaurant_name}} — specials today are {{specials_summary}}. What'll it be?",
   },
 };
 
@@ -483,16 +502,32 @@ export function renderGreeting(
   reservationsEnabled: boolean,
   restaurantName: string,
   customOverride: string | null | undefined,
+  specialsSummary?: string | null,
 ): string {
   // `||` (not `??`) so whitespace-only overrides fall back to the
   // default — `'   '.trim()` is `''` which is truthy under `??` and
   // would otherwise render an empty greeting.
+  //
+  // Greeting selection (#184):
+  // - operator override → use override (highest priority; specials
+  //   not auto-injected since the override copy is hand-authored)
+  // - reservations enabled → use with_reservations (no specials
+  //   variant; mentioning specials before "order or reserve?" pre-
+  //   frames the call)
+  // - specials present → order_only_with_specials
+  // - default → order_only
+  const presets = DEFAULT_GREETINGS[tone];
   const template =
     customOverride?.trim() ||
     (reservationsEnabled
-      ? DEFAULT_GREETINGS[tone].with_reservations
-      : DEFAULT_GREETINGS[tone].order_only);
-  return interpolate(template, { restaurant_name: restaurantName });
+      ? presets.with_reservations
+      : specialsSummary
+        ? presets.order_only_with_specials
+        : presets.order_only);
+  return interpolate(template, {
+    restaurant_name: restaurantName,
+    specials_summary: specialsSummary ?? '',
+  });
 }
 
 /**

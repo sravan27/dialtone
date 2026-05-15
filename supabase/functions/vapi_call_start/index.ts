@@ -427,6 +427,7 @@ async function handleAssistantRequest(
         context.reservations_enabled,
         context.restaurant_name,
         restaurant.voice_agent_greeting,
+        context.specials_summary,
       )
     : renderClosedGreeting(
         context.tone,
