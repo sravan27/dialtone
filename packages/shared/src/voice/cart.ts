@@ -110,11 +110,20 @@ export function computeTotals(
 /**
  * Readback text spoken by the agent verbatim after `finalize_order`. The
  * spoken total is the authoritative one; the agent never derives it.
+ *
+ * When `pickupAtSpoken` is provided (a scheduled order — caller said
+ * "have it ready by 8 PM"), the readback includes "at 8 PM" so the
+ * caller hears the time was captured during cart confirmation, not
+ * 30 seconds later after they've consented to the SMS link. Without
+ * this, the caller has no audible feedback that target_serve_time
+ * registered — bit live during #175 staging smoke ("agent isn't
+ * acknowledging the pickup time").
  */
 export function readbackText(
   cart: Cart,
   fulfillment: Fulfillment,
   totals: TotalsBreakdown,
+  pickupAtSpoken?: string,
 ): string {
   const itemsSpoken = joinSpoken(
     cart.items.map((i) =>
@@ -128,7 +137,10 @@ export function readbackText(
     ),
   );
   const spokenTotal = centsToSpokenDollars(totals.total_cents);
-  return `Alright, ${itemsSpoken} for ${fulfillment}, total comes to ${spokenTotal}. Sound good?`;
+  const fulfillmentClause = pickupAtSpoken
+    ? `for ${fulfillment} at ${pickupAtSpoken}`
+    : `for ${fulfillment}`;
+  return `Alright, ${itemsSpoken} ${fulfillmentClause}, total comes to ${spokenTotal}. Sound good?`;
 }
 
 function spokenQuantity(quantity: number, name: string): string {

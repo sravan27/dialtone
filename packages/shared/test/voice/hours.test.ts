@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  findNextOpening,
   formatCurrentDateInTz,
   formatHoursToday,
   isOpenNow,
   localDayOfWeek,
+  type OperatingHourRow,
 } from '../../src/voice/hours';
 
 describe('formatHoursToday', () => {
@@ -121,5 +123,89 @@ describe('formatCurrentDateInTz', () => {
     const instant = new Date('2026-04-19T04:00:00Z'); // 23:00 Sat in Chicago
     expect(formatCurrentDateInTz(instant, 'America/Chicago')).toBe('2026-04-18 (Saturday)');
     expect(formatCurrentDateInTz(instant, 'UTC')).toBe('2026-04-19 (Sunday)');
+  });
+});
+
+describe('findNextOpening', () => {
+  // Reference week: Sui's Sushi-shape hours (open 11:00 every day, close
+  // 21:30 Sun-Thu / 22:30 Fri-Sat). All-week-open is the common case.
+  const sevenDaysOpen: OperatingHourRow[] = Array.from({ length: 7 }, (_, dow) => ({
+    day_of_week: dow,
+    open_time: '11:00',
+    close_time: dow === 5 || dow === 6 ? '22:30' : '21:30',
+    is_closed: false,
+  }));
+
+  it('returns "today at 11am" when call lands at 9am Chicago and store opens at 11', () => {
+    // 2026-04-19 is Sunday. 09:00 Chicago = 14:00 UTC.
+    const now = new Date('2026-04-19T14:00:00Z');
+    const result = findNextOpening(sevenDaysOpen, now, 'America/Chicago');
+    expect(result).toEqual({ day_label: 'today', time_label: '11am' });
+  });
+
+  it('returns "tomorrow at 11am" when call lands at 10pm Chicago (already past today’s window)', () => {
+    // Sunday 22:00 Chicago = 03:00 UTC Monday
+    const now = new Date('2026-04-20T03:00:00Z');
+    const result = findNextOpening(sevenDaysOpen, now, 'America/Chicago');
+    expect(result).toEqual({ day_label: 'tomorrow', time_label: '11am' });
+  });
+
+  it('skips Mondays when restaurant is closed Mondays', () => {
+    // Closed Monday (dow=1).
+    const closedMondays: OperatingHourRow[] = sevenDaysOpen.map((row) =>
+      row.day_of_week === 1 ? { ...row, is_closed: true } : row,
+    );
+    // Sunday 22:00 Chicago — today's window done, tomorrow (Monday)
+    // closed, so next opening is Tuesday.
+    const now = new Date('2026-04-20T03:00:00Z');
+    const result = findNextOpening(closedMondays, now, 'America/Chicago');
+    expect(result).toEqual({ day_label: 'Tuesday', time_label: '11am' });
+  });
+
+  it('returns weekday name when next opening is 2-6 days out', () => {
+    // Closed Mon-Fri (rare — let's say weekend-only). Sunday 22:00 →
+    // next opening is Saturday (6 days out).
+    const weekendOnly: OperatingHourRow[] = sevenDaysOpen.map((row) =>
+      row.day_of_week === 0 || row.day_of_week === 6
+        ? row
+        : { ...row, is_closed: true },
+    );
+    const now = new Date('2026-04-20T03:00:00Z'); // late Sunday Chicago
+    const result = findNextOpening(weekendOnly, now, 'America/Chicago');
+    expect(result).toEqual({ day_label: 'Saturday', time_label: '11am' });
+  });
+
+  it('prefixes "next" when the next opening is 7+ days out', () => {
+    // Sunday-only restaurant. Late Sunday Chicago → next opening is
+    // the FOLLOWING Sunday, 7 days out. Should read "next Sunday".
+    const sundayOnly: OperatingHourRow[] = sevenDaysOpen.map((row) =>
+      row.day_of_week === 0 ? row : { ...row, is_closed: true },
+    );
+    const now = new Date('2026-04-20T03:00:00Z'); // late Sunday Chicago
+    const result = findNextOpening(sundayOnly, now, 'America/Chicago');
+    expect(result).toEqual({ day_label: 'next Sunday', time_label: '11am' });
+  });
+
+  it('formats half-hour open times correctly', () => {
+    const halfHour: OperatingHourRow[] = sevenDaysOpen.map((row) => ({
+      ...row,
+      open_time: '07:30',
+    }));
+    const now = new Date('2026-04-19T11:00:00Z'); // 6am Chicago — before 7:30 open
+    const result = findNextOpening(halfHour, now, 'America/Chicago');
+    expect(result).toEqual({ day_label: 'today', time_label: '7:30am' });
+  });
+
+  it('returns null when every day is closed (permanently closed restaurant)', () => {
+    const allClosed: OperatingHourRow[] = sevenDaysOpen.map((row) => ({
+      ...row,
+      is_closed: true,
+    }));
+    const now = new Date('2026-04-19T14:00:00Z');
+    expect(findNextOpening(allClosed, now, 'America/Chicago')).toBeNull();
+  });
+
+  it('returns null when hoursRows is empty', () => {
+    expect(findNextOpening([], new Date('2026-04-19T14:00:00Z'), 'America/Chicago')).toBeNull();
   });
 });

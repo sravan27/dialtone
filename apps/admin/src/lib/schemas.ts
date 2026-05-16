@@ -19,12 +19,40 @@ export type SignInValues = z.infer<typeof SignInSchema>;
 /**
  * Create / edit menu category.
  * Defaults (sort_order: 0) are supplied via useForm defaultValues, not here.
+ *
+ * `serving_start_time` / `serving_end_time` (#211) are optional time-of-
+ * day window bounds in HH:MM (24h, restaurant-local). Both null = always
+ * available; both set = visible only during the window. The paired
+ * check matches the DB constraint `menu_categories_serving_hours_chk` —
+ * half-windows aren't meaningful so the form rejects them up front.
  */
-export const CategorySchema = z.object({
-  name: z.string().min(1, 'Name is required').max(100),
-  description: z.string().max(500).optional(),
-  sort_order: z.number().int().min(0),
-});
+const TIME_HHMM_OR_EMPTY = /^$|^(?:[01]\d|2[0-3]):[0-5]\d$/;
+export const CategorySchema = z
+  .object({
+    name: z.string().min(1, 'Name is required').max(100),
+    description: z.string().max(500).optional(),
+    sort_order: z.number().int().min(0),
+    /**
+     * #211 — serving-hours window. Empty string = "no value"; the
+     * submit handler maps empty → null at the write boundary. Required
+     * (no `.optional()` / `.default()`) so the Zod resolver's input
+     * and output types match — react-hook-form's `Resolver` generic
+     * doesn't tolerate optional→required transforms.
+     */
+    serving_start_time: z.string().regex(TIME_HHMM_OR_EMPTY, 'Use 24-hour HH:MM'),
+    serving_end_time: z.string().regex(TIME_HHMM_OR_EMPTY, 'Use 24-hour HH:MM'),
+  })
+  .refine(
+    (v) => {
+      const sStart = v.serving_start_time.length > 0;
+      const sEnd = v.serving_end_time.length > 0;
+      return sStart === sEnd;
+    },
+    {
+      message: 'Set both start and end, or leave both blank',
+      path: ['serving_end_time'],
+    },
+  );
 
 export type CategoryValues = z.infer<typeof CategorySchema>;
 
@@ -177,6 +205,20 @@ export const ManualOrderSchema = z.object({
   fulfillment: z.literal('pickup'),
   payment_method: z.enum(['cash', 'card']),
   notes: z.string().max(1000).optional(),
+  // #149 dine-in / pre-order metadata (parity with the voice path).
+  // `target_serve_time` lets staff schedule a pickup time for a real
+  // pre-order; the backend writes it to `orders.target_serve_time`,
+  // which the kitchen tablet uses to hold the order in the Scheduled
+  // section until ~30 min before the target. `table_number` is set
+  // when staff are taking a dine-in walk-up at the counter.
+  // The HTML5 `<input type="datetime-local">` returns wall-clock
+  // ("YYYY-MM-DDTHH:MM"); the submit handler converts to ISO with
+  // the restaurant's timezone offset before posting. Server-side
+  // bounds (prep buffer, today's close cutoff, 14-day ceiling)
+  // are enforced by the Edge Function via the shared serve-window
+  // helper — client schema only validates shape.
+  target_serve_time: z.string().optional(),
+  table_number: z.string().min(1).max(40).optional(),
   items: z.array(ManualOrderItemSchema).min(1, 'Add at least one item'),
 });
 

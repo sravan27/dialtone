@@ -137,6 +137,35 @@ describe('readbackText', () => {
     expect(readbackText(cart, 'pickup', totals)).toContain('a California Roll and a Green Tea');
   });
 
+  it('includes pickup time in readback when target_serve_time is set', () => {
+    // #149/#175 — caller said "have it ready for 8 PM". Without
+    // including the time in the readback, the caller has no
+    // audible signal during cart confirmation that the time was
+    // captured. Bit live during #175 staging smoke.
+    const cart = { items: [buildCartItem(TEA, [], 1, null)] };
+    const totals = computeTotals(cart, 'pickup', 0, 0);
+    const text = readbackText(cart, 'pickup', totals, '8:00 PM');
+    expect(text).toContain('for pickup at 8:00 PM');
+    // Format unchanged for ASAP orders (no time argument).
+    const asap = readbackText(cart, 'pickup', totals);
+    expect(asap).toContain('for pickup,');
+    expect(asap).not.toContain('at ');
+  });
+
+  it('passes a day-qualified pickup time through to the readback', () => {
+    // The day-aware formatter (formatSpokenPickup) lives in the
+    // serve-window module; readbackText just inserts whatever
+    // string is passed. Verify the integration shape: when the
+    // caller is given a "tomorrow" string, the readback contains
+    // "for pickup at 1:00 PM tomorrow" — caller hears unambiguous
+    // confirmation. Bit live: caller said "1 PM" at 7 PM with no
+    // day qualifier; agent had no way to clarify today vs tomorrow.
+    const cart = { items: [buildCartItem(TEA, [], 1, null)] };
+    const totals = computeTotals(cart, 'pickup', 0, 0);
+    const text = readbackText(cart, 'pickup', totals, '1:00 PM tomorrow');
+    expect(text).toContain('for pickup at 1:00 PM tomorrow');
+  });
+
   it('drops "None" sauce from readback', () => {
     const NONE: ValidatedSelection = {
       modifier_group_id: 'sauce',

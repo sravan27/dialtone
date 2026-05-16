@@ -159,7 +159,7 @@ async function dispatchOrderPaymentSms(
 
   const { data: restaurant } = await client
     .from('restaurants')
-    .select('name')
+    .select('name, display_name')
     .eq('id', restaurantId)
     .single();
 
@@ -173,7 +173,7 @@ async function dispatchOrderPaymentSms(
   const paymentUrl = `${publicBaseUrl}/p/${order.payment_short_code}`;
 
   const body = paymentLinkSms({
-    restaurant_name: restaurant?.name ?? 'Your order',
+    restaurant_name: restaurant?.display_name ?? restaurant?.name ?? 'Your order',
     payment_url: paymentUrl,
   });
 

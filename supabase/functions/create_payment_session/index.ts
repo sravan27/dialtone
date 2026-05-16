@@ -129,7 +129,7 @@ Deno.serve(async (req) => {
 
     const { data: restaurant, error: restaurantErr } = await client
       .from('restaurants')
-      .select('name')
+      .select('name, display_name')
       .eq('id', order.restaurant_id)
       .single();
     if (restaurantErr) throw restaurantErr;
@@ -141,7 +141,7 @@ Deno.serve(async (req) => {
     // time so we don't need to pass session_id through the URL ourselves.
     const checkout = await createEmbeddedCheckoutSession({
       restaurant_id: order.restaurant_id,
-      restaurant_name: restaurant?.name ?? 'your order',
+      restaurant_name: restaurant?.display_name ?? restaurant?.name ?? 'your order',
       order_id: order_id,
       customer_phone: order.customer_phone ?? undefined,
       items: stripeItems,

@@ -84,7 +84,7 @@ Deno.serve(async (req) => {
     // Look up the order first to verify restaurant ownership.
     const { data: order, error: orderErr } = await service
       .from('orders')
-      .select('id, status, restaurant_id, customer_phone, restaurants(name)')
+      .select('id, status, restaurant_id, customer_phone, restaurants(name, display_name)')
       .eq('id', body.order_id)
       .single();
     if (orderErr) throw orderErr;
@@ -131,8 +131,8 @@ Deno.serve(async (req) => {
     }
 
     // Dispatch SMS — non-fatal on failure.
-    const restaurantName =
-      (order.restaurants as { name: string } | null)?.name ?? 'Your restaurant';
+    const r = order.restaurants as { name: string; display_name: string | null } | null;
+    const restaurantName = r?.display_name ?? r?.name ?? 'Your restaurant';
     try {
       if (order.customer_phone) {
         let body_text: string;

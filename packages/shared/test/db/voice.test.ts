@@ -87,8 +87,22 @@ async function cleanupCall(callId: string): Promise<void> {
 
 let functionsAvailable = false;
 
+// File-level wide-open hours + KB-ready setup applies to every describe
+// in this file. #206 made the closed branch return `firstMessage=''`,
+// which `startCall` treats as failure — so any describe running
+// `startCall` (`vapi_get_menu`, `vapi_add_item`, etc.) needs Sui's to
+// be "open" when CI runs outside the seeded 11am-9:30pm window.
+// Snapshot is restored in afterAll so cross-file tests (e.g.
+// smoke.test.ts reading seed shape) still see the original hours.
+type GlobalHoursSnapshot = {
+  day_of_week: number;
+  open_time: string;
+  close_time: string;
+  is_closed: boolean;
+};
+let globalHoursSnapshot: GlobalHoursSnapshot[] = [];
+
 beforeAll(async () => {
-  // Probe so the suite reports a clear error if `supabase functions serve` isn't up.
   try {
     const res = await fetch(`${FUNCTIONS_BASE}/vapi_call_start`, { method: 'POST', body: '{}' });
     functionsAvailable = res.status !== 0;
@@ -100,11 +114,45 @@ beforeAll(async () => {
       `Edge Functions not reachable at ${FUNCTIONS_BASE}. Run \`pnpm supabase functions serve\` in a separate shell.`,
     );
   }
+
+  const { data: hoursRows } = await serviceClient
+    .from('operating_hours')
+    .select('day_of_week, open_time, close_time, is_closed')
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+  globalHoursSnapshot = (hoursRows as GlobalHoursSnapshot[]) ?? [];
+  await serviceClient
+    .from('operating_hours')
+    .update({ open_time: '00:00:00', close_time: '23:59:59', is_closed: false })
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+  await serviceClient
+    .from('knowledge_sources')
+    .update({ index_status: 'ready' })
+    .eq('restaurant_id', SUIS_SUSHI_ID);
+});
+
+afterAll(async () => {
+  if (globalHoursSnapshot.length === 0) return;
+  for (const row of globalHoursSnapshot) {
+    await serviceClient
+      .from('operating_hours')
+      .update({
+        open_time: row.open_time,
+        close_time: row.close_time,
+        is_closed: row.is_closed,
+      })
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+      .eq('day_of_week', row.day_of_week);
+  }
+  globalHoursSnapshot = [];
 });
 
 describe('vapi_call_start', () => {
   const callId = uniqueCallId('start');
   afterEach(async () => cleanupCall(callId));
+
+  // File-level beforeAll already wide-opens Sui's hours and flips KB
+  // sources to 'ready' — both needed for the catalog-shape assertion
+  // here. See the top-of-file setup for rationale on each.
 
   it('returns Vapi assistant-request response shape for Sui\'s Sushi', async () => {
     const { status, json } = await callFn<{
@@ -148,6 +196,7 @@ describe('vapi_call_start', () => {
       'remove_last_item',
       'get_cart_state',
       'finalize_order',
+      'update_pickup_time',
       'send_payment_link',
       'cancel_order',
       'check_availability',
@@ -185,6 +234,244 @@ describe('vapi_call_start', () => {
     });
     expect(status).toBe(404);
     expect(json.status).toBe('not_found');
+  });
+
+  describe('closed-restaurant gate (#183)', () => {
+    // Closed-state tests temporarily flip Sui's operating hours so the
+    // call lands on the closed branch deterministically. Restored in
+    // afterEach so subsequent open-path tests still see the seed shape.
+    // Captures + restores the FULL set of 7 hours rows because the
+    // closed branch consults all of them via findNextOpening().
+    type HoursRow = {
+      day_of_week: number;
+      open_time: string;
+      close_time: string;
+      is_closed: boolean;
+    };
+    let originalHours: HoursRow[] = [];
+
+    const closeTodayUntilTomorrowOpen = async (): Promise<void> => {
+      // Snapshot first so afterEach can restore.
+      const { data: rows } = await serviceClient
+        .from('operating_hours')
+        .select('day_of_week, open_time, close_time, is_closed')
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+      originalHours = (rows as HoursRow[]) ?? [];
+      // Force every day closed for the closed-greeting "no next opening"
+      // case is overkill; the more interesting case is "today closed,
+      // tomorrow open" which exercises the next_opening_label branch.
+      // Mark Sui's CLOSED for today's day_of_week only.
+      // Use UTC date to stay aligned with the function's wall-clock
+      // computation in 'America/Chicago' — close to the same dow most
+      // of the time; if the test runs near midnight it might pick the
+      // wrong row, but tests run serially in CI so the window is small.
+      const todayDow = new Date().getUTCDay();
+      // Try Chicago tz dow first; fall back to UTC if Intl unavailable.
+      const chicagoDow = new Date().toLocaleString('en-US', {
+        timeZone: 'America/Chicago',
+        weekday: 'short',
+      });
+      const dowMap: Record<string, number> = {
+        Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+      };
+      const dow = dowMap[chicagoDow] ?? todayDow;
+      await serviceClient
+        .from('operating_hours')
+        .update({ is_closed: true })
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+        .eq('day_of_week', dow);
+    };
+
+    afterEach(async () => {
+      if (originalHours.length === 0) return;
+      // Restore each row individually — upsert isn't available on this
+      // table (no unique constraint by day_of_week alone in some
+      // schemas); explicit UPDATE per dow is safest.
+      for (const row of originalHours) {
+        await serviceClient
+          .from('operating_hours')
+          .update({
+            open_time: row.open_time,
+            close_time: row.close_time,
+            is_closed: row.is_closed,
+          })
+          .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+          .eq('day_of_week', row.day_of_week);
+      }
+      originalHours = [];
+    });
+
+    it('returns the closed greeting + stripped tool catalog when restaurant is closed', async () => {
+      await closeTodayUntilTomorrowOpen();
+      const closedCallId = uniqueCallId('start-closed');
+      const { status, json } = await callFn<{
+        assistant: {
+          firstMessage: string;
+          firstMessageMode?: string;
+          maxDurationSeconds?: number;
+          model: {
+            messages: Array<{ role: string; content: string }>;
+            tools: Array<{ function: { name: string } }>;
+          };
+        };
+      }>('vapi_call_start', {
+        message: {
+          type: 'assistant-request',
+          call: {
+            id: closedCallId,
+            customer: { number: '+15555550001' },
+            phoneNumber: { number: SUIS_DESTINATION },
+          },
+        },
+      });
+
+      try {
+        expect(status).toBe(200);
+        // #206 redesign: closed firstMessage is EMPTY + firstMessageMode
+        // forces Vapi to invoke the model at call start. LLM emits
+        // end_call as first action; the spoken goodbye comes via the
+        // call-control "say" from handleToolCalls (resolveGoodbyeContent
+        // builds it with hours info). No Vapi-spoken firstMessage.
+        expect(json.assistant.firstMessage).toBe('');
+        expect(json.assistant.firstMessageMode).toBe(
+          'assistant-speaks-first-with-model-generated-message',
+        );
+        // Belt-and-suspenders cap so the call still terminates if
+        // firstMessageMode is silently ignored (better than 30s of
+        // dead air like the pre-#206 bug).
+        expect(json.assistant.maxDurationSeconds).toBe(30);
+
+        // Closed system prompt: directs LLM to invoke end_call IMMEDIATELY
+        // as its first response, no spoken text. resolveGoodbyeContent
+        // produces the spoken goodbye instead.
+        const systemContent = json.assistant.model.messages[0]?.content ?? '';
+        expect(systemContent).toContain('CLOSED');
+        expect(systemContent).toContain('FIRST and ONLY action');
+        expect(systemContent).toContain("end_call");
+        expect(systemContent).toContain("'restaurant_closed'");
+        expect(systemContent).toContain('Do NOT generate any spoken text');
+        expect(systemContent).toContain('Never take an order');
+
+        // Tool catalog: ALL order-taking tools stripped. Reservations
+        // + lookup_knowledge stay because Sui's seed has both enabled.
+        const toolNames = json.assistant.model.tools.map((t) => t.function.name);
+        expect(toolNames).not.toContain('get_menu');
+        expect(toolNames).not.toContain('add_item_to_order');
+        expect(toolNames).not.toContain('finalize_order');
+        expect(toolNames).not.toContain('send_payment_link');
+        expect(toolNames).not.toContain('cancel_order');
+        // Reservation tools + KB stay (legitimate during closed hours).
+        expect(toolNames).toContain('check_availability');
+        expect(toolNames).toContain('lookup_knowledge');
+        // end_call is always last.
+        expect(toolNames[toolNames.length - 1]).toBe('end_call');
+      } finally {
+        await cleanupCall(closedCallId);
+      }
+    });
+  });
+
+  describe("Today's Special announcement (#184)", () => {
+    // Specials live in a conventional menu category named "Today's
+    // Special" (case-insensitive). The voice agent surfaces them in
+    // the opening turn ONLY when reservations are disabled — when
+    // reservations are enabled, mentioning specials before "order or
+    // reserve?" pre-frames the call.
+    //
+    // Sui's seed has reservations_enabled=true, so the open-state
+    // greeting won't include specials by default. To test the path,
+    // we temporarily flip Sui's reservations_enabled=false AND seed
+    // a Today's Special category. Restored in afterEach.
+    let categoryId: string | null = null;
+    let originalReservationsEnabled: boolean | null = null;
+
+    afterEach(async () => {
+      if (categoryId) {
+        await serviceClient.from('menu_items').delete().eq('category_id', categoryId);
+        await serviceClient.from('menu_categories').delete().eq('id', categoryId);
+        categoryId = null;
+      }
+      if (originalReservationsEnabled !== null) {
+        await serviceClient
+          .from('reservation_rules')
+          .update({ reservations_enabled: originalReservationsEnabled })
+          .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+        originalReservationsEnabled = null;
+      }
+    });
+
+    async function seedSpecialsCategory(items: Array<{ name: string; price_cents: number }>): Promise<void> {
+      // Snapshot reservations flag, then disable so the order-only
+      // greeting variant runs.
+      const { data: rules } = await serviceClient
+        .from('reservation_rules')
+        .select('reservations_enabled')
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+        .single();
+      originalReservationsEnabled = rules?.reservations_enabled ?? true;
+      await serviceClient
+        .from('reservation_rules')
+        .update({ reservations_enabled: false })
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+
+      // Insert the conventional category.
+      const { data: catRow, error: catErr } = await serviceClient
+        .from('menu_categories')
+        .insert({
+          restaurant_id: SUIS_SUSHI_ID,
+          name: "Today's Special",
+          sort_order: 99,
+          is_active: true,
+        })
+        .select('id')
+        .single();
+      if (catErr) throw catErr;
+      categoryId = catRow!.id;
+      // Items in the category.
+      const itemRows = items.map((it, idx) => ({
+        restaurant_id: SUIS_SUSHI_ID,
+        category_id: categoryId!,
+        name: it.name,
+        base_price_cents: it.price_cents,
+        sort_order: idx,
+        is_available: true,
+        is_active: true,
+      }));
+      const { error: itemErr } = await serviceClient.from('menu_items').insert(itemRows);
+      if (itemErr) throw itemErr;
+    }
+
+    it('announces specials in opening turn when category has items + reservations off', async () => {
+      await seedSpecialsCategory([
+        { name: 'Dragon Roll', price_cents: 1499 },
+        { name: 'Miso Soup', price_cents: 399 },
+      ]);
+      const specialsCallId = uniqueCallId('start-specials');
+      const { status, json } = await callFn<{
+        assistant: { firstMessage: string };
+      }>('vapi_call_start', {
+        message: {
+          type: 'assistant-request',
+          call: {
+            id: specialsCallId,
+            customer: { number: '+15555550005' },
+            phoneNumber: { number: SUIS_DESTINATION },
+          },
+        },
+      });
+
+      try {
+        expect(status).toBe(200);
+        // Specials sentence appears with prices spoken naturally.
+        expect(json.assistant.firstMessage).toContain("Today's specials are");
+        expect(json.assistant.firstMessage).toContain('Dragon Roll');
+        expect(json.assistant.firstMessage).toContain('Miso Soup');
+        // Open-question still tail-ends the greeting.
+        expect(json.assistant.firstMessage).toContain('What can I get started');
+      } finally {
+        await cleanupCall(specialsCallId);
+      }
+    });
   });
 
   it('inserts a voice_calls row keyed by vapi_call_id', async () => {
@@ -378,6 +665,70 @@ describe('vapi_get_menu', () => {
       'Brown rice',
     ]);
   });
+
+  describe('per-category serving hours (#211)', () => {
+    // Sushi Rolls is the canary — set a serving window that excludes
+    // "right now" in Chicago, then verify the category is dropped
+    // from the voice menu. afterEach restores the always-available
+    // state so the rest of the suite is unaffected.
+    const SUSHI_ROLLS_CATEGORY_ID = 'a1000000-0000-0000-0000-000000000002';
+
+    afterEach(async () => {
+      await serviceClient
+        .from('menu_categories')
+        .update({ serving_start_time: null, serving_end_time: null })
+        .eq('id', SUSHI_ROLLS_CATEGORY_ID);
+    });
+
+    it('drops a category whose serving window has passed in restaurant tz', async () => {
+      // Compute a Chicago wall-clock window that ENDS in the past
+      // (00:00 to 00:01 local). Either bound works; we just need a
+      // pair that the gate evaluates as "outside now".
+      await serviceClient
+        .from('menu_categories')
+        .update({ serving_start_time: '00:00', serving_end_time: '00:01' })
+        .eq('id', SUSHI_ROLLS_CATEGORY_ID);
+
+      const dropCallId = uniqueCallId('serve-drop');
+      try {
+        await startCall(dropCallId);
+        const { json } = await callFn<{
+          status: string;
+          menu: { categories: Array<{ name: string }> };
+        }>('vapi_get_menu', { call_id: dropCallId });
+        expect(json.status).toBe('ok');
+        const names = json.menu.categories.map((c) => c.name);
+        // Drinks/Kids should still be there (no window set on seed).
+        expect(names).toContain('Drinks');
+        // Sushi Rolls was windowed out — should be absent.
+        expect(names).not.toContain('Sushi Rolls');
+      } finally {
+        await cleanupCall(dropCallId);
+      }
+    });
+
+    it('keeps a category whose serving window covers now', async () => {
+      // Wide-open Chicago window (00:00 to 23:59). The wall-clock-
+      // dependent assertion is that ANY current time falls inside.
+      await serviceClient
+        .from('menu_categories')
+        .update({ serving_start_time: '00:00', serving_end_time: '23:59' })
+        .eq('id', SUSHI_ROLLS_CATEGORY_ID);
+
+      const keepCallId = uniqueCallId('serve-keep');
+      try {
+        await startCall(keepCallId);
+        const { json } = await callFn<{
+          status: string;
+          menu: { categories: Array<{ name: string }> };
+        }>('vapi_get_menu', { call_id: keepCallId });
+        expect(json.status).toBe('ok');
+        expect(json.menu.categories.map((c) => c.name)).toContain('Sushi Rolls');
+      } finally {
+        await cleanupCall(keepCallId);
+      }
+    });
+  });
 });
 
 describe('vapi_add_item + vapi_remove_last_item', () => {
@@ -567,21 +918,12 @@ describe('vapi_finalize_order', () => {
     expect(json.error).toBe('empty_cart');
   });
 
-  it('requires a delivery address when fulfillment is delivery', async () => {
-    await startCall(callId);
-    await addCaliforniaRoll(1);
-    const { json } = await callFn<{ status: string; error?: string }>(
-      'vapi_finalize_order',
-      {
-        call_id: callId,
-        arguments: { fulfillment: 'delivery', customer_name: 'Deliveree' },
-      },
-    );
-    expect(json.status).toBe('validation_error');
-    expect(json.error).toBe('delivery_address_required');
-  });
-
-  it('applies delivery fee for fulfillment=delivery with an address', async () => {
+  it('ignores fulfillment/delivery_address from the agent and finalizes as pickup (#147)', async () => {
+    // The voice path is pickup-only — the LLM cannot offer delivery
+    // because the prompt + tool schema don't expose it. Even if a
+    // stale Vapi run somehow passes `fulfillment: 'delivery'` /
+    // `delivery_address`, Zod's default-strip drops the unknown keys
+    // and the order finalizes as pickup with no delivery fee.
     await startCall(callId);
     await addCaliforniaRoll(1);
     const { json } = await callFn<{
@@ -596,8 +938,8 @@ describe('vapi_finalize_order', () => {
       },
     });
     expect(json.status).toBe('ok');
-    expect(json.totals.delivery_fee_cents).toBe(399);
-    expect(json.totals.total_cents).toBe(999 + 102 + 399);
+    expect(json.totals.delivery_fee_cents).toBe(0);
+    expect(json.totals.total_cents).toBe(999 + 102);
   });
 });
 

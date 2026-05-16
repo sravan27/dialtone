@@ -183,6 +183,18 @@ async function restoreRules(snap: RulesSnapshot): Promise<void> {
 
 let functionsAvailable = false;
 
+// Wide-open hours for any test that goes through `startCall` — the
+// closed branch (#206) returns `firstMessage=''` and `startCall`
+// treats that as a failure. Snapshot is restored in afterAll so
+// cross-file tests reading seed shape still see the original hours.
+type HoursSnapshot = {
+  day_of_week: number;
+  open_time: string;
+  close_time: string;
+  is_closed: boolean;
+};
+let hoursSnapshot: HoursSnapshot[] = [];
+
 beforeAll(async () => {
   try {
     const res = await fetch(`${FUNCTIONS_BASE}/vapi_check_availability`, { method: 'POST', body: '{}' });
@@ -195,6 +207,32 @@ beforeAll(async () => {
       `Edge Functions not reachable at ${FUNCTIONS_BASE}. Run \`pnpm supabase functions serve\` (or ensure the local stack is up) in a separate shell.`,
     );
   }
+
+  const { data: hoursRows } = await serviceClient
+    .from('operating_hours')
+    .select('day_of_week, open_time, close_time, is_closed')
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+  hoursSnapshot = (hoursRows as HoursSnapshot[]) ?? [];
+  await serviceClient
+    .from('operating_hours')
+    .update({ open_time: '00:00:00', close_time: '23:59:59', is_closed: false })
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+});
+
+afterAll(async () => {
+  if (hoursSnapshot.length === 0) return;
+  for (const row of hoursSnapshot) {
+    await serviceClient
+      .from('operating_hours')
+      .update({
+        open_time: row.open_time,
+        close_time: row.close_time,
+        is_closed: row.is_closed,
+      })
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+      .eq('day_of_week', row.day_of_week);
+  }
+  hoursSnapshot = [];
 });
 
 // ===========================================================================

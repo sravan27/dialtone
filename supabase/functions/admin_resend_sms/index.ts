@@ -172,10 +172,10 @@ Deno.serve(async (req) => {
 
     const { data: restaurant } = await service
       .from('restaurants')
-      .select('name')
+      .select('name, display_name')
       .eq('id', order.restaurant_id)
       .single();
-    const restaurantName = restaurant?.name ?? 'Your order';
+    const restaurantName = restaurant?.display_name ?? restaurant?.name ?? 'Your order';
 
     const template = buildTemplate(order.status, {
       restaurant_name: restaurantName,

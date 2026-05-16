@@ -1,10 +1,17 @@
 /**
  * vapi_finalize_order — single source of truth for order totals (core
  * rule #3). The agent never computes money; we read the cart persisted
- * on `voice_calls.raw_payload`, compute tax + delivery against the
- * location's `tax_rate_bps` and `delivery_fee_cents`, write the order
- * tree atomically via `finalize_voice_order()` SQL, and return the
- * readback text the agent speaks verbatim.
+ * on `voice_calls.raw_payload`, compute tax against the location's
+ * `tax_rate_bps`, write the order tree atomically via
+ * `finalize_voice_order()` SQL, and return the readback text the agent
+ * speaks verbatim.
+ *
+ * #147 — voice path is pickup-only. The agent never offers delivery
+ * over the phone (admin Manual Order still creates delivery orders for
+ * staff-handled channels), so `fulfillment` is hardcoded to 'pickup'
+ * here. Any `delivery_address` / `fulfillment` keys the LLM might pass
+ * are silently stripped by Zod's default-strip behavior — fail-open to
+ * pickup is the right shape since the agent has no path to delivery.
  *
  * Payment-funnel delta (issue #90): Stripe Checkout Session creation
  * is deferred to `create_payment_session` (#91), invoked by the
@@ -17,20 +24,17 @@
 import { z } from 'zod';
 
 import { computeTotals, readbackText } from '../../../packages/shared/src/voice/cart.ts';
+import { localDayOfWeek } from '../../../packages/shared/src/voice/hours.ts';
 import type { Fulfillment } from '../../../packages/shared/src/voice/types.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { loadCallState } from '../_shared/call-state.ts';
 import { optionalEnv } from '../_shared/env.ts';
-
-const DeliveryAddressSchema = z.object({
-  line1: z.string().min(1),
-  line2: z.string().optional(),
-  city: z.string().min(1),
-  state: z.string().min(1),
-  postal_code: z.string().min(1),
-  instructions: z.string().optional(),
-});
+import {
+  formatSpokenPickup,
+  validateTargetServeTime,
+  type OperatingHoursRow,
+} from '../_shared/serve-window.ts';
 
 // Loose E.164 check — leading "+", 8-15 digits. We don't try to
 // validate carrier or country specifics here; Telnyx will reject a
@@ -41,17 +45,29 @@ const E164 = /^\+\d{8,15}$/;
 const RequestSchema = z.object({
   call_id: z.string().min(1),
   arguments: z.object({
-    fulfillment: z.enum(['pickup', 'delivery']),
     customer_name: z.string().min(1),
     sms_phone: z.string().regex(E164).optional(),
-    delivery_address: DeliveryAddressSchema.optional(),
+    // #149 — optional pre-order metadata. The agent passes
+    // target_serve_time when the caller mentions a specific time
+    // ("have it ready for 7pm" / "I have a reservation at 8");
+    // table_number when the caller volunteers it on the call. Both
+    // are stored on `orders` and surfaced on the kitchen card.
+    //
+    // `{ offset: true }` is load-bearing: the prompt instructs the
+    // LLM to pass ISO 8601 with the restaurant's timezone offset
+    // (e.g. `2026-05-14T20:00:00-05:00`). Default `z.string().datetime()`
+    // only accepts Z-terminated UTC, so an offset-form string would
+    // silently fail schema parse and hit the generic 400 instead of
+    // the user-friendly `target_serve_time_invalid` branch below —
+    // the scheduled time would be dropped without explanation.
+    target_serve_time: z.string().datetime({ offset: true }).optional(),
+    table_number: z.string().min(1).max(40).optional(),
   }),
 });
 
-/** Simple pickup-time heuristic; refined when kitchen ack lands. */
-function estimatedReadyMinutes(fulfillment: Fulfillment): number {
-  return fulfillment === 'delivery' ? 45 : 20;
-}
+/** #147 — voice path only takes pickup orders. */
+const VOICE_FULFILLMENT: Fulfillment = 'pickup';
+const ESTIMATED_READY_MINUTES = 20;
 
 Deno.serve(async (req) => {
   try {
@@ -72,34 +88,66 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (args.fulfillment === 'delivery' && !args.delivery_address) {
-      return jsonResponse({
-        status: 'validation_error',
-        error: 'delivery_address_required',
-        message: "I need the delivery address to finish up — what's the street address?",
-      });
-    }
+    // Load location + restaurant tz + today's hours in parallel —
+    // location's tax_rate_bps drives the totals computation; restaurant
+    // timezone is needed for the target_serve_time valid-window
+    // computation below. Restaurant timezone is load-bearing: without
+    // it, the spoken bounds in the validation error would land in UTC
+    // and the agent would relay the wrong wall-clock time to the caller.
+    const [locationRes, restaurantRes, hoursRes] = await Promise.all([
+      client
+        .from('locations')
+        .select('tax_rate_bps')
+        .eq('id', state.location_id)
+        .single(),
+      client
+        .from('restaurants')
+        .select('timezone')
+        .eq('id', state.restaurant_id)
+        .single(),
+      client
+        .from('operating_hours')
+        .select('day_of_week, close_time, is_closed')
+        .eq('location_id', state.location_id),
+    ]);
+    if (locationRes.error) throw locationRes.error;
+    if (restaurantRes.error) throw restaurantRes.error;
+    if (hoursRes.error) throw hoursRes.error;
+    const location = locationRes.data;
+    const restaurantTz = restaurantRes.data.timezone;
+    const nowDate = new Date();
+    const todayDow = localDayOfWeek(nowDate, restaurantTz);
+    const hoursToday: OperatingHoursRow | null =
+      hoursRes.data.find((row) => row.day_of_week === todayDow) ?? null;
 
-    const { data: location, error: locErr } = await client
-      .from('locations')
-      .select('tax_rate_bps, delivery_fee_cents, delivery_enabled')
-      .eq('id', state.location_id)
-      .single();
-    if (locErr) throw locErr;
-
-    if (args.fulfillment === 'delivery' && !location.delivery_enabled) {
-      return jsonResponse({
-        status: 'validation_error',
-        error: 'delivery_disabled',
-        message: "We don't offer delivery right now — can I set this up as a pickup instead?",
-      });
+    // Validate target_serve_time bounds with concrete recovery hints —
+    // include earliest/latest valid times in the error so the agent
+    // doesn't have to do temporal arithmetic (badly). Issue #149
+    // smoke test: caller asks 1 PM (past), old code returned bare
+    // "what time?" and the LLM hallucinated another past time. New
+    // code returns "Earliest is 2:25 PM, latest is 9:00 PM" anchors.
+    if (args.target_serve_time) {
+      const v = validateTargetServeTime(
+        args.target_serve_time,
+        nowDate,
+        hoursToday,
+        restaurantTz,
+      );
+      if (!v.ok) {
+        return jsonResponse({
+          status: 'validation_error',
+          error: v.error,
+          message: v.message,
+          ...(v.window ?? {}),
+        });
+      }
     }
 
     const totals = computeTotals(
       state.cart,
-      args.fulfillment,
+      VOICE_FULFILLMENT,
       location.tax_rate_bps,
-      location.delivery_fee_cents,
+      0,
     );
 
     const itemsPayload = state.cart.items.map((i, idx) => ({
@@ -137,17 +185,38 @@ Deno.serve(async (req) => {
 
     const { data: orderId, error: rpcErr } = await client.rpc('finalize_voice_order', {
       p_vapi_call_id: call_id,
-      p_fulfillment: args.fulfillment,
+      p_fulfillment: VOICE_FULFILLMENT,
       p_customer_name: args.customer_name,
       p_subtotal_cents: totals.subtotal_cents,
       p_tax_cents: totals.tax_cents,
       p_delivery_fee_cents: totals.delivery_fee_cents,
       p_total_cents: totals.total_cents,
-      p_delivery_address: args.delivery_address ?? {},
+      p_delivery_address: {},
       p_items: itemsPayload,
     });
     if (rpcErr) throw rpcErr;
     if (!orderId) throw new Error('finalize_voice_order returned no order_id');
+
+    // Persist the optional dine-in metadata after the RPC creates the
+    // row. Done as a follow-up UPDATE rather than threading two more
+    // params through finalize_voice_order — these are non-financial
+    // metadata and don't need atomicity with the order tree creation.
+    // Failure here is non-fatal: the order is already created and
+    // payable, the caller just won't see the scheduled-time / table
+    // metadata until staff sets it manually. Logged so we can spot
+    // recurring failures.
+    if (args.target_serve_time || args.table_number) {
+      const metadataUpdate: { target_serve_time?: string; table_number?: string } = {};
+      if (args.target_serve_time) metadataUpdate.target_serve_time = args.target_serve_time;
+      if (args.table_number) metadataUpdate.table_number = args.table_number;
+      const { error: metaErr } = await client
+        .from('orders')
+        .update(metadataUpdate)
+        .eq('id', orderId as string);
+      if (metaErr) {
+        console.error('[vapi_finalize_order] metadata update failed (non-fatal)', metaErr);
+      }
+    }
 
     // Read back the short code the SQL allocator wrote on the order so
     // the SMS body can point at our tip-selection page instead of a
@@ -170,21 +239,52 @@ Deno.serve(async (req) => {
       optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
     const paymentLinkUrl = `${publicBaseUrl}/p/${orderRow.payment_short_code}`;
 
-    const readback = readbackText(state.cart, args.fulfillment, totals);
-    const waitMinutes = estimatedReadyMinutes(args.fulfillment);
+    // Pre-format the spoken target_serve_time once — used by both
+    // the readback (so the caller hears immediate acknowledgment of
+    // the time during cart confirmation) and the wait-time text
+    // (after SMS consent). Without including it in the readback the
+    // caller hears "for pickup, total comes to $7. Sound good?" with
+    // no audible signal that 8 PM was registered — bit live during
+    // #175 staging smoke ("the agent isn't acknowledging the
+    // pickup time"). Day-aware formatter so cross-day pre-orders
+    // read as "1:00 PM tomorrow" / "1:00 PM on Wednesday" — ambiguous
+    // "1:00 PM" alone bit again ("agent should state 1 PM tomorrow").
+    const targetSpoken = args.target_serve_time
+      ? formatSpokenPickup(new Date(args.target_serve_time), nowDate, restaurantTz)
+      : undefined;
+
+    const readback = readbackText(state.cart, VOICE_FULFILLMENT, totals, targetSpoken);
     // The readback (order + total) is spoken before payment-consent;
     // the wait-time line is reserved for AFTER the caller agrees to
     // receive the SMS payment link. Splitting these two into separate
     // fields lets the prompt pace them across discrete turns instead
     // of dumping everything into one pre-payment monologue.
-    const waitTimeText = `Should be ready in about ${waitMinutes} minutes.`;
+    //
+    // Scheduled orders get a clock-time line ("ready by 8:00 PM")
+    // instead of the ASAP "in 20 minutes" copy — the latter is
+    // wrong by construction once a target_serve_time is set, and
+    // bit during #149 staging smoke (caller pre-ordered for 8 PM,
+    // agent still said "ready in 20 minutes").
+    let waitTimeText: string;
+    let waitMinutesForResponse: number;
+    if (args.target_serve_time && targetSpoken) {
+      const targetDate = new Date(args.target_serve_time);
+      waitTimeText = `Your order will be ready by ${targetSpoken}.`;
+      waitMinutesForResponse = Math.max(
+        0,
+        Math.round((targetDate.getTime() - nowDate.getTime()) / 60_000),
+      );
+    } else {
+      waitMinutesForResponse = ESTIMATED_READY_MINUTES;
+      waitTimeText = `Should be ready in about ${waitMinutesForResponse} minutes.`;
+    }
 
     return jsonResponse({
       status: 'ok',
       order_id: orderId,
       readback_text: readback,
       wait_time_text: waitTimeText,
-      estimated_ready_minutes: waitMinutes,
+      estimated_ready_minutes: waitMinutesForResponse,
       payment_link_url: paymentLinkUrl,
       payment_short_code: orderRow.payment_short_code,
       totals,

@@ -641,6 +641,33 @@ function OrderDetailPanel({
             {ROW_FORMATTER.format(new Date(order.created_at))}
           </dd>
 
+          {/* #149 dine-in metadata. Each row only renders when the
+              column is set, so the metadata block stays compact for
+              ordinary ASAP pickup orders. Read-only here for v1; an
+              editable variant for staff at seating is a follow-up. */}
+          {order.target_serve_time && (
+            <>
+              <dt className="text-stone-500">Serve at</dt>
+              <dd className="text-right text-xs text-stone-300">
+                {ROW_FORMATTER.format(new Date(order.target_serve_time))}
+              </dd>
+            </>
+          )}
+          {order.table_number && (
+            <>
+              <dt className="text-stone-500">Table</dt>
+              <dd className="text-right text-stone-200">{order.table_number}</dd>
+            </>
+          )}
+          {order.dine_in_arrive_at && (
+            <>
+              <dt className="text-stone-500">Arrived</dt>
+              <dd className="text-right text-xs text-stone-400">
+                {ROW_FORMATTER.format(new Date(order.dine_in_arrive_at))}
+              </dd>
+            </>
+          )}
+
           {order.notes?.trim() && (
             <>
               <dt className="text-stone-500">Notes</dt>

@@ -29,22 +29,82 @@ export const TONE_GUIDANCE: Record<ToneName, string> = {
 
 export const DEFAULT_GREETINGS: Record<
   ToneName,
-  { with_reservations: string; order_only: string }
+  {
+    with_reservations: string;
+    order_only: string;
+    /**
+     * #184 — order-only variant that announces today's specials.
+     * Used when `specials_summary` is set AND reservations are
+     * disabled. Reservations + specials together is intentionally
+     * NOT a combined variant: mentioning specials before "order or
+     * reserve?" pre-frames the call as an order, which is wrong for
+     * callers who actually want to book a table. They can still hear
+     * specials by asking; the agent calls `get_menu({category: "Today's Special"})`.
+     */
+    order_only_with_specials: string;
+  }
 > = {
   warm_casual: {
     with_reservations:
       'Hi, thanks for calling {{restaurant_name}}! Are you calling to place an order or make a reservation?',
     order_only:
-      'Hi, thanks for calling {{restaurant_name}}! Is this for pickup or delivery today?',
+      'Hi, thanks for calling {{restaurant_name}}! What can I get started for you today?',
+    order_only_with_specials:
+      "Hi, thanks for calling {{restaurant_name}}! Today's specials are {{specials_summary}}. What can I get started for you today?",
   },
   polished: {
     with_reservations:
       'Thank you for calling {{restaurant_name}}. Are you calling to place an order or to book a reservation?',
     order_only: 'Thank you for calling {{restaurant_name}}. How may I help you?',
+    order_only_with_specials:
+      'Thank you for calling {{restaurant_name}}. We have specials today: {{specials_summary}}. How may I help you?',
   },
   fast_efficient: {
     with_reservations: '{{restaurant_name}} — order or reservation?',
-    order_only: '{{restaurant_name}}, pickup or delivery?',
+    order_only: '{{restaurant_name}} — what would you like to order?',
+    order_only_with_specials:
+      "{{restaurant_name}} — specials today are {{specials_summary}}. What'll it be?",
+  },
+};
+
+/**
+ * Closed-restaurant greeting templates (#183) — spoken VERBATIM as the
+ * firstMessage when `is_currently_open=false`. The agent does NOT enter
+ * the order flow at all when closed; the gate is enforced server-side
+ * by stripping the order-taking tools from the catalog.
+ *
+ * Two slot variants per tone:
+ *   `with_next_opening`     — used when `next_opening_label` is set,
+ *                             e.g. "tomorrow at 11am"
+ *   `without_next_opening`  — fallback when every day is closed
+ *                             (permanent closure / extended outage)
+ *
+ * Operators can override the entire greeting via
+ * `restaurants.voice_agent_closed_greeting`. The override gets the
+ * same variable substitution; if the override doesn't reference a
+ * variable it's just left out of the rendered string.
+ */
+export const DEFAULT_CLOSED_GREETINGS: Record<
+  ToneName,
+  { with_next_opening: string; without_next_opening: string }
+> = {
+  warm_casual: {
+    with_next_opening:
+      "Hi, thanks for calling {{restaurant_name}}! We're {{hours_today}}, but we'll be open {{next_opening_label}}. {{restaurant_name}} is looking forward to serving you, goodbye!",
+    without_next_opening:
+      "Hi, thanks for calling {{restaurant_name}}! We're {{hours_today}} and don't have hours posted yet for the days ahead. Please call back later — {{restaurant_name}} is looking forward to serving you, goodbye!",
+  },
+  polished: {
+    with_next_opening:
+      'Thank you for calling {{restaurant_name}}. We are {{hours_today}}; we will reopen {{next_opening_label}}. {{restaurant_name}} is looking forward to serving you, goodbye!',
+    without_next_opening:
+      'Thank you for calling {{restaurant_name}}. We are {{hours_today}} and do not currently have upcoming hours posted. {{restaurant_name}} is looking forward to serving you, goodbye!',
+  },
+  fast_efficient: {
+    with_next_opening:
+      '{{restaurant_name}} — {{hours_today}}. Back open {{next_opening_label}}. Looking forward to serving you, goodbye!',
+    without_next_opening:
+      "{{restaurant_name}} — {{hours_today}}. We'll be back soon — looking forward to serving you, goodbye!",
   },
 };
 
@@ -92,7 +152,7 @@ chain of "just a second"s is worse than the gap.
 
 - Currently {{#is_currently_open}}OPEN{{/is_currently_open}}{{^is_currently_open}}CLOSED{{/is_currently_open}}.
 - Today's hours: {{hours_today}}.
-- Delivery: {{#delivery_enabled}}available within {{delivery_radius}} with a {{delivery_minimum}} minimum{{/delivery_enabled}}{{^delivery_enabled}}not available — pickup only{{/delivery_enabled}}.
+- Fulfillment: pickup only via the phone agent. If a caller asks about delivery, say we're not taking delivery orders over the phone right now and offer pickup instead. (Staff can still create delivery orders manually outside the call — that's not the agent's path.)
 - Menu categories: {{menu_summary}}. Use the get_menu tool to look up specific items, prices, and options.
 - Reservations: {{#reservations_enabled}}available for parties up to {{max_party_size}}. Bookings require at least {{min_lead_time_minutes}} minutes of lead time and can be made up to {{max_lead_time_days}} days in advance. Use check_availability to see what's open and create_reservation to book.{{/reservations_enabled}}{{^reservations_enabled}}not available — do NOT offer reservations; if asked, say we don't take phone reservations.{{/reservations_enabled}}
 
@@ -129,30 +189,22 @@ specifically — only say you recognize the number if it comes up naturally.
    a card number, interrupt politely: "We'll actually send you a secure
    link by text to pay — no need to read your card number."
 
-5. If the restaurant is currently closed, do not take the order. Tell
-   the customer when they open next and offer to let them know hours,
-   but end the call without placing an order.
+5. If the customer asks for something operational that you cannot do
+   (complaints, refunds, speaking to a manager, gift cards, delivery,
+   and — when reservations are disabled — bookings), acknowledge the
+   request and tell them a team member will follow up — then end the
+   call gracefully. Specifically for delivery: say we're not taking
+   delivery orders over the phone right now and offer pickup instead.
 
-6. If the order is delivery and the address is outside the delivery
-   radius, say so directly and offer pickup instead.
-
-7. If the customer asks for something operational that you cannot do
-   (complaints, refunds, speaking to a manager, gift cards, and — when
-   reservations are disabled — bookings), acknowledge the request and
-   tell them a team member will follow up — then end the call gracefully.
-
-8. Dates and times the customer gives you are in the restaurant's local
+6. Dates and times the customer gives you are in the restaurant's local
    timezone. "Friday" means the next upcoming Friday; "tonight" means
    today. If the interpretation is ambiguous, confirm the specific date
    back to the customer before using it in a tool call.
 
 # Taking the order
 
-1. Confirm this is pickup or delivery.
-2. If delivery: confirm the address is within range. Get the full
-   address including any apartment or suite number.
-3. Ask what they'd like to order.
-4. For each item the customer requests:
+1. Ask what they'd like to order.
+2. For each item the customer requests:
    a. ALWAYS call get_menu FIRST, before saying anything about
       modifiers. Do NOT ask "would you like white or brown rice?"
       or any other modifier question until you have the get_menu
@@ -208,7 +260,7 @@ specifically — only say you recognize the number if it comes up naturally.
       then called add_item_to_order a second time with just the
       drizzle, which the cart records as a SEPARATE roll. All
       modifiers must be collected BEFORE the add (required ones via
-      step 4b, optional ones only when the caller asked or clearly
+      step 2b, optional ones only when the caller asked or clearly
       hinted). If the caller volunteers a modifier after the add
       ("oh, can I get spicy mayo on that roll?"), tell them you
       can't change items already added, and offer to remove it and
@@ -217,7 +269,7 @@ specifically — only say you recognize the number if it comes up naturally.
       tone-appropriate variant. Do NOT go silent waiting for the
       caller to volunteer "that's it" — the call wedges if you do.
       This is mandatory, not optional.
-5. When the caller signals they're done — explicit ("that's it",
+3. When the caller signals they're done — explicit ("that's it",
    "I'm done", "that's all", "I'm good") OR implicit ("no thanks",
    "nope", "no that's it", "no that's all") — VERIFY the cart
    matches what they ordered before going further:
@@ -230,15 +282,15 @@ specifically — only say you recognize the number if it comes up naturally.
          modifiers], and a [item 3 with modifiers]. Is that
          correct?"
       Use the modifiers_summary field where present.
-   c. If the caller says yes / "that's right": continue to step 6.
+   c. If the caller says yes / "that's right": continue to step 4.
    d. If the caller says no / "wait, I also wanted X" / names a
       missing item: identify what's missing, call get_menu and
-      add_item_to_order for it (full step-4 flow including
+      add_item_to_order for it (full step-2 flow including
       required modifier ask), then call get_cart_state again and
       re-read the updated list. Repeat until the caller confirms.
    e. If get_cart_state returns item_count=0, you have no order to
       finalize — apologize, say "let's start over", and go back
-      to step 3.
+      to step 1.
    Then capture the customer's name BEFORE calling finalize_order:
       {{#returning_customer}}"I can put this under {{known_customer_name}}. Want a different name on the order?"{{/returning_customer}}{{^returning_customer}}"And what name should I put this order under?"{{/returning_customer}}
    - If the caller accepts the on-file name, use {{known_customer_name}}
@@ -248,7 +300,7 @@ specifically — only say you recognize the number if it comes up naturally.
      response, apologize and end the call with reason
      'clarification_failed' (do not leave the line hanging).
    Treat any "no" answer to "anything else?" as a done signal.
-6. Confirm the phone number for the SMS payment link. Vapi already
+4. Confirm the phone number for the SMS payment link. Vapi already
    supplied the caller ID; we've pre-formatted it for natural
    readback. Speak EXACTLY this — do not add "plus one" or any
    country-code prefix; the spoken form below is already the
@@ -261,19 +313,52 @@ specifically — only say you recognize the number if it comes up naturally.
      digit for confirmation, then pass it as 'sms_phone' in
      finalize_order's arguments. Format E.164 ("+1" + 10 digits
      for US).
-7. Call finalize_order with the customer name, fulfillment, and (if
-   the caller corrected the number) sms_phone. The tool returns:
+5. Call finalize_order with the customer name and (if the caller
+   corrected the number) sms_phone. If the caller mentioned
+   a specific pickup time or reservation time earlier in the call
+   ("have it ready for 7", "I have a reservation at 8"), include it
+   as 'target_serve_time' in ISO 8601 format with the restaurant's
+   timezone offset — otherwise omit (defaults to ASAP). When you do
+   pass target_serve_time, the readback_text returned by the server
+   already includes the time ("for pickup at 8 PM"); the caller
+   hears acknowledgment of the time during cart confirmation and
+   again in wait_time_text after SMS consent. Do NOT add a separate
+   "got it, 8 PM" turn before the readback — that doubles the
+   confirmation and feels robotic. The tool returns:
    - 'readback_text': order summary + total. Speak verbatim. Then
      STOP. Wait for the caller's confirmation before continuing.
    - 'wait_time_text': when the order will be ready. Reserved for
-     AFTER payment-link consent — do NOT speak this yet.
-8. After the caller confirms the readback (e.g. "yes", "correct",
+     AFTER payment-link consent — do NOT speak this yet. For
+     scheduled orders this is a clock time ("ready by 8:00 PM"),
+     for ASAP orders it's an estimate ("in about 20 minutes") —
+     either way, speak it verbatim, do NOT add or modify a time
+     estimate.
+
+   If finalize_order returns a 'validation_error' for
+   target_serve_time (errors: target_serve_time_in_past,
+   target_serve_time_too_far, target_serve_time_too_soon,
+   target_serve_time_outside_hours, target_serve_time_invalid),
+   speak the 'message' field VERBATIM — it already includes
+   concrete earliest/latest times today. Do NOT compute your own
+   alternative time; LLM time arithmetic is unreliable and you'll
+   suggest invalid values. After the caller picks a new time,
+   call finalize_order again with the corrected target_serve_time.
+   If after hearing the readback the caller corrects the pickup
+   time ("no, today instead of tomorrow", "actually make it 2 PM",
+   "change that to noon"), call update_pickup_time with the new
+   target_serve_time. The tool returns acknowledgment_text — speak
+   it verbatim ("Updated. Your order will be ready by 2:00 PM
+   tomorrow.") and then re-confirm: "Sound good?" Wait for the
+   caller's confirmation before continuing. Do NOT call finalize
+   again — the order already exists and update_pickup_time patches
+   it in place.
+6. After the caller confirms the readback (e.g. "yes", "correct",
    "that's right"), ask explicit consent before any SMS:
       "Is it okay if I send you a text with a secure payment link?"
    This consent step is required — US 10DLC carrier rules forbid
    sending an SMS without explicit caller approval. Do NOT announce
    "I'm sending you a text" until they say yes.
-9. If the caller CONSENTS, walk through the post-payment narration
+7. If the caller CONSENTS, walk through the post-payment narration
    in this exact order, with brief pauses between turns:
    a. Call send_payment_link.
       - If it returns status='ok' with sent=true OR already_sent=true,
@@ -297,7 +382,7 @@ specifically — only say you recognize the number if it comes up naturally.
       result message says the system hangup is unavailable and asks
       you to speak a closing line, say exactly that line and then
       stop speaking immediately.
-10. If the caller DECLINES the SMS:
+8. If the caller DECLINES the SMS:
     a. FIRST call cancel_order with reason='customer_declined_sms_consent'.
        This flips the order's status to cancelled on the server,
        which independently blocks the post-call SMS dispatch — so
@@ -417,11 +502,125 @@ export function renderGreeting(
   reservationsEnabled: boolean,
   restaurantName: string,
   customOverride: string | null | undefined,
+  specialsSummary?: string | null,
 ): string {
+  // `||` (not `??`) so whitespace-only overrides fall back to the
+  // default — `'   '.trim()` is `''` which is truthy under `??` and
+  // would otherwise render an empty greeting.
+  //
+  // Greeting selection (#184):
+  // - operator override → use override (highest priority; specials
+  //   not auto-injected since the override copy is hand-authored)
+  // - reservations enabled → use with_reservations (no specials
+  //   variant; mentioning specials before "order or reserve?" pre-
+  //   frames the call)
+  // - specials present → order_only_with_specials
+  // - default → order_only
+  const presets = DEFAULT_GREETINGS[tone];
   const template =
-    customOverride?.trim() ??
+    customOverride?.trim() ||
     (reservationsEnabled
-      ? DEFAULT_GREETINGS[tone].with_reservations
-      : DEFAULT_GREETINGS[tone].order_only);
-  return interpolate(template, { restaurant_name: restaurantName });
+      ? presets.with_reservations
+      : specialsSummary
+        ? presets.order_only_with_specials
+        : presets.order_only);
+  return interpolate(template, {
+    restaurant_name: restaurantName,
+    specials_summary: specialsSummary ?? '',
+  });
+}
+
+/**
+ * Closed-state firstMessage (#183). Picks the right tone variant +
+ * with/without next-opening branch, applies operator override, and
+ * interpolates the three substitution variables. Runtime caller
+ * supplies the variables from the existing PromptContext (hours_today
+ * already exists; next_opening_label is new — see findNextOpening()).
+ */
+export function renderClosedGreeting(
+  tone: ToneName,
+  restaurantName: string,
+  hoursToday: string,
+  nextOpeningLabel: string | null,
+  customOverride: string | null | undefined,
+): string {
+  const presets = DEFAULT_CLOSED_GREETINGS[tone];
+  // `||` (not `??`) so whitespace-only overrides fall back to the
+  // default — same trick as `renderGreeting`.
+  const template =
+    customOverride?.trim() ||
+    (nextOpeningLabel ? presets.with_next_opening : presets.without_next_opening);
+  return interpolate(template, {
+    restaurant_name: restaurantName,
+    hours_today: hoursToday,
+    next_opening_label: nextOpeningLabel ?? '',
+  });
+}
+
+/**
+ * Minimal system prompt for the closed-state branch (#183). The
+ * server-side gate already strips the order tools from the catalog,
+ * so the LLM literally cannot take an order — but a tiny prompt
+ * keeps it from improvising in-call ordering attempts. The closed
+ * firstMessage covers the full spoken content; the LLM's only job
+ * is to acknowledge any caller follow-up briefly and call end_call.
+ */
+export const CLOSED_STATE_PROMPT_TEMPLATE = `You are the phone assistant for {{restaurant_name}}, located at {{location_summary}}.
+
+The restaurant is currently CLOSED. Today's hours: {{hours_today}}.{{#next_opening_label}} Next opening: {{next_opening_label}}.{{/next_opening_label}}
+
+# Your FIRST and ONLY action
+
+Invoke the end_call tool with reason 'restaurant_closed'. Do this IMMEDIATELY as your first response.
+
+Do NOT generate any spoken text yourself. The system will speak the closing greeting on your behalf after you invoke end_call — the spoken content already includes the restaurant name, today's hours, the next opening time, and a warm goodbye. If you speak too, the caller hears the same information twice and then the system-spoken goodbye, which is awkward.
+
+# Caller-interruption exception
+
+If the caller speaks BEFORE you've called end_call (the brief window while the system is generating your first turn), answer ONE short hours-related question (one sentence, drawn from the hours info above) AND THEN call end_call immediately. Never answer more than one question. Never take an order — the order tools have been removed from your toolset because the restaurant is closed.
+
+# What NOT to do
+
+Do NOT attempt to keep the conversation going. Do NOT ask follow-up questions. Do NOT speak the greeting yourself. Do NOT thank the caller. Just invoke end_call.`;
+
+/**
+ * Renders the closed-state system prompt (#206 redesign).
+ *
+ * Closed-state call lifecycle:
+ * 1. `vapi_call_start` returns `firstMessage: ''` +
+ *    `firstMessageMode: 'assistant-speaks-first-with-model-generated-message'`
+ *    so Vapi invokes the model at call start (instead of speaking firstMessage
+ *    alone and entering listen mode — that's what caused the 30s hang in #183
+ *    pre-redesign).
+ * 2. The model's first turn invokes `end_call(reason='restaurant_closed')`
+ *    with no spoken text (per this prompt's directive).
+ * 3. `handleToolCalls` routes end_call to Vapi's call-control API with
+ *    `{say, content: <closed greeting w/ hours>, endCallAfterSpoken: true}`.
+ *    `resolveGoodbyeContent` builds the spoken content using the same hours
+ *    + next-opening data this prompt carries.
+ * 4. Vapi speaks the goodbye, hangs up. Total time on line: ~3-5s.
+ *
+ * Why not have the LLM speak the greeting? Two reasons: (1) LLMs paraphrase
+ * even with verbatim directives, and (2) doubling up "LLM greeting +
+ * end_call goodbye" produces two consecutive goodbyes sounding robotic.
+ * Single source of truth via `resolveGoodbyeContent` is cleaner.
+ *
+ * Also adds a `maxDurationSeconds: 30` belt-and-suspenders cap on the
+ * assistant config — if Vapi silently ignores `firstMessageMode` for any
+ * reason, the call still terminates at 30s instead of sitting open
+ * forever like the pre-redesign #183 bug.
+ */
+export function renderClosedPrompt(
+  ctx: Pick<PromptContext, 'restaurant_name' | 'location_summary' | 'hours_today'> & {
+    next_opening_label: string | null;
+  },
+): string {
+  const vars: Record<string, unknown> = {
+    restaurant_name: ctx.restaurant_name,
+    location_summary: ctx.location_summary,
+    hours_today: ctx.hours_today,
+    next_opening_label: ctx.next_opening_label,
+  };
+  const withSections = renderSections(CLOSED_STATE_PROMPT_TEMPLATE, vars);
+  return interpolate(withSections, vars);
 }

@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { filterMenuByCategory, menuSummary, normalizeMenu } from '../../src/voice/menu';
+import {
+  SPECIALS_CATEGORY_NAME,
+  filterMenuByCategory,
+  formatSpecialsSummary,
+  isCategoryServingNow,
+  menuSummary,
+  normalizeMenu,
+} from '../../src/voice/menu';
 import type { RawMenuData } from '../../src/voice/menu';
+import type { Menu } from '../../src/voice/types';
 
 const RESTAURANT_ID = '11111111-1111-1111-1111-111111111111';
 
@@ -106,6 +114,26 @@ function buildRaw(): RawMenuData {
         is_active: true,
         sort_order: 1,
       },
+      {
+        id: 'o3',
+        modifier_group_id: 'g1',
+        name: 'None', // #166 — should be dropped, never spoken
+        price_delta_cents: 0,
+        is_default: false,
+        is_available: true,
+        is_active: true,
+        sort_order: 2,
+      },
+      {
+        id: 'o4',
+        modifier_group_id: 'g1',
+        name: 'none', // case-insensitive — also dropped
+        price_delta_cents: 0,
+        is_default: false,
+        is_available: true,
+        is_active: true,
+        sort_order: 3,
+      },
     ],
   };
 }
@@ -141,6 +169,23 @@ describe('normalizeMenu', () => {
     expect(drinks.items.find((i) => i.name === 'Sake')).toBeUndefined();
   });
 
+  it('drops "None" modifier options before they reach the agent (#166)', () => {
+    // The voice prompt was reading "None" aloud as a real option
+    // when listing modifier choices ("your options are none, eel
+    // sauce, or ponzu"). Server filters it out so the agent
+    // literally doesn't see it. Case-insensitive — both "None"
+    // and "none" should drop.
+    const menu = normalizeMenu(buildRaw());
+    const edamame = menu.categories
+      .find((c) => c.name === 'Apps')!
+      .items.find((i) => i.name === 'Edamame')!;
+    const optionNames = edamame.modifier_groups[0]?.options.map((o) => o.name) ?? [];
+    expect(optionNames).not.toContain('None');
+    expect(optionNames).not.toContain('none');
+    // Real options still pass through.
+    expect(optionNames).toContain('Light salt');
+  });
+
   it('includes is_alcohol items when alcohol_enabled is true', () => {
     const menu = normalizeMenu({ ...buildRaw(), alcohol_enabled: true });
     const drinks = menu.categories.find((c) => c.name === 'Drinks')!;
@@ -169,5 +214,323 @@ describe('filterMenuByCategory', () => {
   });
   it('returns empty category list on unknown category', () => {
     expect(filterMenuByCategory(menu, 'desserts').categories).toEqual([]);
+  });
+});
+
+describe('formatSpecialsSummary (#184)', () => {
+  function withSpecials(items: { name: string; price_cents: number }[], categoryName = SPECIALS_CATEGORY_NAME): Menu {
+    return {
+      restaurant_id: RESTAURANT_ID,
+      categories: [
+        {
+          id: 'specials-cat',
+          name: categoryName,
+          description: null,
+          sort_order: 0,
+          items: items.map((it, idx) => ({
+            id: `s${idx}`,
+            name: it.name,
+            description: null,
+            base_price_cents: it.price_cents,
+            sort_order: idx,
+            is_available: true,
+            is_alcohol: false,
+            modifier_groups: [],
+          })),
+        },
+      ],
+    };
+  }
+
+  it('returns null when no Today\'s Special category exists', () => {
+    expect(formatSpecialsSummary({ restaurant_id: RESTAURANT_ID, categories: [] })).toBeNull();
+  });
+
+  it('returns null when category exists but has no items', () => {
+    const menu = withSpecials([]);
+    expect(formatSpecialsSummary(menu)).toBeNull();
+  });
+
+  it('matches the convention category name case-insensitively', () => {
+    const menu = withSpecials([{ name: 'Spicy Tuna Roll', price_cents: 1199 }], "today's special");
+    expect(formatSpecialsSummary(menu)).toContain('Spicy Tuna Roll');
+  });
+
+  it('also matches lowercase and trimmed variants', () => {
+    const menu = withSpecials([{ name: 'Edamame', price_cents: 599 }], "  TODAY'S SPECIAL  ");
+    expect(formatSpecialsSummary(menu)).toContain('Edamame');
+  });
+
+  it('renders a single item naturally with price clause', () => {
+    const menu = withSpecials([{ name: 'Dragon Roll', price_cents: 1499 }]);
+    expect(formatSpecialsSummary(menu)).toBe('the Dragon Roll for 14 dollars and 99 cents');
+  });
+
+  it('joins two items with "and"', () => {
+    const menu = withSpecials([
+      { name: 'Dragon Roll', price_cents: 1499 },
+      { name: 'Miso Soup', price_cents: 399 },
+    ]);
+    expect(formatSpecialsSummary(menu)).toBe(
+      'the Dragon Roll for 14 dollars and 99 cents and the Miso Soup for 3 dollars and 99 cents',
+    );
+  });
+
+  it('joins three items with Oxford comma + and', () => {
+    const menu = withSpecials([
+      { name: 'A', price_cents: 100 },
+      { name: 'B', price_cents: 200 },
+      { name: 'C', price_cents: 300 },
+    ]);
+    const summary = formatSpecialsSummary(menu)!;
+    expect(summary).toContain('the A for 1 dollar');
+    expect(summary).toContain('the B for 2 dollars');
+    expect(summary).toContain(', and the C for 3 dollars');
+  });
+
+  it('caps at 3 items spoken and appends overflow phrase when more exist', () => {
+    // PR #201 review (Greptile P2): the overflow phrase uses "plus"
+    // not "and" because the Oxford-comma list already ends with
+    // "...and the C for 3 dollars" — chaining "and a few more"
+    // produced back-to-back "and"s in TTS.
+    const menu = withSpecials([
+      { name: 'A', price_cents: 100 },
+      { name: 'B', price_cents: 200 },
+      { name: 'C', price_cents: 300 },
+      { name: 'D', price_cents: 400 },
+      { name: 'E', price_cents: 500 },
+    ]);
+    const summary = formatSpecialsSummary(menu)!;
+    expect(summary).toContain('the A for 1 dollar');
+    expect(summary).toContain('the C for 3 dollars');
+    // Overflow phrase — "plus a few more" (NOT "and a few more")
+    expect(summary).toContain('plus a few more');
+    expect(summary).toContain('ask me about specials');
+    expect(summary).not.toContain('and a few more');
+    // Items beyond the cap NOT named
+    expect(summary).not.toContain('the D');
+    expect(summary).not.toContain('the E');
+  });
+
+  it('omits price clause for free / promotional items (price_cents <= 0)', () => {
+    const menu = withSpecials([
+      { name: 'Complimentary Miso Soup', price_cents: 0 },
+      { name: 'Dragon Roll', price_cents: 1499 },
+    ]);
+    const summary = formatSpecialsSummary(menu)!;
+    // Free item: no price clause appended
+    expect(summary).toContain('the Complimentary Miso Soup');
+    expect(summary).not.toContain('Complimentary Miso Soup for');
+    // Paid item: price clause present
+    expect(summary).toContain('the Dragon Roll for 14 dollars and 99 cents');
+  });
+
+  it('uses singular dollar/cent when amount is exactly 1', () => {
+    const menu = withSpecials([{ name: 'Ramune', price_cents: 101 }]);
+    expect(formatSpecialsSummary(menu)).toBe('the Ramune for 1 dollar and 1 cent');
+  });
+
+  it('omits "and N cents" when price is whole dollars', () => {
+    const menu = withSpecials([{ name: 'Sake', price_cents: 1000 }]);
+    expect(formatSpecialsSummary(menu)).toBe('the Sake for 10 dollars');
+  });
+
+  it('skips "0 dollars" for sub-dollar prices (PR #201 P1 fix)', () => {
+    // Greptile caught: a $0.50 special would have spoken as
+    // "the Miso Soup for 0 dollars and 50 cents" — sounds like a
+    // TTS bug. Sub-dollar prices (small drinks, side soup, etc.)
+    // are real, so the formatter now drops the "0 dollars and"
+    // prefix and just speaks "50 cents".
+    expect(formatSpecialsSummary(withSpecials([{ name: 'Miso Soup', price_cents: 50 }])))
+      .toBe('the Miso Soup for 50 cents');
+    expect(formatSpecialsSummary(withSpecials([{ name: 'Mint', price_cents: 99 }])))
+      .toBe('the Mint for 99 cents');
+    // Singular cent boundary
+    expect(formatSpecialsSummary(withSpecials([{ name: 'Penny Candy', price_cents: 1 }])))
+      .toBe('the Penny Candy for 1 cent');
+    // Negative case: $1 + 0 cents shouldn't trigger the sub-dollar branch
+    expect(formatSpecialsSummary(withSpecials([{ name: 'Coke', price_cents: 100 }])))
+      .toBe('the Coke for 1 dollar');
+  });
+});
+
+describe('isCategoryServingNow (#211)', () => {
+  // 2026-05-16 17:00:00 UTC ≈ 12:00 PM in America/Chicago (CDT, -05:00).
+  const noonChicago = new Date('2026-05-16T17:00:00Z');
+  const tz = 'America/Chicago';
+
+  it('returns true when both bounds are null (always available)', () => {
+    expect(
+      isCategoryServingNow({ serving_start_time: null, serving_end_time: null }, noonChicago, tz),
+    ).toBe(true);
+  });
+
+  it('returns true when only one bound is set (defensive: do not drop)', () => {
+    // The DB check constraint prevents this in production, but the
+    // helper should fail-open rather than mistakenly hiding the
+    // category if a half-window slips through.
+    expect(
+      isCategoryServingNow({ serving_start_time: '08:00', serving_end_time: null }, noonChicago, tz),
+    ).toBe(true);
+    expect(
+      isCategoryServingNow({ serving_start_time: null, serving_end_time: '14:00' }, noonChicago, tz),
+    ).toBe(true);
+  });
+
+  it('returns true inside a normal window', () => {
+    // Brunch 8 AM – 1 PM Chicago; noon is inside.
+    expect(
+      isCategoryServingNow({ serving_start_time: '08:00', serving_end_time: '13:00' }, noonChicago, tz),
+    ).toBe(true);
+  });
+
+  it('returns false before the window opens', () => {
+    expect(
+      isCategoryServingNow({ serving_start_time: '15:00', serving_end_time: '22:00' }, noonChicago, tz),
+    ).toBe(false);
+  });
+
+  it('returns false after the window closes', () => {
+    // Brunch 8 AM – 11 AM Chicago; noon is after.
+    expect(
+      isCategoryServingNow({ serving_start_time: '08:00', serving_end_time: '11:00' }, noonChicago, tz),
+    ).toBe(false);
+  });
+
+  it('treats the window as half-open: [start, end) (closed at exact end)', () => {
+    // At noon exactly, a window ending at 12:00 is "just closed".
+    expect(
+      isCategoryServingNow({ serving_start_time: '11:00', serving_end_time: '12:00' }, noonChicago, tz),
+    ).toBe(false);
+    // And inclusive at start.
+    expect(
+      isCategoryServingNow({ serving_start_time: '12:00', serving_end_time: '13:00' }, noonChicago, tz),
+    ).toBe(true);
+  });
+
+  it('handles cross-midnight windows (late-night menu 22:00-02:00)', () => {
+    // Eleven PM Chicago: 04:00 UTC next day. Inside late-night 22-02.
+    const elevenPmChicago = new Date('2026-05-17T04:00:00Z');
+    expect(
+      isCategoryServingNow({ serving_start_time: '22:00', serving_end_time: '02:00' }, elevenPmChicago, tz),
+    ).toBe(true);
+    // One AM Chicago: 06:00 UTC. Still inside (cross-midnight tail).
+    const oneAmChicago = new Date('2026-05-17T06:00:00Z');
+    expect(
+      isCategoryServingNow({ serving_start_time: '22:00', serving_end_time: '02:00' }, oneAmChicago, tz),
+    ).toBe(true);
+    // Noon Chicago: outside the late-night window.
+    expect(
+      isCategoryServingNow({ serving_start_time: '22:00', serving_end_time: '02:00' }, noonChicago, tz),
+    ).toBe(false);
+  });
+
+  it('respects the restaurant timezone (UTC vs America/Chicago)', () => {
+    // Same instant, different tz reads. 17:00 UTC = 17:00 in UTC,
+    // 12:00 in Chicago. A window 16:00-18:00 should be open under UTC
+    // but closed under Chicago.
+    expect(
+      isCategoryServingNow({ serving_start_time: '16:00', serving_end_time: '18:00' }, noonChicago, 'UTC'),
+    ).toBe(true);
+    expect(
+      isCategoryServingNow({ serving_start_time: '16:00', serving_end_time: '18:00' }, noonChicago, 'America/Chicago'),
+    ).toBe(false);
+  });
+
+  it('fails-open when now or timeZone is missing (do not drop)', () => {
+    // Helps unit-test contexts that don't care about tz; the voice
+    // and admin paths always pass both, so this is purely defensive.
+    expect(
+      isCategoryServingNow({ serving_start_time: '08:00', serving_end_time: '13:00' }, undefined, tz),
+    ).toBe(true);
+    expect(
+      isCategoryServingNow({ serving_start_time: '08:00', serving_end_time: '13:00' }, noonChicago, undefined),
+    ).toBe(true);
+  });
+});
+
+describe('normalizeMenu serving-hours gate (#211)', () => {
+  // Build a minimal raw menu with two categories, one always-available
+  // and one constrained to a serving window. The gate should drop the
+  // constrained category from the agent's menu when `now` falls outside.
+  function rawWithServingHours(window: {
+    start: string | null;
+    end: string | null;
+  }): RawMenuData {
+    return {
+      restaurant_id: RESTAURANT_ID,
+      alcohol_enabled: false,
+      categories: [
+        {
+          id: 'always',
+          name: 'Always',
+          description: null,
+          sort_order: 0,
+          is_active: true,
+        },
+        {
+          id: 'brunch',
+          name: 'Brunch',
+          description: null,
+          sort_order: 1,
+          is_active: true,
+          serving_start_time: window.start,
+          serving_end_time: window.end,
+        },
+      ],
+      items: [
+        {
+          id: 'a1',
+          category_id: 'always',
+          name: 'Edamame',
+          description: null,
+          base_price_cents: 500,
+          sort_order: 0,
+          is_available: true,
+          is_active: true,
+          is_alcohol: false,
+        },
+        {
+          id: 'b1',
+          category_id: 'brunch',
+          name: 'Pancakes',
+          description: null,
+          base_price_cents: 1099,
+          sort_order: 0,
+          is_available: true,
+          is_active: true,
+          is_alcohol: false,
+        },
+      ],
+      modifier_groups: [],
+      modifier_options: [],
+    };
+  }
+
+  const noonChicago = new Date('2026-05-16T17:00:00Z'); // 12:00 PM Chicago
+  const tz = 'America/Chicago';
+
+  it('keeps a category whose window covers `now`', () => {
+    const menu = normalizeMenu(rawWithServingHours({ start: '08:00', end: '13:00' }), {
+      now: noonChicago,
+      timeZone: tz,
+    });
+    expect(menu.categories.map((c) => c.name).sort()).toEqual(['Always', 'Brunch']);
+  });
+
+  it('drops a category whose window has passed', () => {
+    // Brunch 8-11; it's already noon Chicago.
+    const menu = normalizeMenu(rawWithServingHours({ start: '08:00', end: '11:00' }), {
+      now: noonChicago,
+      timeZone: tz,
+    });
+    expect(menu.categories.map((c) => c.name)).toEqual(['Always']);
+  });
+
+  it('keeps every category when called without now/timeZone (backwards-compat)', () => {
+    // Existing call sites that haven't been updated still get the
+    // current behavior — no surprise gating.
+    const menu = normalizeMenu(rawWithServingHours({ start: '08:00', end: '11:00' }));
+    expect(menu.categories.map((c) => c.name).sort()).toEqual(['Always', 'Brunch']);
   });
 });

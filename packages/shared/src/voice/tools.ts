@@ -76,7 +76,7 @@ const getCartState: ToolSchema = {
 const cancelOrder: ToolSchema = {
   name: 'cancel_order',
   description:
-    "Cancel the pending order created by finalize_order. Call this when the caller declines the SMS payment-link consent in step 8 (says no to 'is it okay if I send you a text'), OR if the caller asks to cancel after finalize_order. Sets the order status to 'cancelled' on the server, which prevents the post-call SMS dispatch from sending. Do NOT call this in the happy path where the caller consents.",
+    "Cancel the pending order created by finalize_order. Call this when the caller declines the SMS payment-link consent in step 6 (says no to 'is it okay if I send you a text'), OR if the caller asks to cancel after finalize_order. Sets the order status to 'cancelled' on the server, which prevents the post-call SMS dispatch from sending. Do NOT call this in the happy path where the caller consents.",
   parameters: {
     type: 'object',
     properties: {
@@ -92,32 +92,40 @@ const cancelOrder: ToolSchema = {
 const finalizeOrder: ToolSchema = {
   name: 'finalize_order',
   description:
-    'Finalize the order. Call when the customer is done adding items. Writes the order to the database, creates a payment link, and returns the text to read back to the customer for confirmation.',
+    'Finalize the order as pickup. Call when the customer is done adding items. Writes the order to the database, creates a payment link, and returns the text to read back to the customer for confirmation. Voice agent only takes pickup orders — delivery is not offered over the phone.',
   parameters: {
     type: 'object',
     properties: {
-      fulfillment: { type: 'string', enum: ['pickup', 'delivery'] },
       customer_name: { type: 'string', description: 'Name to put on the order.' },
       sms_phone: {
         type: 'string',
         description:
           'Optional E.164 phone number to send the SMS payment link to. Pass ONLY if the caller corrected the auto-detected caller ID; otherwise omit and the order will text the caller ID.',
       },
-      delivery_address: {
-        type: 'object',
-        description: "Required if fulfillment is 'delivery'.",
-        properties: {
-          line1: { type: 'string' },
-          line2: { type: 'string' },
-          city: { type: 'string' },
-          state: { type: 'string' },
-          postal_code: { type: 'string' },
-          instructions: { type: 'string' },
-        },
-        required: ['line1', 'city', 'state', 'postal_code'],
+      target_serve_time: {
+        type: 'string',
+        description:
+          "Optional ISO 8601 datetime with timezone offset (e.g. '2026-05-15T13:00:00-05:00') for a scheduled pickup or pre-order — pass when the caller explicitly mentioned a time ('have it ready for 7', 'I have a reservation at 8'). Omit for ASAP. If the caller said a time without a date qualifier, interpret as the next occurrence of that time. Server validates against today's hours; on validation_error speak the message field verbatim.",
       },
     },
-    required: ['fulfillment', 'customer_name'],
+    required: ['customer_name'],
+  },
+};
+
+const updatePickupTime: ToolSchema = {
+  name: 'update_pickup_time',
+  description:
+    "Update the pickup time on a finalized order. Call when the caller corrects the pickup time AFTER hearing the readback ('actually make it 2 PM', 'no, today instead of tomorrow'). Re-validates the new time and returns updated readback / wait_time_text. Only call after finalize_order has run; if there's no order yet, this returns a validation_error you should ignore (the agent should be calling finalize_order first).",
+  parameters: {
+    type: 'object',
+    properties: {
+      target_serve_time: {
+        type: 'string',
+        description:
+          "New pickup time as ISO 8601 with timezone offset (e.g. '2026-05-14T14:00:00-05:00'). Same format as finalize_order's target_serve_time.",
+      },
+    },
+    required: ['target_serve_time'],
   },
 };
 
@@ -155,7 +163,6 @@ const endCall: ToolSchema = {
           'knowledge_answered',
           'knowledge_not_found',
           'restaurant_closed',
-          'customer_out_of_delivery_range',
           'reservations_disabled',
           'reservation_no_slot',
           'clarification_failed',
@@ -275,24 +282,45 @@ const lookupKnowledge: ToolSchema = {
 export interface ToolAvailabilityFlags {
   reservations_enabled: boolean;
   knowledge_base_enabled: boolean;
+  /**
+   * #183 — when `true`, ALL order-taking tools (get_menu,
+   * add_item_to_order, remove_last_item, get_cart_state,
+   * finalize_order, update_pickup_time, send_payment_link,
+   * cancel_order) are stripped from the catalog. The agent
+   * literally cannot take an order on a closed-restaurant call.
+   *
+   * Reservation tools (check_availability, create_reservation,
+   * cancel_reservation) and the knowledge tool (lookup_knowledge)
+   * remain available when their respective flags are set —
+   * booking ahead and answering "what time do you open?" are
+   * legitimate things to do during closed hours.
+   *
+   * Only `end_call` is unconditional.
+   */
+  closed?: boolean;
 }
 
 /**
  * The tool list handed to Vapi at call start. Reservation tools are gated
  * behind `reservations_enabled`; the knowledge tool is gated behind
  * `knowledge_base_enabled` (true when at least one active+ready
- * knowledge_sources row exists for the restaurant).
+ * knowledge_sources row exists for the restaurant). When `closed=true`,
+ * order-taking tools are dropped entirely.
  */
 export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
-  const tools: ToolSchema[] = [
-    getMenu,
-    addItemToOrder,
-    removeLastItem,
-    getCartState,
-    finalizeOrder,
-    sendPaymentLink,
-    cancelOrder,
-  ];
+  const tools: ToolSchema[] = [];
+  if (!flags.closed) {
+    tools.push(
+      getMenu,
+      addItemToOrder,
+      removeLastItem,
+      getCartState,
+      finalizeOrder,
+      updatePickupTime,
+      sendPaymentLink,
+      cancelOrder,
+    );
+  }
   if (flags.reservations_enabled) {
     tools.push(checkAvailability, createReservation, cancelReservation);
   }
@@ -309,6 +337,7 @@ export const ORDERING_TOOLS: readonly ToolSchema[] = [
   removeLastItem,
   getCartState,
   finalizeOrder,
+  updatePickupTime,
   sendPaymentLink,
   cancelOrder,
   endCall,

@@ -70,7 +70,7 @@ Deno.serve(async (req) => {
         if (!restaurant) {
           const { data, error } = await client
             .from('restaurants')
-            .select('name, timezone')
+            .select('name, display_name, timezone')
             .eq('id', row.restaurant_id)
             .maybeSingle();
           if (error) throw error;
@@ -103,7 +103,7 @@ Deno.serve(async (req) => {
             customer_id: row.customer_id ?? undefined,
             to: row.customer_phone,
             body: reservationReminderSms({
-              restaurant_name: restaurant.name,
+              restaurant_name: restaurant.display_name ?? restaurant.name,
               requested_for_display: formatForSms(row.requested_for, restaurant.timezone),
               party_size: row.party_size,
             }),

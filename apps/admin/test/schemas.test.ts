@@ -36,24 +36,70 @@ describe('SignInSchema', () => {
 // CategorySchema
 // ---------------------------------------------------------------------------
 describe('CategorySchema', () => {
+  // Empty strings on serving_*_time mean "no value"; submit handler
+  // maps them to DB nulls. Both required (no optional/transform) so
+  // react-hook-form's Resolver generic doesn't get input/output drift.
+  const base = { serving_start_time: '', serving_end_time: '' };
+
   it('accepts a valid category', () => {
-    const result = CategorySchema.safeParse({ name: 'Sushi', sort_order: 1 });
+    const result = CategorySchema.safeParse({ name: 'Sushi', sort_order: 1, ...base });
     expect(result.success).toBe(true);
   });
 
   it('rejects an empty name', () => {
-    const result = CategorySchema.safeParse({ name: '' });
+    const result = CategorySchema.safeParse({ name: '', sort_order: 0, ...base });
     expect(result.success).toBe(false);
   });
 
   it('rejects sort_order as a string', () => {
-    const result = CategorySchema.safeParse({ name: 'Rolls', sort_order: '3' });
+    const result = CategorySchema.safeParse({ name: 'Rolls', sort_order: '3', ...base });
     expect(result.success).toBe(false);
   });
 
   it('accepts sort_order as a number', () => {
-    const result = CategorySchema.safeParse({ name: 'Rolls', sort_order: 3 });
+    const result = CategorySchema.safeParse({ name: 'Rolls', sort_order: 3, ...base });
     expect(result.success).toBe(true);
+  });
+
+  // #211 — per-category serving hours
+  it('accepts a valid serving-hours window (both set)', () => {
+    const result = CategorySchema.safeParse({
+      name: 'Brunch',
+      sort_order: 0,
+      serving_start_time: '08:00',
+      serving_end_time: '13:00',
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a half-window (start set, end empty)', () => {
+    const result = CategorySchema.safeParse({
+      name: 'Brunch',
+      sort_order: 0,
+      serving_start_time: '08:00',
+      serving_end_time: '',
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a half-window (end set, start empty)', () => {
+    const result = CategorySchema.safeParse({
+      name: 'Brunch',
+      sort_order: 0,
+      serving_start_time: '',
+      serving_end_time: '13:00',
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects malformed time strings', () => {
+    const result = CategorySchema.safeParse({
+      name: 'Brunch',
+      sort_order: 0,
+      serving_start_time: '8am',
+      serving_end_time: '1pm',
+    });
+    expect(result.success).toBe(false);
   });
 });
 

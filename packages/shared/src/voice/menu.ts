@@ -16,6 +16,7 @@
  * how the admin UI orders things.
  */
 
+import { wallClockIn } from './hours.ts';
 import type {
   Menu,
   MenuCategory,
@@ -30,6 +31,14 @@ interface RawCategory {
   description: string | null;
   sort_order: number;
   is_active: boolean;
+  /**
+   * Optional serving-hours window in restaurant-local time. Both null
+   * or both set (enforced by `menu_categories_serving_hours_chk`).
+   * When set, `normalizeMenu` drops the category if `now` falls
+   * outside the window — see `isCategoryServingNow` below.
+   */
+  serving_start_time?: string | null;
+  serving_end_time?: string | null;
 }
 
 interface RawItem {
@@ -86,10 +95,65 @@ function bySortOrder<T extends { sort_order: number }>(a: T, b: T): number {
   return a.sort_order - b.sort_order;
 }
 
-export function normalizeMenu(raw: RawMenuData): Menu {
+/**
+ * Per-category serving-hours gate (#211). A category with both
+ * `serving_start_time` and `serving_end_time` set is available only
+ * while `now` (in restaurant-local time) falls inside the window.
+ * Null on either column = always-available (current behavior).
+ *
+ * Handles a cross-midnight window (e.g. late-night menu 22:00 → 02:00)
+ * via the same start/end comparison `isOpenNow` uses for operating
+ * hours: if `endM <= startM` the window wraps past midnight.
+ *
+ * When `now` or `timeZone` is undefined (callers from contexts without
+ * a tz, e.g. some unit tests), returns true so the category isn't
+ * accidentally dropped — the gate is opt-in.
+ */
+export function isCategoryServingNow(
+  category: Pick<RawCategory, 'serving_start_time' | 'serving_end_time'>,
+  now: Date | undefined,
+  timeZone: string | undefined,
+): boolean {
+  if (!category.serving_start_time || !category.serving_end_time) return true;
+  if (!now || !timeZone) return true;
+  const wall = wallClockIn(now, timeZone);
+  const minutesNow = wall.hour * 60 + wall.minute;
+  const [sh, sm] = category.serving_start_time.split(':').map((n) => Number.parseInt(n, 10));
+  const [eh, em] = category.serving_end_time.split(':').map((n) => Number.parseInt(n, 10));
+  const startM = (sh ?? 0) * 60 + (sm ?? 0);
+  const endM = (eh ?? 0) * 60 + (em ?? 0);
+  if (endM === startM) return false; // identical bounds — treat as zero-length, never serving
+  if (endM < startM) {
+    return minutesNow >= startM || minutesNow < endM;
+  }
+  return minutesNow >= startM && minutesNow < endM;
+}
+
+export interface NormalizeMenuOptions {
+  /** Current instant; required to apply the per-category serving-hours gate. */
+  now?: Date;
+  /** Restaurant IANA timezone; required to apply the per-category serving-hours gate. */
+  timeZone?: string;
+}
+
+export function normalizeMenu(raw: RawMenuData, options: NormalizeMenuOptions = {}): Menu {
   const optionsByGroup = new Map<string, MenuModifierOption[]>();
   for (const opt of raw.modifier_options) {
     if (!opt.is_available || !opt.is_active) continue;
+    // #166 — drop "None" options before the agent ever sees them.
+    // The voice prompt was reading them aloud ("your options are
+    // none, eel sauce, or ponzu") which is awkward and confusing.
+    // Filtering server-side is more reliable than a prompt rule
+    // (LLM compliance varies and adjacent rules get diluted per
+    // feedback_prompt_rule_dilution.md). The existing cart-readback
+    // filter in cart.ts stays as belt-and-suspenders for any
+    // historical orders that already have "None" persisted.
+    //
+    // Trade-off: an optional group that ONLY has "None" + one real
+    // option becomes a single-option group post-filter. That's
+    // fine — the customer either picks the real option or doesn't
+    // pick anything (empty modifier array = same outcome as "None").
+    if (opt.name.trim().toLowerCase() === 'none') continue;
     const list = optionsByGroup.get(opt.modifier_group_id) ?? [];
     list.push({
       id: opt.id,
@@ -143,6 +207,7 @@ export function normalizeMenu(raw: RawMenuData): Menu {
   const categories: MenuCategory[] = [];
   for (const c of raw.categories) {
     if (!c.is_active) continue;
+    if (!isCategoryServingNow(c, options.now, options.timeZone)) continue;
     const items = itemsByCategory.get(c.id);
     if (!items || items.length === 0) continue;
     categories.push({
@@ -169,4 +234,78 @@ export function filterMenuByCategory(menu: Menu, categoryName: string | undefine
     restaurant_id: menu.restaurant_id,
     categories: menu.categories.filter((c) => c.name.toLowerCase() === normalized),
   };
+}
+
+/**
+ * #184 — convention name for the daily-specials category. Operators
+ * create exactly this category (case-insensitive match) on the admin
+ * Menu page and toggle items in/out via existing `is_available`
+ * each day. Detection is server-side; the agent surfaces the
+ * resulting list in the opening turn.
+ */
+export const SPECIALS_CATEGORY_NAME = "Today's Special";
+
+const MAX_SPOKEN_SPECIALS = 3;
+
+/**
+ * Build the spoken summary the voice agent reads in the opening turn
+ * (#184). Returns null when the convention category isn't present
+ * OR has no available items, so the caller falls through to the
+ * existing greeting unchanged. Cap at 3 items spoken; overflow
+ * appends "plus a few more — ask me about specials." Reading 8 items
+ * aloud feels stilted and tanks the prompt-cost benefit of the
+ * announcement.
+ *
+ * "Plus" not "and" because the Oxford-comma list already ends with
+ * "...and the C for 3 dollars" — chaining "and a few more" produces
+ * back-to-back "and"s that TTS doesn't separate cleanly even with
+ * the em-dash pause hint.
+ *
+ * Item-side filtering (is_available, is_active, alcohol gate) is
+ * already done by `normalizeMenu`, so we trust the menu shape here
+ * and just pluck the bucket.
+ */
+export function formatSpecialsSummary(menu: Menu): string | null {
+  const category = menu.categories.find(
+    (c) => c.name.trim().toLowerCase() === SPECIALS_CATEGORY_NAME.toLowerCase(),
+  );
+  if (!category || category.items.length === 0) return null;
+
+  const head = category.items.slice(0, MAX_SPOKEN_SPECIALS).map(specialAsSpokenLine);
+  const summary = joinNaturalList(head);
+  if (category.items.length > MAX_SPOKEN_SPECIALS) {
+    return `${summary} — plus a few more, ask me about specials`;
+  }
+  return summary;
+}
+
+function specialAsSpokenLine(item: Menu['categories'][number]['items'][number]): string {
+  const price = centsToSpokenPrice(item.base_price_cents);
+  return price ? `the ${item.name} for ${price}` : `the ${item.name}`;
+}
+
+function centsToSpokenPrice(cents: number): string | null {
+  if (cents <= 0) return null; // free / promotional → no price clause
+  const dollars = Math.floor(cents / 100);
+  const remainder = cents % 100;
+  if (remainder === 0) {
+    return `${dollars} dollar${dollars === 1 ? '' : 's'}`;
+  }
+  if (dollars === 0) {
+    // sub-dollar price (e.g. 50¢) — skip "0 dollars and"; "50 cents"
+    // alone is the natural spoken form. Without this branch the agent
+    // says "0 dollars and 50 cents" which sounds like a TTS bug.
+    return `${remainder} cent${remainder === 1 ? '' : 's'}`;
+  }
+  // "twelve dollars and fifty cents" — go with the explicit form for
+  // clarity over brevity ("twelve fifty" works for cashiers but not
+  // for menu-readback context).
+  return `${dollars} dollar${dollars === 1 ? '' : 's'} and ${remainder} cent${remainder === 1 ? '' : 's'}`;
+}
+
+function joinNaturalList(items: readonly string[]): string {
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0]!;
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
 }

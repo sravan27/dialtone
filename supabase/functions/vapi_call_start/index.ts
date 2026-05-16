@@ -14,7 +14,11 @@
 
 import { z } from 'zod';
 
-import { renderGreeting, renderPrompt } from '../../../packages/shared/src/voice/prompt.ts';
+import {
+  renderClosedPrompt,
+  renderGreeting,
+  renderPrompt,
+} from '../../../packages/shared/src/voice/prompt.ts';
 import { selectTools } from '../../../packages/shared/src/voice/tools.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
@@ -24,6 +28,11 @@ import {
   lookupRestaurantByDestination,
 } from '../_shared/context.ts';
 import { loadCallState, toJson } from '../_shared/call-state.ts';
+import {
+  findNextOpening,
+  formatHoursToday,
+  localDayOfWeek,
+} from '../../../packages/shared/src/voice/hours.ts';
 
 interface VapiToolCall {
   id?: string;
@@ -46,7 +55,15 @@ interface VapiEnvelope {
     call?: Record<string, unknown>;
     toolCallList?: Array<VapiToolCall>;
     endedReason?: string;
-    timestamp?: string;
+    // Vapi sends `timestamp` as either:
+    //  - a number (epoch ms) for `end-of-call-report` envelopes
+    //    (observed live 2026-05-15 — caused vapi_call_end to 400 with
+    //    "expected string, received number" since its Zod schema uses
+    //    z.string().datetime())
+    //  - a string (ISO 8601) in some legacy / test fixtures
+    // Type accepts both; `handleEndOfCallReport` coerces to ISO string
+    // before passing downstream.
+    timestamp?: string | number;
     cost?: number;
     artifact?: {
       transcript?: string;
@@ -112,14 +129,23 @@ const RequestSchema = z.object({
 });
 
 Deno.serve(async (req) => {
+  // Diagnostic breadcrumb — temporarily added (post-#202) to track
+  // down EDGE_FUNCTION_ERROR 500s that bypass our serverError() catch.
+  // Logging at every step so the next 500 shows the last reached
+  // point in the handler. Remove once root cause is found.
+  const traceId = crypto.randomUUID().slice(0, 8);
+  console.log(`[trace ${traceId}] vapi_call_start invoked`);
   try {
     const raw = await readJson(req);
+    console.log(`[trace ${traceId}] readJson ok`);
     const envelope = (raw ?? {}) as VapiEnvelope;
     const messageType = envelope.message?.type;
+    console.log(`[trace ${traceId}] messageType=${messageType ?? '(none)'}`);
 
     // Legacy internal payload support (used by older tests and local probes).
     const parsed = RequestSchema.safeParse(raw);
     if (parsed.success) {
+      console.log(`[trace ${traceId}] legacy payload, dispatching handleAssistantRequest`);
       return await handleAssistantRequest(
         parsed.data.call_id,
         parsed.data.caller_phone,
@@ -129,6 +155,7 @@ Deno.serve(async (req) => {
     }
 
     if (!messageType) {
+      console.log(`[trace ${traceId}] no messageType, returning 400`);
       return badRequest('Invalid payload: expected legacy call payload or message.type');
     }
 
@@ -155,28 +182,37 @@ Deno.serve(async (req) => {
       );
 
       if (!callId || !callerPhone || !destinationPhone) {
+        console.log(`[trace ${traceId}] missing fields, returning 400`);
         return badRequest(
           'assistant-request is missing call.id, customer.number, or destination phone (phoneNumber.number or phoneNumber string)',
         );
       }
 
+      console.log(`[trace ${traceId}] dispatching handleAssistantRequest`);
       return await handleAssistantRequest(callId, callerPhone, destinationPhone, true);
     }
 
     if (messageType === 'tool-calls') {
+      console.log(`[trace ${traceId}] dispatching handleToolCalls`);
       return await handleToolCalls(envelope);
     }
 
     if (messageType === 'end-of-call-report') {
-      return await handleEndOfCallReport(envelope);
+      console.log(`[trace ${traceId}] dispatching handleEndOfCallReport (payload bytes ~${(req.headers.get('content-length') ?? 'unknown')})`);
+      const result = await handleEndOfCallReport(envelope);
+      console.log(`[trace ${traceId}] handleEndOfCallReport returned ${result.status}`);
+      return result;
     }
 
     if (messageType === 'status-update' || messageType === 'hang') {
+      console.log(`[trace ${traceId}] ignored messageType=${messageType}`);
       return jsonResponse({ received: true, ignored: messageType });
     }
 
+    console.log(`[trace ${traceId}] unknown messageType=${messageType}, ignoring`);
     return jsonResponse({ received: true, ignored: messageType });
   } catch (e) {
+    console.error(`[trace ${traceId}] caught exception in Deno.serve`, e);
     return serverError('call_start_failed', e);
   }
 });
@@ -197,6 +233,45 @@ function deepReadString(obj: Record<string, unknown>, path: string[]): string | 
     cur = (cur as Record<string, unknown>)[key];
   }
   return typeof cur === 'string' && cur.trim().length > 0 ? cur : null;
+}
+
+/**
+ * Vapi sends `message.timestamp` as a NUMBER (epoch ms) on
+ * end-of-call-report envelopes, but as a STRING (ISO 8601) in some
+ * legacy / test fixtures. `vapi_call_end`'s Zod schema requires
+ * `z.string().datetime()`. Coerce both shapes to ISO 8601 here so
+ * the downstream schema validation passes regardless of which
+ * variant Vapi delivers.
+ *
+ * Returns undefined for null/undefined/invalid input so the optional
+ * Zod field accepts the absence cleanly.
+ *
+ * Bit live 2026-05-15: closed-state calls 500'd because Vapi
+ * delivered timestamp as a number and the field arrived at
+ * vapi_call_end as a number, failing schema validation.
+ */
+export function coerceVapiTimestamp(input: string | number | undefined | null): string | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input === 'number') {
+    if (!Number.isFinite(input) || input <= 0) return undefined;
+    // `new Date(finiteNumber)` always produces a valid Date — no
+    // additional NaN guard needed (Number.isFinite already excluded
+    // ±Infinity and NaN).
+    return new Date(input).toISOString();
+  }
+  if (typeof input === 'string') {
+    if (input.trim().length === 0) return undefined;
+    // Already ISO-shaped — pass through. If it's some other string
+    // shape (e.g. RFC 2822, "now"), try to parse and re-emit; on
+    // unparseable input return undefined so the optional Zod field
+    // accepts the absence cleanly. Returning the raw input would
+    // re-trigger the same `z.string().datetime()` 400 this PR fixes.
+    if (/^\d{4}-\d{2}-\d{2}T/.test(input)) return input;
+    const parsed = Date.parse(input);
+    if (Number.isNaN(parsed)) return undefined;
+    return new Date(parsed).toISOString();
+  }
+  return undefined;
 }
 
 /**
@@ -292,13 +367,17 @@ async function resolveGoodbyeContent(
   reason: string | null,
 ): Promise<string> {
   let restaurantName = 'us';
+  let hoursToday = '';
+  let nextOpeningLabel: string | null = null;
+  let restaurantTz = 'America/Chicago';
+  let closedOverride: string | null = null;
   try {
     const client = serviceClient();
     const state = await loadCallState(client, callId);
     if (state?.restaurant_id) {
       const { data: r } = await client
         .from('restaurants')
-        .select('name, display_name')
+        .select('name, display_name, timezone, voice_agent_closed_greeting')
         .eq('id', state.restaurant_id)
         .maybeSingle();
       // Branding rule: prefer display_name, fall back to name. Matches
@@ -307,6 +386,37 @@ async function resolveGoodbyeContent(
       const resolved = r?.display_name ?? r?.name;
       if (typeof resolved === 'string' && resolved.trim().length > 0) {
         restaurantName = resolved.trim();
+      }
+      if (typeof r?.timezone === 'string' && r.timezone.length > 0) {
+        restaurantTz = r.timezone;
+      }
+      // Operator-set closed greeting override (mirrors voice_agent_greeting
+      // for the open-state path). When set, used verbatim instead of the
+      // hours-derived default.
+      if (
+        reason === 'restaurant_closed' &&
+        typeof r?.voice_agent_closed_greeting === 'string' &&
+        r.voice_agent_closed_greeting.trim().length > 0
+      ) {
+        closedOverride = r.voice_agent_closed_greeting.trim();
+      }
+      // For closed-state hangups, pull hours so the goodbye can carry
+      // today's hours + the next opening label. Only fetched when the
+      // reason is restaurant_closed — open calls don't need this.
+      if (reason === 'restaurant_closed' && state.location_id) {
+        const { data: hoursRows } = await client
+          .from('operating_hours')
+          .select('day_of_week, open_time, close_time, is_closed')
+          .eq('location_id', state.location_id);
+        const allHoursRows = hoursRows ?? [];
+        const now = new Date();
+        const dow = localDayOfWeek(now, restaurantTz);
+        const todayRow = allHoursRows.find((row) => row.day_of_week === dow) ?? null;
+        hoursToday = formatHoursToday(todayRow);
+        const nextOpening = findNextOpening(allHoursRows, now, restaurantTz);
+        nextOpeningLabel = nextOpening
+          ? `${nextOpening.day_label} at ${nextOpening.time_label}`
+          : null;
       }
     }
   } catch (e) {
@@ -322,6 +432,22 @@ async function resolveGoodbyeContent(
       return `${restaurantName} thanks you for your order. Goodbye.`;
     case 'reservation_placed':
       return `${restaurantName} thanks you. We'll see you then. Goodbye.`;
+    case 'restaurant_closed':
+      // #206 — closed-state goodbye. Precedence: operator override
+      // (voice_agent_closed_greeting) > hours-aware default >
+      // generic fallback. The hours-aware default ("we'll be open
+      // tomorrow at 11am") gives the caller actionable info instead
+      // of just "we're closed."
+      if (closedOverride) {
+        return closedOverride;
+      }
+      if (hoursToday && nextOpeningLabel) {
+        return `Thanks for calling ${restaurantName}. We're ${hoursToday}, but we'll be open ${nextOpeningLabel}. ${restaurantName} is looking forward to serving you. Goodbye.`;
+      }
+      if (hoursToday) {
+        return `Thanks for calling ${restaurantName}. We're ${hoursToday}. ${restaurantName} is looking forward to serving you. Goodbye.`;
+      }
+      return `Thanks for calling ${restaurantName}. We're closed right now. ${restaurantName} is looking forward to serving you. Goodbye.`;
     default:
       return `Thank you for calling ${restaurantName}. Goodbye.`;
   }
@@ -390,17 +516,66 @@ async function handleAssistantRequest(
     now,
   });
 
-  const prompt = renderPrompt(context);
+  // #183 → #206 — closed-restaurant gate.
+  //
+  // When `is_currently_open=false`, the voice path takes a different
+  // shape end-to-end:
+  //
+  // - `firstMessage` is EMPTY and `firstMessageMode` is set to
+  //   `assistant-speaks-first-with-model-generated-message` so Vapi
+  //   invokes the LLM at call start. This is the #206 redesign — the
+  //   original (#183 shipped May 15) had Vapi speak `firstMessage`
+  //   alone, then enter listen mode → caller never speaks → LLM
+  //   never gets a turn → end_call never invoked → call sat open
+  //   for ~30s of dead air. The model-first mode triggers an LLM
+  //   turn even without caller speech.
+  //
+  // - The closed-state system prompt directs the LLM to invoke
+  //   `end_call(reason='restaurant_closed')` as its FIRST and ONLY
+  //   action, with no spoken text. The existing `handleToolCalls`
+  //   end_call path then fires Vapi's call-control `say +
+  //   endCallAfterSpoken: true` — the spoken content is built by
+  //   `resolveGoodbyeContent` with hours + next-opening info, which
+  //   means there's ONE source of truth for the closed-state goodbye
+  //   (no doubled greetings). Same mechanism order calls use to close
+  //   cleanly in ~2s; closed-state now matches that.
+  //
+  // - `maxDurationSeconds: 30` is a belt-and-suspenders hard cap
+  //   on the assistant config. If Vapi silently ignores
+  //   firstMessageMode for any reason (schema validation drift,
+  //   unknown-field behavior), the call still terminates at 30s
+  //   instead of hanging like the pre-redesign #183 bug. Open calls
+  //   intentionally don't set this — ordering callers thinking
+  //   through their order would get cut off mid-decision.
+  //
+  // - Tool catalog is stripped of every order-taking tool — the
+  //   LLM literally cannot finalize an order even if it tried.
+  //   Reservation tools and lookup_knowledge stay when their flags
+  //   are set (booking ahead + "what time do you open?" are both
+  //   legitimate during closed hours).
+  //
+  // DIALTONE_DEBUG_MODE=true forces is_currently_open=true upstream
+  // in `buildPromptContext`, so this branch is unreachable in staging
+  // smoke tests with that flag set. That's intentional — the bypass
+  // exists specifically so we can rehearse the open path outside
+  // business hours.
+  const prompt = context.is_currently_open
+    ? renderPrompt(context)
+    : renderClosedPrompt(context);
   const tools = selectTools({
     reservations_enabled: context.reservations_enabled,
     knowledge_base_enabled: context.knowledge_base_enabled,
+    closed: !context.is_currently_open,
   });
-  const firstMessage = renderGreeting(
-    context.tone,
-    context.reservations_enabled,
-    context.restaurant_name,
-    restaurant.voice_agent_greeting,
-  );
+  const firstMessage = context.is_currently_open
+    ? renderGreeting(
+        context.tone,
+        context.reservations_enabled,
+        context.restaurant_name,
+        restaurant.voice_agent_greeting,
+        context.specials_summary,
+      )
+    : '';
 
   // Upsert with ignoreDuplicates: on a retry, this is a no-op; the
   // existing voice_calls row (and its in-progress cart) stays intact.
@@ -486,9 +661,27 @@ async function handleAssistantRequest(
     return wrapped;
   });
 
+  // #206 — closed-state assistant config extras. When the restaurant
+  // is closed, Vapi needs to invoke the model at call start (instead
+  // of speaking firstMessage alone and entering listen mode) so the
+  // model can invoke end_call. The `assistant-speaks-first-with-
+  // model-generated-message` mode is Vapi's documented pattern for
+  // this. `maxDurationSeconds: 30` is a hard belt-and-suspenders cap
+  // so the call still terminates if firstMessageMode is silently
+  // ignored — better than the pre-#206 30s of dead air. Open calls
+  // intentionally don't set either field (ordering callers thinking
+  // about modifiers shouldn't get cut off at 30s).
+  const closedStateExtras = context.is_currently_open
+    ? {}
+    : {
+        firstMessageMode: 'assistant-speaks-first-with-model-generated-message' as const,
+        maxDurationSeconds: 30,
+      };
+
   return jsonResponse({
     assistant: {
       firstMessage,
+      ...closedStateExtras,
       model: {
         provider: 'openai',
         model: 'gpt-4o-mini',
@@ -662,6 +855,8 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
                 ? 'vapi_get_cart_state'
                 : name === 'finalize_order'
                   ? 'vapi_finalize_order'
+                  : name === 'update_pickup_time'
+                    ? 'vapi_update_pickup_time'
                   : name === 'send_payment_link'
                     ? 'vapi_send_payment_link'
                   : name === 'cancel_order'
@@ -699,7 +894,13 @@ async function handleEndOfCallReport(envelope: VapiEnvelope): Promise<Response> 
   const payload = {
     call_id: callId,
     ended_reason: envelope.message?.endedReason,
-    ended_at: envelope.message?.timestamp,
+    // Vapi sends `timestamp` as a number (epoch ms) for end-of-call-
+    // reports. vapi_call_end's Zod schema expects ISO 8601 string
+    // (z.string().datetime()), so coerce here. Bit live 2026-05-15:
+    // closed-state calls failed end-of-call recording with 400
+    // "expected string, received number". Normal order calls also hit
+    // this bug; the closed-state test just exposed it.
+    ended_at: coerceVapiTimestamp(envelope.message?.timestamp),
     duration_seconds:
       typeof call['durationSeconds'] === 'number'
         ? (call['durationSeconds'] as number)
@@ -718,6 +919,16 @@ async function handleEndOfCallReport(envelope: VapiEnvelope): Promise<Response> 
   };
 
   const result = await invokeEdgeFunction('vapi_call_end', payload);
+  // Diagnostic — capture the full vapi_call_end response so we can
+  // see WHY the function-to-function call returned non-OK. vapi_call_end
+  // shows zero invocations in its own log when this 500s, so the
+  // request isn't reaching it — the response shape (http_status +
+  // detail) will tell us where it's being intercepted (404 from
+  // gateway? auth rejection? wrong URL?). Stripped after root cause.
+  console.log(
+    '[handleEndOfCallReport] invokeEdgeFunction(vapi_call_end) returned',
+    JSON.stringify(result).slice(0, 500),
+  );
   if (typeof result === 'object' && result !== null && (result as { status?: string }).status === 'error') {
     return jsonResponse(result, 500);
   }

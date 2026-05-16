@@ -152,13 +152,13 @@ Deno.serve(async (req) => {
           const { data: orderRow } = await client
             .from('orders')
             .select(
-              'customer_phone, restaurant_id, total_cents, tip_cents, fulfillment, restaurants(name), order_items(is_alcohol)',
+              'customer_phone, restaurant_id, total_cents, tip_cents, fulfillment, restaurants(name, display_name), order_items(is_alcohol)',
             )
             .eq('id', orderId)
             .single();
           if (orderRow?.customer_phone) {
-            const restaurantName =
-              (orderRow.restaurants as { name: string } | null)?.name ?? 'Your restaurant';
+            const r = orderRow.restaurants as { name: string; display_name: string | null } | null;
+            const restaurantName = r?.display_name ?? r?.name ?? 'Your restaurant';
             const items = (orderRow.order_items as { is_alcohol: boolean }[] | null) ?? [];
             const hasAlcohol = items.some((i) => i.is_alcohol === true);
             await dispatchSms(client, {

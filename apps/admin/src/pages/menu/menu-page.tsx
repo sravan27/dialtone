@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import type { Database } from '@dialtone/shared';
+import { type Database, voice } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
 import { formatCents } from '../../lib/format';
+import { formatServingHoursWindow } from '../../lib/serving-hours';
 import {
   CategorySchema,
   MenuItemSchema,
@@ -39,6 +40,13 @@ interface CategoryModalProps {
 /**
  * Modal form for creating or editing a menu category.
  */
+// Postgres `time` columns serialize as 'HH:MM:SS'; <input type="time">
+// renders 'HH:MM'. Strip the seconds so the form prefills cleanly.
+function trimSeconds(t: string | null | undefined): string {
+  if (!t) return '';
+  return t.length >= 5 ? t.slice(0, 5) : t;
+}
+
 function CategoryModal({ restaurantId, editing, onClose, onSaved }: CategoryModalProps) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const {
@@ -48,14 +56,38 @@ function CategoryModal({ restaurantId, editing, onClose, onSaved }: CategoryModa
   } = useForm<CategoryValues>({
     resolver: zodResolver(CategorySchema),
     defaultValues: editing
-      ? { name: editing.name, description: editing.description ?? '', sort_order: editing.sort_order }
-      : { name: '', description: '', sort_order: 0 },
+      ? {
+          name: editing.name,
+          description: editing.description ?? '',
+          sort_order: editing.sort_order,
+          serving_start_time: trimSeconds(editing.serving_start_time),
+          serving_end_time: trimSeconds(editing.serving_end_time),
+        }
+      : {
+          name: '',
+          description: '',
+          sort_order: 0,
+          serving_start_time: '',
+          serving_end_time: '',
+        },
   });
 
   const onSubmit = async (values: CategoryValues) => {
     setSubmitError(null);
+    // Empty time inputs come through as '' from <input type="time">; the
+    // DB column is nullable and the check constraint requires both null
+    // or both set. Coerce empty → null at the write boundary.
+    const payload = {
+      ...values,
+      serving_start_time: values.serving_start_time && values.serving_start_time.length > 0
+        ? values.serving_start_time
+        : null,
+      serving_end_time: values.serving_end_time && values.serving_end_time.length > 0
+        ? values.serving_end_time
+        : null,
+    };
     if (editing) {
-      const { error } = await supabase.from('menu_categories').update(values).eq('id', editing.id);
+      const { error } = await supabase.from('menu_categories').update(payload).eq('id', editing.id);
       if (error) {
         setSubmitError(error.message);
         return;
@@ -63,7 +95,7 @@ function CategoryModal({ restaurantId, editing, onClose, onSaved }: CategoryModa
     } else {
       const { error } = await supabase
         .from('menu_categories')
-        .insert({ ...values, restaurant_id: restaurantId });
+        .insert({ ...payload, restaurant_id: restaurantId });
       if (error) {
         setSubmitError(error.message);
         return;
@@ -88,6 +120,24 @@ function CategoryModal({ restaurantId, editing, onClose, onSaved }: CategoryModa
         <div className="space-y-1.5">
           <Label htmlFor="cat-order">Sort order</Label>
           <Input id="cat-order" type="number" min={0} {...register('sort_order', { valueAsNumber: true })} />
+        </div>
+        <div className="space-y-1.5 border-t pt-3">
+          <Label>Serving hours <span className="text-xs font-normal text-gray-500">(optional)</span></Label>
+          <p className="text-xs text-gray-500">
+            Restrict this category to a daily time window (e.g. brunch 8 AM – 1 PM). Leave both blank for always-available.
+          </p>
+          <div className="flex items-center gap-2">
+            <div className="flex-1 space-y-1">
+              <Label htmlFor="cat-serve-start" className="text-xs font-normal text-gray-600">Start</Label>
+              <Input id="cat-serve-start" type="time" step={60} {...register('serving_start_time')} />
+              <FieldError message={errors.serving_start_time?.message} />
+            </div>
+            <div className="flex-1 space-y-1">
+              <Label htmlFor="cat-serve-end" className="text-xs font-normal text-gray-600">End</Label>
+              <Input id="cat-serve-end" type="time" step={60} {...register('serving_end_time')} />
+              <FieldError message={errors.serving_end_time?.message} />
+            </div>
+          </div>
         </div>
         {submitError && <FieldError message={submitError} />}
         <div className="flex justify-end gap-2 pt-2">
@@ -512,6 +562,28 @@ export function MenuPage() {
                 <span className="ml-2 text-xs text-stone-500">
                   ({(itemsByCategory[cat.id] ?? []).length} items)
                 </span>
+                {(() => {
+                  const label = formatServingHoursWindow(cat.serving_start_time, cat.serving_end_time);
+                  if (!label) return null;
+                  const serving = voice.isCategoryServingNow(
+                    {
+                      serving_start_time: cat.serving_start_time,
+                      serving_end_time: cat.serving_end_time,
+                    },
+                    new Date(),
+                    restaurant?.timezone ?? undefined,
+                  );
+                  return (
+                    <>
+                      <span className="ml-2 text-xs text-stone-400">{label}</span>
+                      {!serving && (
+                        <span className="ml-2 rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-300">
+                          Closed now
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
               </button>
               <Button size="sm" variant="ghost" onClick={() => setModal({ type: 'category', editing: cat })}>
                 Edit

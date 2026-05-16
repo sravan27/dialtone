@@ -140,10 +140,10 @@ Deno.serve(async (req) => {
 
     const { data: restaurant } = await service
       .from('restaurants')
-      .select('name')
+      .select('name, display_name')
       .eq('id', order.restaurant_id)
       .single();
-    const restaurantName = restaurant?.name ?? 'Your order';
+    const restaurantName = restaurant?.display_name ?? restaurant?.name ?? 'Your order';
 
     const publicBaseUrl =
       optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';

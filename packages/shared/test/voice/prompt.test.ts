@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  DEFAULT_CLOSED_GREETINGS,
   DEFAULT_GREETINGS,
   TONE_GUIDANCE,
+  renderClosedGreeting,
+  renderClosedPrompt,
   renderGreeting,
   renderPrompt,
 } from '../../src/voice/prompt';
@@ -32,6 +35,9 @@ function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
     knowledge_base_enabled: false,
     knowledge_categories: '',
     agent_name: null,
+    next_opening_label: null,
+    voice_agent_closed_greeting: null,
+    specials_summary: null,
     ...overrides,
   };
 }
@@ -42,11 +48,22 @@ describe('renderPrompt — branching sections', () => {
     expect(renderPrompt(baseContext({ is_currently_open: false }))).toContain('Currently CLOSED');
   });
 
-  it('renders delivery availability when delivery_enabled', () => {
-    const open = renderPrompt(baseContext({ delivery_enabled: true }));
-    expect(open).toContain('available within 5 miles with a $20 minimum');
-    const closed = renderPrompt(baseContext({ delivery_enabled: false }));
-    expect(closed).toContain('not available — pickup only');
+  it('declares pickup-only fulfillment with no delivery copy (#147)', () => {
+    // Voice agent is pickup-only as of #147. The Restaurant context line
+    // and the prompt body must NEVER advertise delivery, regardless of
+    // delivery_enabled — the gate now lives in admin Manual Order, not
+    // the LLM. delivery_enabled / delivery_radius / delivery_minimum
+    // remain on PromptContext so the producer in _shared/context.ts
+    // doesn't have to special-case voice (admin reads the same
+    // restaurant row); the prompt template just doesn't reference them.
+    const enabled = renderPrompt(baseContext({ delivery_enabled: true }));
+    expect(enabled).toContain('pickup only via the phone agent');
+    expect(enabled).not.toContain('available within 5 miles');
+    expect(enabled).not.toContain('pickup or delivery');
+
+    const disabled = renderPrompt(baseContext({ delivery_enabled: false }));
+    expect(disabled).toContain('pickup only via the phone agent');
+    expect(disabled).not.toContain('pickup or delivery');
   });
 
   it('includes reservations block and tools hint when reservations_enabled', () => {
@@ -217,6 +234,24 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('should_speak_age_verification=true');
     expect(rendered).toContain('age verification check at pickup');
     expect(rendered).toContain('never repeat the line on');
+    // #149 — when caller mentions a specific pickup time / reservation
+    // time, the agent passes target_serve_time on finalize. Rule must
+    // mention the field name so a future prompt edit doesn't drop it.
+    expect(rendered).toContain('target_serve_time');
+    expect(rendered).toContain('ISO 8601');
+    // #149 PR #174 follow-up — validation errors carry concrete
+    // earliest/latest times today; the agent must speak the message
+    // verbatim instead of doing time arithmetic. Bit live during
+    // staging smoke: caller asked 1 PM (past), agent suggested
+    // 1:20 PM (also past). Server now anchors the recovery copy.
+    expect(rendered).toContain('VERBATIM');
+    expect(rendered).toContain('LLM time arithmetic is unreliable');
+    // #176 — caller-correctable pickup time after readback. Agent
+    // uses update_pickup_time, NOT another finalize_order call,
+    // because the order already exists and re-finalizing would
+    // create a duplicate.
+    expect(rendered).toContain('update_pickup_time');
+    expect(rendered).toContain('Do NOT call finalize');
   });
 
   it('captures customer name and confirms phone number with spoken-form readback', () => {
@@ -357,13 +392,80 @@ describe('renderGreeting', () => {
   });
 
   it('uses the order_only variant when reservations are disabled', () => {
+    // #147 — order_only greetings no longer mention "pickup or delivery"
+    // (voice path is pickup-only, asking the question is misleading).
     const g = renderGreeting('fast_efficient', false, "Sui's Sushi", null);
-    expect(g).toBe("Sui's Sushi, pickup or delivery?");
+    expect(g).toBe("Sui's Sushi — what would you like to order?");
+    expect(g).not.toContain('delivery');
   });
 
   it('prefers a custom override when provided', () => {
     const g = renderGreeting('polished', true, "Sui's Sushi", 'Welcome to {{restaurant_name}}!');
     expect(g).toBe("Welcome to Sui's Sushi!");
+  });
+
+  describe('specials announcement (#184)', () => {
+    const summary = 'the Dragon Roll for 14 dollars';
+
+    it('uses order_only_with_specials when reservations OFF and specials set', () => {
+      const g = renderGreeting('warm_casual', false, "Sui's Sushi", null, summary);
+      expect(g).toContain("Today's specials are");
+      expect(g).toContain(summary);
+      // Still ends with the open question — caller flow unchanged.
+      expect(g).toContain('What can I get started');
+    });
+
+    it('uses order_only (no specials line) when specials_summary is null', () => {
+      const g = renderGreeting('warm_casual', false, "Sui's Sushi", null, null);
+      expect(g).not.toContain("Today's specials");
+      expect(g).toContain('What can I get started');
+    });
+
+    it('uses order_only (no specials line) when specials_summary omitted', () => {
+      // Backwards-compat: callers that don't pass the 5th arg get the
+      // old behavior. Important for any external code paths that
+      // construct greetings without the new context.
+      const g = renderGreeting('warm_casual', false, "Sui's Sushi", null);
+      expect(g).not.toContain("Today's specials");
+      expect(g).toContain('What can I get started');
+    });
+
+    it('does NOT inject specials when reservations are enabled', () => {
+      // Mentioning specials before "order or reserve?" pre-frames the
+      // call. Callers wanting reservations would hear an awkward
+      // mismatch. Specials only render in the order-only path.
+      const g = renderGreeting('warm_casual', true, "Sui's Sushi", null, summary);
+      expect(g).not.toContain("Today's specials");
+      expect(g).toContain('order or make a reservation');
+    });
+
+    it('honors operator override even when specials are set', () => {
+      // Override is explicit operator copy. Don't auto-inject specials
+      // into a hand-authored greeting.
+      const g = renderGreeting(
+        'warm_casual',
+        false,
+        "Sui's Sushi",
+        'Custom welcome at {{restaurant_name}}!',
+        summary,
+      );
+      expect(g).toBe("Custom welcome at Sui's Sushi!");
+      expect(g).not.toContain("Today's specials");
+    });
+
+    it('renders specials variant per tone', () => {
+      const warm = renderGreeting('warm_casual', false, 'X', null, summary);
+      const polished = renderGreeting('polished', false, 'X', null, summary);
+      const fast = renderGreeting('fast_efficient', false, 'X', null, summary);
+      // Each tone has distinctive phrasing for the specials line.
+      expect(warm).toContain("Today's specials are");
+      expect(polished).toContain('We have specials today:');
+      expect(fast).toContain('specials today are');
+      // All include the summary verbatim.
+      for (const g of [warm, polished, fast]) {
+        expect(g).toContain(summary);
+      }
+    });
   });
 });
 
@@ -378,6 +480,7 @@ describe('selectTools', () => {
       'remove_last_item',
       'get_cart_state',
       'finalize_order',
+      'update_pickup_time',
       'send_payment_link',
       'cancel_order',
       'end_call',
@@ -403,10 +506,12 @@ describe('selectTools', () => {
     // cancel_order flips orders.status to cancelled and the SMS
     // dispatcher checks order status as Gate 1.
     expect(names).toContain('cancel_order');
-    // send_payment_link now sits directly after finalize_order for the
-    // consented happy path, then cancel_order remains adjacent in the
-    // same post-finalize transition block.
-    expect(names.indexOf('send_payment_link')).toBe(names.indexOf('finalize_order') + 1);
+    // update_pickup_time sits between finalize_order and
+    // send_payment_link — the agent calls it when the caller
+    // corrects the time AFTER the readback. send_payment_link
+    // remains adjacent to update_pickup_time, then cancel_order.
+    expect(names.indexOf('update_pickup_time')).toBe(names.indexOf('finalize_order') + 1);
+    expect(names.indexOf('send_payment_link')).toBe(names.indexOf('update_pickup_time') + 1);
     expect(names.indexOf('cancel_order')).toBe(names.indexOf('send_payment_link') + 1);
   });
 
@@ -437,5 +542,196 @@ describe('selectTools', () => {
       (t) => t.name,
     );
     expect(names).not.toContain('lookup_knowledge');
+  });
+
+  describe('closed-state mode (#183)', () => {
+    it('strips ALL order-taking tools when closed=true', () => {
+      const names = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: false,
+        closed: true,
+      }).map((t) => t.name);
+      // Only end_call survives — the agent literally cannot take an
+      // order on a closed-restaurant call.
+      expect(names).toEqual(['end_call']);
+      expect(names).not.toContain('get_menu');
+      expect(names).not.toContain('add_item_to_order');
+      expect(names).not.toContain('finalize_order');
+    });
+
+    it('keeps reservation tools when closed but reservations_enabled', () => {
+      const names = selectTools({
+        reservations_enabled: true,
+        knowledge_base_enabled: false,
+        closed: true,
+      }).map((t) => t.name);
+      // Booking ahead during closed hours is legitimate.
+      expect(names).toEqual(['check_availability', 'create_reservation', 'cancel_reservation', 'end_call']);
+    });
+
+    it('keeps lookup_knowledge when closed but knowledge_base_enabled', () => {
+      const names = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: true,
+        closed: true,
+      }).map((t) => t.name);
+      // "What time do you open?" is exactly what KB lookup is for.
+      expect(names).toEqual(['lookup_knowledge', 'end_call']);
+    });
+
+    it('keeps reservations + KB but never order tools when closed', () => {
+      const names = selectTools({
+        reservations_enabled: true,
+        knowledge_base_enabled: true,
+        closed: true,
+      }).map((t) => t.name);
+      expect(names).toEqual([
+        'check_availability',
+        'create_reservation',
+        'cancel_reservation',
+        'lookup_knowledge',
+        'end_call',
+      ]);
+      expect(names).not.toContain('get_menu');
+    });
+
+    it('falls back to open-mode tools when closed flag omitted', () => {
+      // Defensive: callers that don't pass `closed` get the open
+      // catalog. Default behavior unchanged from pre-#183.
+      const namesWithoutFlag = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: false,
+      }).map((t) => t.name);
+      expect(namesWithoutFlag).toContain('get_menu');
+      expect(namesWithoutFlag).toContain('finalize_order');
+    });
+  });
+});
+
+// ===========================================================================
+// Closed-restaurant gate (#183)
+// ===========================================================================
+
+describe('renderClosedGreeting (#183)', () => {
+  it('renders the with_next_opening variant when next_opening_label is set', () => {
+    const g = renderClosedGreeting(
+      'warm_casual',
+      "Sui's Sushi",
+      'closed today',
+      'tomorrow at 11am',
+      null,
+    );
+    expect(g).toContain("Sui's Sushi");
+    expect(g).toContain('closed today');
+    expect(g).toContain('tomorrow at 11am');
+    // Trailing "goodbye!" per staging feedback — doubles as a stronger
+    // end-of-call signal for the LLM (and the caller).
+    expect(g).toContain('looking forward to serving you, goodbye!');
+  });
+
+  it('renders the without_next_opening variant when next_opening_label is null', () => {
+    const g = renderClosedGreeting(
+      'warm_casual',
+      "Sui's Sushi",
+      'closed today',
+      null,
+      null,
+    );
+    // No "tomorrow at" / "open at" phrasing — the without_next_opening
+    // branch handles the permanently-closed case gracefully.
+    expect(g).toContain("Sui's Sushi");
+    expect(g).toContain('closed today');
+    expect(g).not.toMatch(/\{\{[^}]+\}\}/); // no unresolved tags
+  });
+
+  it('switches templates per tone preset', () => {
+    const warm = renderClosedGreeting('warm_casual', 'X', 'closed today', 'tomorrow at 11am', null);
+    const polished = renderClosedGreeting('polished', 'X', 'closed today', 'tomorrow at 11am', null);
+    const fast = renderClosedGreeting('fast_efficient', 'X', 'closed today', 'tomorrow at 11am', null);
+    // Each preset has distinctive phrasing — warm uses "thanks for
+    // calling", polished uses "Thank you for calling", fast uses the
+    // dash-separated terse form.
+    expect(warm).toContain('thanks for calling');
+    expect(polished).toContain('Thank you for calling');
+    expect(fast).toContain('—');
+    // None of them ever invite the caller into the order flow.
+    for (const g of [warm, polished, fast]) {
+      expect(g).not.toContain('what would you like to order');
+      expect(g).not.toContain('place an order');
+    }
+  });
+
+  it('honors operator override when set, ignoring tone preset', () => {
+    const g = renderClosedGreeting(
+      'warm_casual',
+      "Sui's Sushi",
+      'closed today',
+      'tomorrow at 11am',
+      "We're closed but back {{next_opening_label}} at {{restaurant_name}}.",
+    );
+    expect(g).toBe("We're closed but back tomorrow at 11am at Sui's Sushi.");
+  });
+
+  it('treats whitespace-only override as null and falls back to default', () => {
+    const g = renderClosedGreeting(
+      'warm_casual',
+      "Sui's Sushi",
+      'closed today',
+      'tomorrow at 11am',
+      '   ',
+    );
+    // Should match the default with_next_opening template, not the
+    // whitespace string.
+    expect(g).toContain("Sui's Sushi");
+    expect(g).toContain('tomorrow at 11am');
+    expect(g.trim()).not.toBe('');
+  });
+
+  it('every preset has both with_next_opening and without_next_opening templates', () => {
+    // Defensive — tone presets shouldn't drift in shape over time.
+    for (const tone of Object.keys(DEFAULT_CLOSED_GREETINGS) as ToneName[]) {
+      const presets = DEFAULT_CLOSED_GREETINGS[tone];
+      expect(presets.with_next_opening).toBeTruthy();
+      expect(presets.without_next_opening).toBeTruthy();
+      expect(presets.with_next_opening).toContain('{{restaurant_name}}');
+      expect(presets.without_next_opening).toContain('{{restaurant_name}}');
+    }
+  });
+});
+
+describe('renderClosedPrompt (#206 redesign)', () => {
+  it('renders the closed-state system prompt with hours + next opening', () => {
+    const out = renderClosedPrompt({
+      restaurant_name: "Sui's Sushi",
+      location_summary: '512 N Clark St, Chicago',
+      hours_today: 'closed today',
+      next_opening_label: 'tomorrow at 11am',
+    });
+    expect(out).toContain("Sui's Sushi");
+    expect(out).toContain('CLOSED');
+    expect(out).toContain('closed today');
+    expect(out).toContain('tomorrow at 11am');
+    // Directive: invoke end_call IMMEDIATELY as first action, no
+    // spoken text. The spoken goodbye is built by resolveGoodbyeContent
+    // on the end_call path (single source of truth, no doubled
+    // greetings).
+    expect(out).toContain('FIRST and ONLY action');
+    expect(out).toContain('end_call');
+    expect(out).toContain("'restaurant_closed'");
+    expect(out).toContain('Do NOT generate any spoken text');
+    // No-orders rule still load-bearing — caller could try to insist.
+    expect(out).toContain('Never take an order');
+  });
+
+  it('omits the "Next opening" sentence when next_opening_label is null', () => {
+    const out = renderClosedPrompt({
+      restaurant_name: 'X',
+      location_summary: 'somewhere',
+      hours_today: 'closed today',
+      next_opening_label: null,
+    });
+    expect(out).not.toContain('Next opening');
+    // Shouldn't leave a literal "{{next_opening_label}}" tag either.
+    expect(out).not.toMatch(/\{\{[^}]+\}\}/);
   });
 });

@@ -15,6 +15,33 @@ export const VISIBLE_KITCHEN_STATUSES: KitchenVisibleStatus[] = ['paid', 'prepar
 export const TIMER_WARNING_MINUTES = 12;
 export const TIMER_URGENT_MINUTES = 20;
 
+/**
+ * #149 — a paid order with `target_serve_time` is held in the
+ * "Scheduled" section above the regular columns until the target
+ * is within this many minutes, then promoted to the "New" column
+ * for urgent kitchen action. Hardcoded for now; per-restaurant
+ * configuration can come later if a restaurant asks.
+ */
+export const SCHEDULED_PROMOTE_MINUTES = 30;
+
+/**
+ * True iff this paid order should be held in the Scheduled section
+ * (target_serve_time is set AND more than SCHEDULED_PROMOTE_MINUTES
+ * away). Once inside the threshold the order falls through to the
+ * normal "New" column so the cook treats it like any other ticket.
+ */
+export function isScheduledOrder(
+  order: Pick<Order, 'status' | 'target_serve_time'>,
+  nowMs: number,
+): boolean {
+  if (order.status !== 'paid') return false;
+  if (!order.target_serve_time) return false;
+  const targetMs = Date.parse(order.target_serve_time);
+  if (Number.isNaN(targetMs)) return false;
+  const promoteThresholdMs = nowMs + SCHEDULED_PROMOTE_MINUTES * 60_000;
+  return targetMs > promoteThresholdMs;
+}
+
 export function getTimerUrgency(status: OrderStatus, elapsedMinutes: number): TimerUrgency {
   if (!isVisibleKitchenStatus(status)) return 'normal';
   if (elapsedMinutes >= TIMER_URGENT_MINUTES) return 'urgent';

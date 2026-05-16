@@ -327,6 +327,8 @@ export type Database = {
           is_active: boolean
           name: string
           restaurant_id: string
+          serving_end_time: string | null
+          serving_start_time: string | null
           sort_order: number
           updated_at: string
         }
@@ -337,6 +339,8 @@ export type Database = {
           is_active?: boolean
           name: string
           restaurant_id: string
+          serving_end_time?: string | null
+          serving_start_time?: string | null
           sort_order?: number
           updated_at?: string
         }
@@ -347,6 +351,8 @@ export type Database = {
           is_active?: boolean
           name?: string
           restaurant_id?: string
+          serving_end_time?: string | null
+          serving_start_time?: string | null
           sort_order?: number
           updated_at?: string
         }
@@ -742,6 +748,7 @@ export type Database = {
           delivery_instructions: string | null
           delivery_postal_code: string | null
           delivery_state: string | null
+          dine_in_arrive_at: string | null
           fulfillment: Database["public"]["Enums"]["fulfillment_type"]
           id: string
           location_id: string
@@ -761,6 +768,8 @@ export type Database = {
           stripe_payment_link_id: string | null
           stripe_payment_url: string | null
           subtotal_cents: number
+          table_number: string | null
+          target_serve_time: string | null
           tax_cents: number
           tip_cents: number
           total_cents: number
@@ -782,6 +791,7 @@ export type Database = {
           delivery_instructions?: string | null
           delivery_postal_code?: string | null
           delivery_state?: string | null
+          dine_in_arrive_at?: string | null
           fulfillment: Database["public"]["Enums"]["fulfillment_type"]
           id?: string
           location_id: string
@@ -801,6 +811,8 @@ export type Database = {
           stripe_payment_link_id?: string | null
           stripe_payment_url?: string | null
           subtotal_cents?: number
+          table_number?: string | null
+          target_serve_time?: string | null
           tax_cents?: number
           tip_cents?: number
           total_cents?: number
@@ -822,6 +834,7 @@ export type Database = {
           delivery_instructions?: string | null
           delivery_postal_code?: string | null
           delivery_state?: string | null
+          dine_in_arrive_at?: string | null
           fulfillment?: Database["public"]["Enums"]["fulfillment_type"]
           id?: string
           location_id?: string
@@ -841,6 +854,8 @@ export type Database = {
           stripe_payment_link_id?: string | null
           stripe_payment_url?: string | null
           subtotal_cents?: number
+          table_number?: string | null
+          target_serve_time?: string | null
           tax_cents?: number
           tip_cents?: number
           total_cents?: number
@@ -1156,6 +1171,7 @@ export type Database = {
           tagline: string | null
           timezone: string
           updated_at: string
+          voice_agent_closed_greeting: string | null
           voice_agent_greeting: string | null
           voice_agent_name: string | null
           voice_agent_tone: string
@@ -1179,6 +1195,7 @@ export type Database = {
           tagline?: string | null
           timezone?: string
           updated_at?: string
+          voice_agent_closed_greeting?: string | null
           voice_agent_greeting?: string | null
           voice_agent_name?: string | null
           voice_agent_tone?: string
@@ -1202,6 +1219,7 @@ export type Database = {
           tagline?: string | null
           timezone?: string
           updated_at?: string
+          voice_agent_closed_greeting?: string | null
           voice_agent_greeting?: string | null
           voice_agent_name?: string | null
           voice_agent_tone?: string
@@ -1746,4 +1764,3 @@ export const Constants = {
     },
   },
 } as const
-
