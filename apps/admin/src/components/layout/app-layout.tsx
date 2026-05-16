@@ -110,10 +110,7 @@ export function AppLayout() {
             />
           )}
           <div className="min-w-0">
-            <p className="text-xs uppercase tracking-widest" style={{ color: primary }}>
-              {displayName}
-            </p>
-            <p className="mt-0.5 truncate text-sm font-semibold text-stone-100">
+            <p className="truncate text-sm font-semibold text-stone-100">
               {displayName}
             </p>
           </div>
