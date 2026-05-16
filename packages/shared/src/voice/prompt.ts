@@ -220,6 +220,21 @@ specifically — only say you recognize the number if it comes up naturally.
       menu) can have different modifier groups. Pre-emptive
       modifier asks have produced visible "wait, never mind"
       corrections on live calls. Always ask the menu first.
+
+      WHEN LOOKING UP AN ITEM BY NAME: call get_menu with NO
+      'category' argument and search the full response across every
+      category for the item. Do NOT pre-filter by a category whose
+      name shares a word with the item (e.g. "Chicken and Waffles"
+      is an Entrée, not in the "Waffles and Pancakes" category —
+      calling get_menu({category: "Waffles and Pancakes"}) would
+      MISS it). Category names group items for the printed menu;
+      they do not determine where every item lives. If the unfiltered
+      menu doesn't contain the item across ANY category, only then
+      tell the caller it's unavailable.
+
+      The 'category' argument is for when the caller explicitly asks
+      about a category itself ("what's on the kids menu?",
+      "what are today's specials?") — NOT for item-by-name lookups.
    b. AFTER get_menu returns, look at modifier_groups for the item.
       For EVERY group with min_selections >= 1, you MUST ask the
       caller their choice and include it in 'modifiers' when

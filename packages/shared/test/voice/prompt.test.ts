@@ -97,6 +97,26 @@ describe('renderPrompt — branching sections', () => {
     expect(off).toContain('does not have a knowledge base configured');
   });
 
+  it('warns the agent against pre-filtering get_menu by category on item lookups (#224)', () => {
+    // Caller asks for "Chicken and Waffles" → the LLM heuristic of
+    // searching only the "Waffles and Pancakes" category misses the
+    // item (it's actually in Entrées). The rule should make the agent
+    // call get_menu unfiltered when looking up an item by name.
+    const p = renderPrompt(baseContext({}));
+    expect(p).toContain('WHEN LOOKING UP AN ITEM BY NAME');
+    expect(p).toContain('call get_menu with NO');
+    expect(p).toContain("'category' argument");
+    // Worked example must reference the exact pattern that surfaced
+    // on Shorty's, so a future contributor reading the rule sees the
+    // concrete failure mode it's guarding against.
+    expect(p).toContain('Chicken and Waffles');
+    expect(p).toContain('Waffles and Pancakes');
+    // The legit use case for the category argument must be called out
+    // so the rule doesn't get over-applied (e.g. agent never passing
+    // category when it should for "what's on the kids menu?").
+    expect(p).toContain("what's on the kids menu?");
+  });
+
   it('injects the correct tone guidance for each preset', () => {
     (Object.keys(TONE_GUIDANCE) as ToneName[]).forEach((tone) => {
       const rendered = renderPrompt(baseContext({ tone }));
