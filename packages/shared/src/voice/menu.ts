@@ -122,7 +122,8 @@ export function isCategoryServingNow(
   const [eh, em] = category.serving_end_time.split(':').map((n) => Number.parseInt(n, 10));
   const startM = (sh ?? 0) * 60 + (sm ?? 0);
   const endM = (eh ?? 0) * 60 + (em ?? 0);
-  if (endM <= startM) {
+  if (endM === startM) return false; // identical bounds — treat as zero-length, never serving
+  if (endM < startM) {
     return minutesNow >= startM || minutesNow < endM;
   }
   return minutesNow >= startM && minutesNow < endM;
