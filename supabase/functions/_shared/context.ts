@@ -211,7 +211,7 @@ export async function buildPromptContext(
   const [categoriesRes, itemsRes] = await Promise.all([
     client
       .from('menu_categories')
-      .select('id, name, description, sort_order, is_active')
+      .select('id, name, description, sort_order, is_active, serving_start_time, serving_end_time')
       .eq('restaurant_id', restaurant.restaurant_id),
     client
       .from('menu_items')
@@ -223,13 +223,16 @@ export async function buildPromptContext(
   if (categoriesRes.error) throw categoriesRes.error;
   if (itemsRes.error) throw itemsRes.error;
 
-  const menu = normalizeMenu({
-    restaurant_id: restaurant.restaurant_id,
-    categories: categoriesRes.data,
-    items: itemsRes.data,
-    modifier_groups: [],
-    modifier_options: [],
-  });
+  const menu = normalizeMenu(
+    {
+      restaurant_id: restaurant.restaurant_id,
+      categories: categoriesRes.data,
+      items: itemsRes.data,
+      modifier_groups: [],
+      modifier_options: [],
+    },
+    { now, timeZone: tz },
+  );
 
   const { data: rules } = await client
     .from('reservation_rules')

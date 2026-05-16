@@ -665,6 +665,70 @@ describe('vapi_get_menu', () => {
       'Brown rice',
     ]);
   });
+
+  describe('per-category serving hours (#211)', () => {
+    // Sushi Rolls is the canary — set a serving window that excludes
+    // "right now" in Chicago, then verify the category is dropped
+    // from the voice menu. afterEach restores the always-available
+    // state so the rest of the suite is unaffected.
+    const SUSHI_ROLLS_CATEGORY_ID = 'a1000000-0000-0000-0000-000000000002';
+
+    afterEach(async () => {
+      await serviceClient
+        .from('menu_categories')
+        .update({ serving_start_time: null, serving_end_time: null })
+        .eq('id', SUSHI_ROLLS_CATEGORY_ID);
+    });
+
+    it('drops a category whose serving window has passed in restaurant tz', async () => {
+      // Compute a Chicago wall-clock window that ENDS in the past
+      // (00:00 to 00:01 local). Either bound works; we just need a
+      // pair that the gate evaluates as "outside now".
+      await serviceClient
+        .from('menu_categories')
+        .update({ serving_start_time: '00:00', serving_end_time: '00:01' })
+        .eq('id', SUSHI_ROLLS_CATEGORY_ID);
+
+      const dropCallId = uniqueCallId('serve-drop');
+      try {
+        await startCall(dropCallId);
+        const { json } = await callFn<{
+          status: string;
+          menu: { categories: Array<{ name: string }> };
+        }>('vapi_get_menu', { call_id: dropCallId });
+        expect(json.status).toBe('ok');
+        const names = json.menu.categories.map((c) => c.name);
+        // Drinks/Kids should still be there (no window set on seed).
+        expect(names).toContain('Drinks');
+        // Sushi Rolls was windowed out — should be absent.
+        expect(names).not.toContain('Sushi Rolls');
+      } finally {
+        await cleanupCall(dropCallId);
+      }
+    });
+
+    it('keeps a category whose serving window covers now', async () => {
+      // Wide-open Chicago window (00:00 to 23:59). The wall-clock-
+      // dependent assertion is that ANY current time falls inside.
+      await serviceClient
+        .from('menu_categories')
+        .update({ serving_start_time: '00:00', serving_end_time: '23:59' })
+        .eq('id', SUSHI_ROLLS_CATEGORY_ID);
+
+      const keepCallId = uniqueCallId('serve-keep');
+      try {
+        await startCall(keepCallId);
+        const { json } = await callFn<{
+          status: string;
+          menu: { categories: Array<{ name: string }> };
+        }>('vapi_get_menu', { call_id: keepCallId });
+        expect(json.status).toBe('ok');
+        expect(json.menu.categories.map((c) => c.name)).toContain('Sushi Rolls');
+      } finally {
+        await cleanupCall(keepCallId);
+      }
+    });
+  });
 });
 
 describe('vapi_add_item + vapi_remove_last_item', () => {

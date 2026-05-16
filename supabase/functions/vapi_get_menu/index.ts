@@ -35,12 +35,12 @@ Deno.serve(async (req) => {
     const [restaurant, cats, items, groups, opts] = await Promise.all([
       client
         .from('restaurants')
-        .select('alcohol_enabled')
+        .select('alcohol_enabled, timezone')
         .eq('id', state.restaurant_id)
         .single(),
       client
         .from('menu_categories')
-        .select('id, name, description, sort_order, is_active')
+        .select('id, name, description, sort_order, is_active, serving_start_time, serving_end_time')
         .eq('restaurant_id', state.restaurant_id),
       client
         .from('menu_items')
@@ -68,14 +68,17 @@ Deno.serve(async (req) => {
     if (opts.error) throw opts.error;
 
     const menu = filterMenuByCategory(
-      normalizeMenu({
-        restaurant_id: state.restaurant_id,
-        alcohol_enabled: restaurant.data.alcohol_enabled,
-        categories: cats.data,
-        items: items.data,
-        modifier_groups: groups.data,
-        modifier_options: opts.data,
-      }),
+      normalizeMenu(
+        {
+          restaurant_id: state.restaurant_id,
+          alcohol_enabled: restaurant.data.alcohol_enabled,
+          categories: cats.data,
+          items: items.data,
+          modifier_groups: groups.data,
+          modifier_options: opts.data,
+        },
+        { now: new Date(), timeZone: restaurant.data.timezone },
+      ),
       category,
     );
 

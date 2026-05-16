@@ -63,7 +63,7 @@ interface WallClockParts {
   dayOfWeek: number;
 }
 
-function wallClockIn(date: Date, timeZone: string): WallClockParts {
+export function wallClockIn(date: Date, timeZone: string): WallClockParts {
   const fmt = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
