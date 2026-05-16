@@ -280,7 +280,12 @@ describe('admin_create_manual_order — card path', () => {
 // dispatchSms — per-restaurant sms_from_number routing (#218)
 // ---------------------------------------------------------------------------
 
-describe('dispatchSms — per-restaurant sms_from_number (#218)', () => {
+// Hotfix 2026-05-16: the per-restaurant lookup these tests assert was
+// reverted in dispatchSms because SMS delivery broke on staging after
+// #219. The schema column + admin UI stay in place; tests are skipped
+// here until the dispatch wiring is restored. See the follow-up
+// regression issue for the root-cause investigation.
+describe.skip('dispatchSms — per-restaurant sms_from_number (#218)', () => {
   const SUIS_SMS_FROM = '+19015550001';
   const createdOrderIds: string[] = [];
 

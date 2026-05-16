@@ -65,32 +65,19 @@ export async function dispatchSms(
     .single();
   if (insertErr || !row) throw insertErr ?? new Error('sms_messages insert returned no row');
 
-  // Per-restaurant outbound DID (#218). When the restaurant has
-  // `sms_from_number` configured, pass it explicitly so Telnyx uses
-  // that sender — otherwise telnyxSendSms falls back to the env-level
-  // TELNYX_FROM_NUMBER, which is fine for single-tenant projects but
-  // wrong for multi-tenancy (Shorty's customers would get texts from
-  // Sui's number). Errors on the restaurants lookup are not fatal —
-  // log and fall through to env behavior; we'd rather send from the
-  // wrong number than not at all.
-  let restaurantFrom: string | undefined;
-  try {
-    const { data: restaurant } = await client
-      .from('restaurants')
-      .select('sms_from_number')
-      .eq('id', input.restaurant_id)
-      .maybeSingle();
-    restaurantFrom = restaurant?.sms_from_number ?? undefined;
-  } catch (lookupErr) {
-    console.error('[sms_from_lookup_failed]', { restaurant_id: input.restaurant_id, error: lookupErr });
-  }
-
+  // NOTE (#218 regression hotfix 2026-05-16): the per-restaurant
+  // `sms_from_number` lookup that lived here in PR #219 was reverted
+  // because SMS delivery broke on staging after that release. The
+  // schema column + admin UI + integration tests stay in place so
+  // restoring the lookup is a one-edit fix once we identify the root
+  // cause (see follow-up issue). Until then, dispatch falls through
+  // to env-level TELNYX_FROM_NUMBER / TELNYX_MESSAGING_PROFILE_ID —
+  // same behavior as before #219.
   let outcome: SendSmsOutcome;
   try {
     outcome = await telnyxSendSms({
       to: input.to,
       body: input.body,
-      from: restaurantFrom,
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
