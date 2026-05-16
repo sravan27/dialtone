@@ -309,3 +309,108 @@ function joinNaturalList(items: readonly string[]): string {
   if (items.length === 2) return `${items[0]} and ${items[1]}`;
   return `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`;
 }
+
+// ---------------------------------------------------------------------------
+// #214 — menu_schedule for serving-hours transitions
+// ---------------------------------------------------------------------------
+
+/**
+ * Minimal shape of a category row needed for schedule rendering. Lets
+ * the helper accept rows coming straight from a PostgREST select
+ * (snake_case strings) without any pre-normalization.
+ */
+interface ScheduleCategoryRow {
+  name: string;
+  serving_start_time: string | null;
+  serving_end_time: string | null;
+}
+
+interface MenuScheduleBuckets {
+  currently_serving: string;
+  upcoming_today: string;
+  tomorrow: string;
+}
+
+function timeToTwelveHour(t: string): string {
+  // 'HH:MM' or 'HH:MM:SS' → '8 AM' / '8:30 AM' / '1 PM'
+  const [hStr, mStr] = t.split(':');
+  const h = Number.parseInt(hStr ?? '0', 10);
+  const m = Number.parseInt(mStr ?? '0', 10);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return t;
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const twelve = h % 12 === 0 ? 12 : h % 12;
+  return m === 0 ? `${twelve} ${suffix}` : `${twelve}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
+function formatCategoryWindow(c: ScheduleCategoryRow): string {
+  // Cross-midnight ("22:00 → 02:00") still renders the same way; the
+  // agent reads "10 PM – 2 AM" and the caller infers correctly.
+  const start = timeToTwelveHour(c.serving_start_time!);
+  const end = timeToTwelveHour(c.serving_end_time!);
+  return `${c.name} (${start} – ${end})`;
+}
+
+/**
+ * Render the three-bucket schedule view for the prompt context (#214).
+ * - currently_serving: windows whose start ≤ now < end
+ * - upcoming_today:    start > now in restaurant-local minutes
+ * - tomorrow:          all configured windows (next-day preview)
+ *
+ * Returns null when no category has a configured window — there's
+ * nothing schedule-aware to teach the agent, and the prompt should
+ * not surface a schedule block.
+ *
+ * Notes: cross-midnight windows (end < start) are treated as
+ * "currently serving" if now is past start, and as upcoming_today
+ * only if now is before start AND before the wrap-around end. The
+ * 'tomorrow' bucket lists every windowed category once, since on a
+ * new calendar day all windows are upcoming.
+ */
+export function buildMenuSchedule(
+  categories: readonly ScheduleCategoryRow[],
+  now: Date | undefined,
+  timeZone: string | undefined,
+): MenuScheduleBuckets | null {
+  const windowed = categories.filter(
+    (c) => c.serving_start_time !== null && c.serving_end_time !== null,
+  );
+  if (windowed.length === 0) return null;
+  if (!now || !timeZone) {
+    // Fail-open: list everything in 'tomorrow' so the agent has at
+    // least the schedule labels available, without a misleading
+    // "currently serving" answer.
+    return {
+      currently_serving: '',
+      upcoming_today: '',
+      tomorrow: windowed.map(formatCategoryWindow).join(', '),
+    };
+  }
+
+  const wall = wallClockIn(now, timeZone);
+  const minutesNow = wall.hour * 60 + wall.minute;
+
+  const serving: string[] = [];
+  const upcoming: string[] = [];
+  for (const c of windowed) {
+    if (isCategoryServingNow(c, now, timeZone)) {
+      serving.push(formatCategoryWindow(c));
+    } else {
+      // Currently NOT serving. Distinguish "upcoming today" (start
+      // later today) from "already passed today" (start in the past).
+      const [shRaw, smRaw] = c.serving_start_time!.split(':');
+      const startMinutes =
+        (Number.parseInt(shRaw ?? '0', 10) || 0) * 60 +
+        (Number.parseInt(smRaw ?? '0', 10) || 0);
+      if (startMinutes > minutesNow) {
+        upcoming.push(formatCategoryWindow(c));
+      }
+      // Already passed today → only appears under 'tomorrow' below.
+    }
+  }
+
+  return {
+    currently_serving: serving.join(', '),
+    upcoming_today: upcoming.join(', '),
+    tomorrow: windowed.map(formatCategoryWindow).join(', '),
+  };
+}

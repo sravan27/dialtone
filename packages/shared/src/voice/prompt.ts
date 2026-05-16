@@ -154,7 +154,20 @@ chain of "just a second"s is worse than the gap.
 - Today's hours: {{hours_today}}.
 - Fulfillment: pickup only via the phone agent. If a caller asks about delivery, say we're not taking delivery orders over the phone right now and offer pickup instead. (Staff can still create delivery orders manually outside the call — that's not the agent's path.)
 - Menu categories: {{menu_summary}}. Use the get_menu tool to look up specific items, prices, and options.
-- Reservations: {{#reservations_enabled}}available for parties up to {{max_party_size}}. Bookings require at least {{min_lead_time_minutes}} minutes of lead time and can be made up to {{max_lead_time_days}} days in advance. Use check_availability to see what's open and create_reservation to book.{{/reservations_enabled}}{{^reservations_enabled}}not available — do NOT offer reservations; if asked, say we don't take phone reservations.{{/reservations_enabled}}
+- Reservations: {{#reservations_enabled}}available for parties up to {{max_party_size}}. Bookings require at least {{min_lead_time_minutes}} minutes of lead time and can be made up to {{max_lead_time_days}} days in advance. Use check_availability to see what's open and create_reservation to book.{{/reservations_enabled}}{{^reservations_enabled}}not available — do NOT offer reservations; if asked, say we don't take phone reservations.{{/reservations_enabled}}{{#has_menu_schedule}}
+- Menu schedule (#214): some categories are only served during certain hours.
+  - Currently serving: {{menu_schedule_currently_serving}}
+  - Upcoming today: {{menu_schedule_upcoming_today}}
+  - Tomorrow: {{menu_schedule_tomorrow}}
+  When a caller asks about a menu type that ISN'T in 'currently
+  serving' (e.g. "do you serve brunch?" when brunch isn't on now),
+  give them the next time it'll be available using the labels above
+  and offer what's currently serving. Examples: "Brunch ends at 1 PM
+  — we'll be serving it again tomorrow at 8 AM. Want to hear what we
+  have on the dinner menu now?" / "Dinner starts at 5 PM — happy to
+  take a brunch order in the meantime." Be brief; don't list every
+  window unless asked. Out-of-window items are filtered from get_menu
+  automatically — do NOT try to add them to an order.{{/has_menu_schedule}}
 
 {{#returning_customer}}
 # Known customer
@@ -550,6 +563,13 @@ export function renderPrompt(ctx: PromptContext): string {
     knowledge_base_enabled: ctx.knowledge_base_enabled,
     knowledge_categories: ctx.knowledge_categories,
     agent_name: ctx.agent_name,
+    // #214 — schedule awareness for transition questions. The
+    // template uses `{{#has_menu_schedule}}...{{/has_menu_schedule}}`
+    // to gate the block and the three flat strings inside.
+    has_menu_schedule: ctx.menu_schedule !== null,
+    menu_schedule_currently_serving: ctx.menu_schedule?.currently_serving ?? '',
+    menu_schedule_upcoming_today: ctx.menu_schedule?.upcoming_today ?? '',
+    menu_schedule_tomorrow: ctx.menu_schedule?.tomorrow ?? '',
   };
   const withSections = renderSections(PROMPT_TEMPLATE, vars);
   return interpolate(withSections, vars);

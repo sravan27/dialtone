@@ -38,6 +38,7 @@ function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
     next_opening_label: null,
     voice_agent_closed_greeting: null,
     specials_summary: null,
+    menu_schedule: null,
     ...overrides,
   };
 }
@@ -400,6 +401,37 @@ describe('renderPrompt — branching sections', () => {
       `"I'm an automated assistant taking the order — is that okay?"`,
     );
     expect(unnamed).not.toContain("I'm null");
+  });
+
+  it('renders the menu_schedule block ONLY when menu_schedule is set (#214)', () => {
+    // No schedule → block elided, no labels surface in the prompt.
+    const noSchedule = renderPrompt(baseContext({ menu_schedule: null }));
+    expect(noSchedule).not.toContain('Menu schedule');
+    expect(noSchedule).not.toContain('Currently serving:');
+    expect(noSchedule).not.toContain('Upcoming today:');
+
+    // Schedule set → block renders with the three buckets + the
+    // transition guidance the agent uses to answer "do you serve X?".
+    const withSchedule = renderPrompt(
+      baseContext({
+        menu_schedule: {
+          currently_serving: 'Brunch (8 AM – 1 PM)',
+          upcoming_today: 'Dinner (5 PM – 10 PM)',
+          tomorrow: 'Brunch (8 AM – 1 PM), Dinner (5 PM – 10 PM)',
+        },
+      }),
+    );
+    expect(withSchedule).toContain('Menu schedule');
+    expect(withSchedule).toContain('Currently serving: Brunch (8 AM – 1 PM)');
+    expect(withSchedule).toContain('Upcoming today: Dinner (5 PM – 10 PM)');
+    expect(withSchedule).toContain('Tomorrow: Brunch (8 AM – 1 PM), Dinner (5 PM – 10 PM)');
+    // Transition rule must be present so the LLM knows what to do
+    // with the labels when a caller asks an off-window question.
+    expect(withSchedule).toContain("do you serve brunch?");
+    expect(withSchedule).toContain('give them the next time');
+    // Negative-control: even with the schedule block, the agent must
+    // not be told to try adding out-of-window items.
+    expect(withSchedule).toContain('do NOT try to add them');
   });
 });
 
