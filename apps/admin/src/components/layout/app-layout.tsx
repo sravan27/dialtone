@@ -124,7 +124,12 @@ export function AppLayout() {
           {navSections.map((section, idx) => (
             <div key={section.heading ?? idx} className="space-y-0.5">
               {section.heading && (
-                <p className="px-3 pt-2 text-[10px] font-semibold uppercase tracking-widest text-stone-500">
+                // Visual-only nav entry until #137 wires a real index page.
+                // Mirrors the inactive NavLink styling below so it looks like
+                // a sibling link rather than a chip/section caption — needed
+                // for marketing screenshots. Drop this and restore a chip
+                // style if #137 lands a real /settings route as a NavLink.
+                <p className="flex items-center rounded-lg px-3 py-2 text-sm font-medium text-stone-400">
                   {section.heading}
                 </p>
               )}
