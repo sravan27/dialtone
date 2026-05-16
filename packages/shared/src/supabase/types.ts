@@ -327,6 +327,8 @@ export type Database = {
           is_active: boolean
           name: string
           restaurant_id: string
+          serving_end_time: string | null
+          serving_start_time: string | null
           sort_order: number
           updated_at: string
         }
@@ -337,6 +339,8 @@ export type Database = {
           is_active?: boolean
           name: string
           restaurant_id: string
+          serving_end_time?: string | null
+          serving_start_time?: string | null
           sort_order?: number
           updated_at?: string
         }
@@ -347,6 +351,8 @@ export type Database = {
           is_active?: boolean
           name?: string
           restaurant_id?: string
+          serving_end_time?: string | null
+          serving_start_time?: string | null
           sort_order?: number
           updated_at?: string
         }
@@ -1758,4 +1764,3 @@ export const Constants = {
     },
   },
 } as const
-

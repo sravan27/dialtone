@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import type { Database } from '@dialtone/shared';
+import { type Database, voice } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
 import { formatCents } from '../../lib/format';
+import { formatServingHoursWindow } from '../../lib/serving-hours';
 import {
   ManualOrderSchema,
   type ManualOrderModifierValues,
@@ -422,9 +423,33 @@ export function NewOrderPage() {
             {/* Menu picker */}
             <section className="rounded-xl border border-white/10 bg-white/5 p-5 space-y-4">
               <h2 className="text-sm font-semibold text-stone-200">Menu</h2>
-              {categories.map((cat) => (
+              {categories.map((cat) => {
+                const window = formatServingHoursWindow(cat.serving_start_time, cat.serving_end_time);
+                const outsideWindow =
+                  window !== null &&
+                  !voice.isCategoryServingNow(
+                    {
+                      serving_start_time: cat.serving_start_time,
+                      serving_end_time: cat.serving_end_time,
+                    },
+                    new Date(),
+                    restaurant?.timezone ?? undefined,
+                  );
+                return (
                 <div key={cat.id}>
-                  <p className="mb-2 text-xs uppercase tracking-wide text-stone-500">{cat.name}</p>
+                  <p className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-stone-500">
+                    <span>{cat.name}</span>
+                    {window && (
+                      <span className="text-[10px] normal-case tracking-normal text-stone-600">
+                        {window}
+                      </span>
+                    )}
+                    {outsideWindow && (
+                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-amber-300">
+                        Outside serving hours
+                      </span>
+                    )}
+                  </p>
                   <div className="space-y-1">
                     {(itemsByCategory[cat.id] ?? []).map((item) => {
                       const qty = qtyByItemId.get(item.id) ?? 0;
@@ -464,7 +489,8 @@ export function NewOrderPage() {
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </section>
           </div>
 

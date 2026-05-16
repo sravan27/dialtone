@@ -16,6 +16,7 @@
  * how the admin UI orders things.
  */
 
+import { wallClockIn } from './hours.ts';
 import type {
   Menu,
   MenuCategory,
@@ -30,6 +31,14 @@ interface RawCategory {
   description: string | null;
   sort_order: number;
   is_active: boolean;
+  /**
+   * Optional serving-hours window in restaurant-local time. Both null
+   * or both set (enforced by `menu_categories_serving_hours_chk`).
+   * When set, `normalizeMenu` drops the category if `now` falls
+   * outside the window — see `isCategoryServingNow` below.
+   */
+  serving_start_time?: string | null;
+  serving_end_time?: string | null;
 }
 
 interface RawItem {
@@ -86,7 +95,47 @@ function bySortOrder<T extends { sort_order: number }>(a: T, b: T): number {
   return a.sort_order - b.sort_order;
 }
 
-export function normalizeMenu(raw: RawMenuData): Menu {
+/**
+ * Per-category serving-hours gate (#211). A category with both
+ * `serving_start_time` and `serving_end_time` set is available only
+ * while `now` (in restaurant-local time) falls inside the window.
+ * Null on either column = always-available (current behavior).
+ *
+ * Handles a cross-midnight window (e.g. late-night menu 22:00 → 02:00)
+ * via the same start/end comparison `isOpenNow` uses for operating
+ * hours: if `endM <= startM` the window wraps past midnight.
+ *
+ * When `now` or `timeZone` is undefined (callers from contexts without
+ * a tz, e.g. some unit tests), returns true so the category isn't
+ * accidentally dropped — the gate is opt-in.
+ */
+export function isCategoryServingNow(
+  category: Pick<RawCategory, 'serving_start_time' | 'serving_end_time'>,
+  now: Date | undefined,
+  timeZone: string | undefined,
+): boolean {
+  if (!category.serving_start_time || !category.serving_end_time) return true;
+  if (!now || !timeZone) return true;
+  const wall = wallClockIn(now, timeZone);
+  const minutesNow = wall.hour * 60 + wall.minute;
+  const [sh, sm] = category.serving_start_time.split(':').map((n) => Number.parseInt(n, 10));
+  const [eh, em] = category.serving_end_time.split(':').map((n) => Number.parseInt(n, 10));
+  const startM = (sh ?? 0) * 60 + (sm ?? 0);
+  const endM = (eh ?? 0) * 60 + (em ?? 0);
+  if (endM <= startM) {
+    return minutesNow >= startM || minutesNow < endM;
+  }
+  return minutesNow >= startM && minutesNow < endM;
+}
+
+export interface NormalizeMenuOptions {
+  /** Current instant; required to apply the per-category serving-hours gate. */
+  now?: Date;
+  /** Restaurant IANA timezone; required to apply the per-category serving-hours gate. */
+  timeZone?: string;
+}
+
+export function normalizeMenu(raw: RawMenuData, options: NormalizeMenuOptions = {}): Menu {
   const optionsByGroup = new Map<string, MenuModifierOption[]>();
   for (const opt of raw.modifier_options) {
     if (!opt.is_available || !opt.is_active) continue;
@@ -157,6 +206,7 @@ export function normalizeMenu(raw: RawMenuData): Menu {
   const categories: MenuCategory[] = [];
   for (const c of raw.categories) {
     if (!c.is_active) continue;
+    if (!isCategoryServingNow(c, options.now, options.timeZone)) continue;
     const items = itemsByCategory.get(c.id);
     if (!items || items.length === 0) continue;
     categories.push({

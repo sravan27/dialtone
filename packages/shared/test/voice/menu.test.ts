@@ -4,6 +4,7 @@ import {
   SPECIALS_CATEGORY_NAME,
   filterMenuByCategory,
   formatSpecialsSummary,
+  isCategoryServingNow,
   menuSummary,
   normalizeMenu,
 } from '../../src/voice/menu';
@@ -350,5 +351,186 @@ describe('formatSpecialsSummary (#184)', () => {
     // Negative case: $1 + 0 cents shouldn't trigger the sub-dollar branch
     expect(formatSpecialsSummary(withSpecials([{ name: 'Coke', price_cents: 100 }])))
       .toBe('the Coke for 1 dollar');
+  });
+});
+
+describe('isCategoryServingNow (#211)', () => {
+  // 2026-05-16 17:00:00 UTC ≈ 12:00 PM in America/Chicago (CDT, -05:00).
+  const noonChicago = new Date('2026-05-16T17:00:00Z');
+  const tz = 'America/Chicago';
+
+  it('returns true when both bounds are null (always available)', () => {
+    expect(
+      isCategoryServingNow({ serving_start_time: null, serving_end_time: null }, noonChicago, tz),
+    ).toBe(true);
+  });
+
+  it('returns true when only one bound is set (defensive: do not drop)', () => {
+    // The DB check constraint prevents this in production, but the
+    // helper should fail-open rather than mistakenly hiding the
+    // category if a half-window slips through.
+    expect(
+      isCategoryServingNow({ serving_start_time: '08:00', serving_end_time: null }, noonChicago, tz),
+    ).toBe(true);
+    expect(
+      isCategoryServingNow({ serving_start_time: null, serving_end_time: '14:00' }, noonChicago, tz),
+    ).toBe(true);
+  });
+
+  it('returns true inside a normal window', () => {
+    // Brunch 8 AM – 1 PM Chicago; noon is inside.
+    expect(
+      isCategoryServingNow({ serving_start_time: '08:00', serving_end_time: '13:00' }, noonChicago, tz),
+    ).toBe(true);
+  });
+
+  it('returns false before the window opens', () => {
+    expect(
+      isCategoryServingNow({ serving_start_time: '15:00', serving_end_time: '22:00' }, noonChicago, tz),
+    ).toBe(false);
+  });
+
+  it('returns false after the window closes', () => {
+    // Brunch 8 AM – 11 AM Chicago; noon is after.
+    expect(
+      isCategoryServingNow({ serving_start_time: '08:00', serving_end_time: '11:00' }, noonChicago, tz),
+    ).toBe(false);
+  });
+
+  it('treats the window as half-open: [start, end) (closed at exact end)', () => {
+    // At noon exactly, a window ending at 12:00 is "just closed".
+    expect(
+      isCategoryServingNow({ serving_start_time: '11:00', serving_end_time: '12:00' }, noonChicago, tz),
+    ).toBe(false);
+    // And inclusive at start.
+    expect(
+      isCategoryServingNow({ serving_start_time: '12:00', serving_end_time: '13:00' }, noonChicago, tz),
+    ).toBe(true);
+  });
+
+  it('handles cross-midnight windows (late-night menu 22:00-02:00)', () => {
+    // Eleven PM Chicago: 04:00 UTC next day. Inside late-night 22-02.
+    const elevenPmChicago = new Date('2026-05-17T04:00:00Z');
+    expect(
+      isCategoryServingNow({ serving_start_time: '22:00', serving_end_time: '02:00' }, elevenPmChicago, tz),
+    ).toBe(true);
+    // One AM Chicago: 06:00 UTC. Still inside (cross-midnight tail).
+    const oneAmChicago = new Date('2026-05-17T06:00:00Z');
+    expect(
+      isCategoryServingNow({ serving_start_time: '22:00', serving_end_time: '02:00' }, oneAmChicago, tz),
+    ).toBe(true);
+    // Noon Chicago: outside the late-night window.
+    expect(
+      isCategoryServingNow({ serving_start_time: '22:00', serving_end_time: '02:00' }, noonChicago, tz),
+    ).toBe(false);
+  });
+
+  it('respects the restaurant timezone (UTC vs America/Chicago)', () => {
+    // Same instant, different tz reads. 17:00 UTC = 17:00 in UTC,
+    // 12:00 in Chicago. A window 16:00-18:00 should be open under UTC
+    // but closed under Chicago.
+    expect(
+      isCategoryServingNow({ serving_start_time: '16:00', serving_end_time: '18:00' }, noonChicago, 'UTC'),
+    ).toBe(true);
+    expect(
+      isCategoryServingNow({ serving_start_time: '16:00', serving_end_time: '18:00' }, noonChicago, 'America/Chicago'),
+    ).toBe(false);
+  });
+
+  it('fails-open when now or timeZone is missing (do not drop)', () => {
+    // Helps unit-test contexts that don't care about tz; the voice
+    // and admin paths always pass both, so this is purely defensive.
+    expect(
+      isCategoryServingNow({ serving_start_time: '08:00', serving_end_time: '13:00' }, undefined, tz),
+    ).toBe(true);
+    expect(
+      isCategoryServingNow({ serving_start_time: '08:00', serving_end_time: '13:00' }, noonChicago, undefined),
+    ).toBe(true);
+  });
+});
+
+describe('normalizeMenu serving-hours gate (#211)', () => {
+  // Build a minimal raw menu with two categories, one always-available
+  // and one constrained to a serving window. The gate should drop the
+  // constrained category from the agent's menu when `now` falls outside.
+  function rawWithServingHours(window: {
+    start: string | null;
+    end: string | null;
+  }): RawMenuData {
+    return {
+      restaurant_id: RESTAURANT_ID,
+      alcohol_enabled: false,
+      categories: [
+        {
+          id: 'always',
+          name: 'Always',
+          description: null,
+          sort_order: 0,
+          is_active: true,
+        },
+        {
+          id: 'brunch',
+          name: 'Brunch',
+          description: null,
+          sort_order: 1,
+          is_active: true,
+          serving_start_time: window.start,
+          serving_end_time: window.end,
+        },
+      ],
+      items: [
+        {
+          id: 'a1',
+          category_id: 'always',
+          name: 'Edamame',
+          description: null,
+          base_price_cents: 500,
+          sort_order: 0,
+          is_available: true,
+          is_active: true,
+          is_alcohol: false,
+        },
+        {
+          id: 'b1',
+          category_id: 'brunch',
+          name: 'Pancakes',
+          description: null,
+          base_price_cents: 1099,
+          sort_order: 0,
+          is_available: true,
+          is_active: true,
+          is_alcohol: false,
+        },
+      ],
+      modifier_groups: [],
+      modifier_options: [],
+    };
+  }
+
+  const noonChicago = new Date('2026-05-16T17:00:00Z'); // 12:00 PM Chicago
+  const tz = 'America/Chicago';
+
+  it('keeps a category whose window covers `now`', () => {
+    const menu = normalizeMenu(rawWithServingHours({ start: '08:00', end: '13:00' }), {
+      now: noonChicago,
+      timeZone: tz,
+    });
+    expect(menu.categories.map((c) => c.name).sort()).toEqual(['Always', 'Brunch']);
+  });
+
+  it('drops a category whose window has passed', () => {
+    // Brunch 8-11; it's already noon Chicago.
+    const menu = normalizeMenu(rawWithServingHours({ start: '08:00', end: '11:00' }), {
+      now: noonChicago,
+      timeZone: tz,
+    });
+    expect(menu.categories.map((c) => c.name)).toEqual(['Always']);
+  });
+
+  it('keeps every category when called without now/timeZone (backwards-compat)', () => {
+    // Existing call sites that haven't been updated still get the
+    // current behavior — no surprise gating.
+    const menu = normalizeMenu(rawWithServingHours({ start: '08:00', end: '11:00' }));
+    expect(menu.categories.map((c) => c.name).sort()).toEqual(['Always', 'Brunch']);
   });
 });
