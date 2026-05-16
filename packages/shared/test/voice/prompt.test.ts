@@ -433,6 +433,34 @@ describe('renderPrompt — branching sections', () => {
     // not be told to try adding out-of-window items.
     expect(withSchedule).toContain('do NOT try to add them');
   });
+
+  it('reservation wrap-up includes readback question + reminder mention + single end_call (#225)', () => {
+    // Live transcript pattern this fixes: agent calls create_reservation,
+    // says "1 moment", calls end_call, and the system goodbye lands —
+    // no readback question, no reminder mention. Callers don't know the
+    // right thing was booked. New cadence: readback as a question, wait
+    // for yes, speak the warm wrap-up with the reminder mention, then
+    // end_call.
+    const p = renderPrompt(baseContext({ reservations_enabled: true }));
+    // Readback question must explicitly call out the question shape so
+    // the LLM doesn't just speak a flat readback and end the call.
+    expect(p).toContain('Read back the booking AS A QUESTION');
+    expect(p).toContain('sound right?');
+    expect(p).toContain('{party_size}');
+    // Wait-for-confirmation rule + the people/person pluralization
+    // guidance (live calls had agents saying "for 1 people").
+    expect(p).toContain('Then WAIT for the caller');
+    expect(p).toContain('"people" for 2+, "person" for 1');
+    // Warm wrap-up MUST include the reminder mention — defining
+    // requirement of #225 so the SMS reminder doesn't feel like spam.
+    expect(p).toContain('reminder text about an hour before');
+    expect(p).toContain('Thanks for your reservation');
+    // No filler before the wrap-up — abruptness was the symptom on
+    // the failing transcript ("1 moment" → end_call cold).
+    expect(p).toContain('do NOT pad with "1 moment"');
+    // end_call still fires after the wrap-up, single invocation.
+    expect(p).toContain("end_call with reason 'reservation_booked'");
+  });
 });
 
 describe('renderGreeting', () => {
