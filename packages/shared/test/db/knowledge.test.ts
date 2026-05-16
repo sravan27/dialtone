@@ -15,7 +15,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import { SUIS_SUSHI_ID, anonClient, serviceClient } from './helpers';
+import { SUIS_SUSHI_ID, SUIS_SUSHI_LOCATION_ID, anonClient, serviceClient } from './helpers';
 
 const FUNCTIONS_BASE =
   process.env['SUPABASE_FUNCTIONS_URL'] ?? 'http://127.0.0.1:54321/functions/v1';
@@ -105,6 +105,18 @@ async function cleanupCall(callId: string): Promise<void> {
 let suisToken = '';
 let rivalToken = '';
 
+// Wide-open hours for `startCall` paths in the lookup tests below —
+// #206's closed branch returns `firstMessage=''` and `startCall`
+// treats that as a failure. Snapshot restored in afterAll so other
+// test files reading seed shape still see the original hours.
+type HoursSnapshot = {
+  day_of_week: number;
+  open_time: string;
+  close_time: string;
+  is_closed: boolean;
+};
+let hoursSnapshot: HoursSnapshot[] = [];
+
 beforeAll(async () => {
   // Probe edge functions are reachable.
   try {
@@ -124,6 +136,16 @@ beforeAll(async () => {
     await reindex(id, suisToken);
   }
   await reindex(RIVAL_PARKING_SOURCE, rivalToken);
+
+  const { data: hoursRows } = await serviceClient
+    .from('operating_hours')
+    .select('day_of_week, open_time, close_time, is_closed')
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+  hoursSnapshot = (hoursRows as HoursSnapshot[]) ?? [];
+  await serviceClient
+    .from('operating_hours')
+    .update({ open_time: '00:00:00', close_time: '23:59:59', is_closed: false })
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID);
 });
 
 afterAll(async () => {
@@ -136,6 +158,21 @@ afterAll(async () => {
       .from('knowledge_sources')
       .update({ is_active: true, index_status: 'ready' })
       .eq('id', id);
+  }
+
+  if (hoursSnapshot.length > 0) {
+    for (const row of hoursSnapshot) {
+      await serviceClient
+        .from('operating_hours')
+        .update({
+          open_time: row.open_time,
+          close_time: row.close_time,
+          is_closed: row.is_closed,
+        })
+        .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+        .eq('day_of_week', row.day_of_week);
+    }
+    hoursSnapshot = [];
   }
 });
 

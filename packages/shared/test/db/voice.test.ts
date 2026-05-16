@@ -87,8 +87,22 @@ async function cleanupCall(callId: string): Promise<void> {
 
 let functionsAvailable = false;
 
+// File-level wide-open hours + KB-ready setup applies to every describe
+// in this file. #206 made the closed branch return `firstMessage=''`,
+// which `startCall` treats as failure — so any describe running
+// `startCall` (`vapi_get_menu`, `vapi_add_item`, etc.) needs Sui's to
+// be "open" when CI runs outside the seeded 11am-9:30pm window.
+// Snapshot is restored in afterAll so cross-file tests (e.g.
+// smoke.test.ts reading seed shape) still see the original hours.
+type GlobalHoursSnapshot = {
+  day_of_week: number;
+  open_time: string;
+  close_time: string;
+  is_closed: boolean;
+};
+let globalHoursSnapshot: GlobalHoursSnapshot[] = [];
+
 beforeAll(async () => {
-  // Probe so the suite reports a clear error if `supabase functions serve` isn't up.
   try {
     const res = await fetch(`${FUNCTIONS_BASE}/vapi_call_start`, { method: 'POST', body: '{}' });
     functionsAvailable = res.status !== 0;
@@ -100,81 +114,45 @@ beforeAll(async () => {
       `Edge Functions not reachable at ${FUNCTIONS_BASE}. Run \`pnpm supabase functions serve\` in a separate shell.`,
     );
   }
+
+  const { data: hoursRows } = await serviceClient
+    .from('operating_hours')
+    .select('day_of_week, open_time, close_time, is_closed')
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+  globalHoursSnapshot = (hoursRows as GlobalHoursSnapshot[]) ?? [];
+  await serviceClient
+    .from('operating_hours')
+    .update({ open_time: '00:00:00', close_time: '23:59:59', is_closed: false })
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+  await serviceClient
+    .from('knowledge_sources')
+    .update({ index_status: 'ready' })
+    .eq('restaurant_id', SUIS_SUSHI_ID);
+});
+
+afterAll(async () => {
+  if (globalHoursSnapshot.length === 0) return;
+  for (const row of globalHoursSnapshot) {
+    await serviceClient
+      .from('operating_hours')
+      .update({
+        open_time: row.open_time,
+        close_time: row.close_time,
+        is_closed: row.is_closed,
+      })
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+      .eq('day_of_week', row.day_of_week);
+  }
+  globalHoursSnapshot = [];
 });
 
 describe('vapi_call_start', () => {
   const callId = uniqueCallId('start');
   afterEach(async () => cleanupCall(callId));
 
-  // The shape assertion below expects the OPEN-state catalog (13 tools
-  // including order tools + reservations + KB). Two pieces have to be
-  // forced into the assertion-expected state, both as of recent PRs:
-  //
-  // 1. #183 introduces a closed-restaurant gate that returns a stripped
-  //    5-tool catalog when Sui's is closed at call time. CI runs at all
-  //    hours of the day — when it lands outside Sui's seeded
-  //    11am-9:30pm Chicago window, the gate kicks in and drops the
-  //    order tools.
-  // 2. #181 ships Sui's seeded KB sources as `index_status='pending'`
-  //    (honest admin UI state). The `knowledge_base_enabled` gate
-  //    requires >=1 source with status='ready', so the seeded state
-  //    drops `lookup_knowledge` from the catalog.
-  //
-  // Force both into the assertion-expected state in beforeAll:
-  // - Sui's hours: snapshot all 7 weekly rows, set every day to
-  //   00:00-23:59:59 with is_closed=false. afterAll restores from snapshot.
-  // - Sui's KB: flip all sources to index_status='ready'. NOT restored
-  //   in afterAll — knowledge.test.ts expects the post-reindex 'ready'
-  //   state and seed reset on next `db reset` puts them back to
-  //   'pending' for fresh local development.
-  type HoursSnapshot = {
-    day_of_week: number;
-    open_time: string;
-    close_time: string;
-    is_closed: boolean;
-  };
-  let hoursSnapshot: HoursSnapshot[] = [];
-
-  beforeAll(async () => {
-    // Snapshot first so afterAll can restore exactly.
-    const { data } = await serviceClient
-      .from('operating_hours')
-      .select('day_of_week, open_time, close_time, is_closed')
-      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
-    hoursSnapshot = (data as HoursSnapshot[]) ?? [];
-    // Wide-open daily window — 00:00-23:59:59 covers any wall clock.
-    await serviceClient
-      .from('operating_hours')
-      .update({
-        open_time: '00:00:00',
-        close_time: '23:59:59',
-        is_closed: false,
-      })
-      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
-
-    // KB sources → 'ready' so the gate flips on. Only the status
-    // check matters for the catalog-shape assertion; chunks not needed.
-    await serviceClient
-      .from('knowledge_sources')
-      .update({ index_status: 'ready' })
-      .eq('restaurant_id', SUIS_SUSHI_ID);
-  });
-
-  afterAll(async () => {
-    if (hoursSnapshot.length === 0) return;
-    for (const row of hoursSnapshot) {
-      await serviceClient
-        .from('operating_hours')
-        .update({
-          open_time: row.open_time,
-          close_time: row.close_time,
-          is_closed: row.is_closed,
-        })
-        .eq('location_id', SUIS_SUSHI_LOCATION_ID)
-        .eq('day_of_week', row.day_of_week);
-    }
-    hoursSnapshot = [];
-  });
+  // File-level beforeAll already wide-opens Sui's hours and flips KB
+  // sources to 'ready' — both needed for the catalog-shape assertion
+  // here. See the top-of-file setup for rationale on each.
 
   it('returns Vapi assistant-request response shape for Sui\'s Sushi', async () => {
     const { status, json } = await callFn<{
@@ -329,6 +307,8 @@ describe('vapi_call_start', () => {
       const { status, json } = await callFn<{
         assistant: {
           firstMessage: string;
+          firstMessageMode?: string;
+          maxDurationSeconds?: number;
           model: {
             messages: Array<{ role: string; content: string }>;
             tools: Array<{ function: { name: string } }>;
@@ -347,23 +327,30 @@ describe('vapi_call_start', () => {
 
       try {
         expect(status).toBe(200);
-        // Closed firstMessage: includes restaurant name + warm closing
-        // phrase ending in "goodbye!", NEVER invites the caller into
-        // the order flow. The trailing "goodbye!" is a strong end-of-
-        // call signal added after staging caught the agent staying on
-        // the line indefinitely (was waiting for caller acknowledgment).
-        expect(json.assistant.firstMessage).toContain("Sui's Sushi");
-        expect(json.assistant.firstMessage).toContain('looking forward to serving you, goodbye!');
-        expect(json.assistant.firstMessage).not.toContain('what would you like to order');
-        expect(json.assistant.firstMessage).not.toContain('place an order');
+        // #206 redesign: closed firstMessage is EMPTY + firstMessageMode
+        // forces Vapi to invoke the model at call start. LLM emits
+        // end_call as first action; the spoken goodbye comes via the
+        // call-control "say" from handleToolCalls (resolveGoodbyeContent
+        // builds it with hours info). No Vapi-spoken firstMessage.
+        expect(json.assistant.firstMessage).toBe('');
+        expect(json.assistant.firstMessageMode).toBe(
+          'assistant-speaks-first-with-model-generated-message',
+        );
+        // Belt-and-suspenders cap so the call still terminates if
+        // firstMessageMode is silently ignored (better than 30s of
+        // dead air like the pre-#206 bug).
+        expect(json.assistant.maxDurationSeconds).toBe(30);
 
-        // Closed system prompt: aggressive end_call directive — the
-        // soft "after silence" version let the agent loiter on the
-        // line. Explicit "do this NOW / no text" wording is required.
+        // Closed system prompt: directs LLM to invoke end_call IMMEDIATELY
+        // as its first response, no spoken text. resolveGoodbyeContent
+        // produces the spoken goodbye instead.
         const systemContent = json.assistant.model.messages[0]?.content ?? '';
         expect(systemContent).toContain('CLOSED');
-        expect(systemContent).toContain('IMMEDIATE next action is to call end_call');
-        expect(systemContent).toContain('Never take an order under any circumstance');
+        expect(systemContent).toContain('FIRST and ONLY action');
+        expect(systemContent).toContain("end_call");
+        expect(systemContent).toContain("'restaurant_closed'");
+        expect(systemContent).toContain('Do NOT generate any spoken text');
+        expect(systemContent).toContain('Never take an order');
 
         // Tool catalog: ALL order-taking tools stripped. Reservations
         // + lookup_knowledge stay because Sui's seed has both enabled.

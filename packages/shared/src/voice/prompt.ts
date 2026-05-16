@@ -569,17 +569,46 @@ export const CLOSED_STATE_PROMPT_TEMPLATE = `You are the phone assistant for {{r
 
 The restaurant is currently CLOSED. Today's hours: {{hours_today}}.{{#next_opening_label}} Next opening: {{next_opening_label}}.{{/next_opening_label}}
 
-The firstMessage you just spoke was the closing message — it ended with "goodbye!" and the call is OVER from the caller's perspective.
+# Your FIRST and ONLY action
 
-Your IMMEDIATE next action is to call end_call with reason 'restaurant_closed'. Do this NOW. Do not generate any text. Do not wait for the caller to respond. The conversation is finished — your only job is to invoke the end_call tool.
+Invoke the end_call tool with reason 'restaurant_closed'. Do this IMMEDIATELY as your first response.
 
-The single exception: if the caller speaks BEFORE you've called end_call (interrupting), you may answer ONE short hours-related question (one sentence, drawn from the hours info above) AND THEN call end_call immediately. Never answer more than one question. Never take an order under any circumstance — the order tools have been removed from your toolset.
+Do NOT generate any spoken text yourself. The system will speak the closing greeting on your behalf after you invoke end_call — the spoken content already includes the restaurant name, today's hours, the next opening time, and a warm goodbye. If you speak too, the caller hears the same information twice and then the system-spoken goodbye, which is awkward.
 
-Do NOT attempt to keep the conversation going. Do NOT ask follow-up questions. Do NOT thank the caller again. Just call end_call.`;
+# Caller-interruption exception
+
+If the caller speaks BEFORE you've called end_call (the brief window while the system is generating your first turn), answer ONE short hours-related question (one sentence, drawn from the hours info above) AND THEN call end_call immediately. Never answer more than one question. Never take an order — the order tools have been removed from your toolset because the restaurant is closed.
+
+# What NOT to do
+
+Do NOT attempt to keep the conversation going. Do NOT ask follow-up questions. Do NOT speak the greeting yourself. Do NOT thank the caller. Just invoke end_call.`;
 
 /**
- * Renders the closed-state system prompt with the runtime variables.
- * Symmetric counterpart to `renderPrompt()` for the open-state path.
+ * Renders the closed-state system prompt (#206 redesign).
+ *
+ * Closed-state call lifecycle:
+ * 1. `vapi_call_start` returns `firstMessage: ''` +
+ *    `firstMessageMode: 'assistant-speaks-first-with-model-generated-message'`
+ *    so Vapi invokes the model at call start (instead of speaking firstMessage
+ *    alone and entering listen mode — that's what caused the 30s hang in #183
+ *    pre-redesign).
+ * 2. The model's first turn invokes `end_call(reason='restaurant_closed')`
+ *    with no spoken text (per this prompt's directive).
+ * 3. `handleToolCalls` routes end_call to Vapi's call-control API with
+ *    `{say, content: <closed greeting w/ hours>, endCallAfterSpoken: true}`.
+ *    `resolveGoodbyeContent` builds the spoken content using the same hours
+ *    + next-opening data this prompt carries.
+ * 4. Vapi speaks the goodbye, hangs up. Total time on line: ~3-5s.
+ *
+ * Why not have the LLM speak the greeting? Two reasons: (1) LLMs paraphrase
+ * even with verbatim directives, and (2) doubling up "LLM greeting +
+ * end_call goodbye" produces two consecutive goodbyes sounding robotic.
+ * Single source of truth via `resolveGoodbyeContent` is cleaner.
+ *
+ * Also adds a `maxDurationSeconds: 30` belt-and-suspenders cap on the
+ * assistant config — if Vapi silently ignores `firstMessageMode` for any
+ * reason, the call still terminates at 30s instead of sitting open
+ * forever like the pre-redesign #183 bug.
  */
 export function renderClosedPrompt(
   ctx: Pick<PromptContext, 'restaurant_name' | 'location_summary' | 'hours_today'> & {

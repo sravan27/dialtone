@@ -699,7 +699,7 @@ describe('renderClosedGreeting (#183)', () => {
   });
 });
 
-describe('renderClosedPrompt (#183)', () => {
+describe('renderClosedPrompt (#206 redesign)', () => {
   it('renders the closed-state system prompt with hours + next opening', () => {
     const out = renderClosedPrompt({
       restaurant_name: "Sui's Sushi",
@@ -711,15 +711,16 @@ describe('renderClosedPrompt (#183)', () => {
     expect(out).toContain('CLOSED');
     expect(out).toContain('closed today');
     expect(out).toContain('tomorrow at 11am');
-    // Aggressive end_call directive — staging smoke caught the agent
-    // staying on the line after speaking the firstMessage. The fix is
-    // a directive system prompt, not a soft "after silence" hint.
-    expect(out).toContain('IMMEDIATE next action is to call end_call');
-    expect(out).toContain('Do this NOW');
-    expect(out).toContain('Do not generate any text');
+    // Directive: invoke end_call IMMEDIATELY as first action, no
+    // spoken text. The spoken goodbye is built by resolveGoodbyeContent
+    // on the end_call path (single source of truth, no doubled
+    // greetings).
+    expect(out).toContain('FIRST and ONLY action');
+    expect(out).toContain('end_call');
     expect(out).toContain("'restaurant_closed'");
+    expect(out).toContain('Do NOT generate any spoken text');
     // No-orders rule still load-bearing — caller could try to insist.
-    expect(out).toContain('Never take an order under any circumstance');
+    expect(out).toContain('Never take an order');
   });
 
   it('omits the "Next opening" sentence when next_opening_label is null', () => {

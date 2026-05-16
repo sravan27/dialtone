@@ -15,7 +15,6 @@
 import { z } from 'zod';
 
 import {
-  renderClosedGreeting,
   renderClosedPrompt,
   renderGreeting,
   renderPrompt,
@@ -29,6 +28,11 @@ import {
   lookupRestaurantByDestination,
 } from '../_shared/context.ts';
 import { loadCallState, toJson } from '../_shared/call-state.ts';
+import {
+  findNextOpening,
+  formatHoursToday,
+  localDayOfWeek,
+} from '../../../packages/shared/src/voice/hours.ts';
 
 interface VapiToolCall {
   id?: string;
@@ -363,13 +367,17 @@ async function resolveGoodbyeContent(
   reason: string | null,
 ): Promise<string> {
   let restaurantName = 'us';
+  let hoursToday = '';
+  let nextOpeningLabel: string | null = null;
+  let restaurantTz = 'America/Chicago';
+  let closedOverride: string | null = null;
   try {
     const client = serviceClient();
     const state = await loadCallState(client, callId);
     if (state?.restaurant_id) {
       const { data: r } = await client
         .from('restaurants')
-        .select('name, display_name')
+        .select('name, display_name, timezone, voice_agent_closed_greeting')
         .eq('id', state.restaurant_id)
         .maybeSingle();
       // Branding rule: prefer display_name, fall back to name. Matches
@@ -378,6 +386,37 @@ async function resolveGoodbyeContent(
       const resolved = r?.display_name ?? r?.name;
       if (typeof resolved === 'string' && resolved.trim().length > 0) {
         restaurantName = resolved.trim();
+      }
+      if (typeof r?.timezone === 'string' && r.timezone.length > 0) {
+        restaurantTz = r.timezone;
+      }
+      // Operator-set closed greeting override (mirrors voice_agent_greeting
+      // for the open-state path). When set, used verbatim instead of the
+      // hours-derived default.
+      if (
+        reason === 'restaurant_closed' &&
+        typeof r?.voice_agent_closed_greeting === 'string' &&
+        r.voice_agent_closed_greeting.trim().length > 0
+      ) {
+        closedOverride = r.voice_agent_closed_greeting.trim();
+      }
+      // For closed-state hangups, pull hours so the goodbye can carry
+      // today's hours + the next opening label. Only fetched when the
+      // reason is restaurant_closed — open calls don't need this.
+      if (reason === 'restaurant_closed' && state.location_id) {
+        const { data: hoursRows } = await client
+          .from('operating_hours')
+          .select('day_of_week, open_time, close_time, is_closed')
+          .eq('location_id', state.location_id);
+        const allHoursRows = hoursRows ?? [];
+        const now = new Date();
+        const dow = localDayOfWeek(now, restaurantTz);
+        const todayRow = allHoursRows.find((row) => row.day_of_week === dow) ?? null;
+        hoursToday = formatHoursToday(todayRow);
+        const nextOpening = findNextOpening(allHoursRows, now, restaurantTz);
+        nextOpeningLabel = nextOpening
+          ? `${nextOpening.day_label} at ${nextOpening.time_label}`
+          : null;
       }
     }
   } catch (e) {
@@ -393,6 +432,22 @@ async function resolveGoodbyeContent(
       return `${restaurantName} thanks you for your order. Goodbye.`;
     case 'reservation_placed':
       return `${restaurantName} thanks you. We'll see you then. Goodbye.`;
+    case 'restaurant_closed':
+      // #206 — closed-state goodbye. Precedence: operator override
+      // (voice_agent_closed_greeting) > hours-aware default >
+      // generic fallback. The hours-aware default ("we'll be open
+      // tomorrow at 11am") gives the caller actionable info instead
+      // of just "we're closed."
+      if (closedOverride) {
+        return closedOverride;
+      }
+      if (hoursToday && nextOpeningLabel) {
+        return `Thanks for calling ${restaurantName}. We're ${hoursToday}, but we'll be open ${nextOpeningLabel}. ${restaurantName} is looking forward to serving you. Goodbye.`;
+      }
+      if (hoursToday) {
+        return `Thanks for calling ${restaurantName}. We're ${hoursToday}. ${restaurantName} is looking forward to serving you. Goodbye.`;
+      }
+      return `Thanks for calling ${restaurantName}. We're closed right now. ${restaurantName} is looking forward to serving you. Goodbye.`;
     default:
       return `Thank you for calling ${restaurantName}. Goodbye.`;
   }
@@ -461,18 +516,43 @@ async function handleAssistantRequest(
     now,
   });
 
-  // #183 — closed-restaurant gate.
+  // #183 → #206 — closed-restaurant gate.
   //
   // When `is_currently_open=false`, the voice path takes a different
-  // shape end-to-end: the firstMessage is the closed greeting (with
-  // hours + next opening + warm closer), the system prompt is the
-  // minimal closed-state template (the LLM's only job is to politely
-  // hold the line for a brief courtesy and end_call), and the tool
-  // catalog is stripped of EVERY order-taking tool — the LLM
-  // literally cannot finalize an order even if it tried. Reservation
-  // tools and lookup_knowledge stay in the catalog when their flags
-  // are set, because booking ahead and answering "what time do you
-  // open?" are legitimate things to do during closed hours.
+  // shape end-to-end:
+  //
+  // - `firstMessage` is EMPTY and `firstMessageMode` is set to
+  //   `assistant-speaks-first-with-model-generated-message` so Vapi
+  //   invokes the LLM at call start. This is the #206 redesign — the
+  //   original (#183 shipped May 15) had Vapi speak `firstMessage`
+  //   alone, then enter listen mode → caller never speaks → LLM
+  //   never gets a turn → end_call never invoked → call sat open
+  //   for ~30s of dead air. The model-first mode triggers an LLM
+  //   turn even without caller speech.
+  //
+  // - The closed-state system prompt directs the LLM to invoke
+  //   `end_call(reason='restaurant_closed')` as its FIRST and ONLY
+  //   action, with no spoken text. The existing `handleToolCalls`
+  //   end_call path then fires Vapi's call-control `say +
+  //   endCallAfterSpoken: true` — the spoken content is built by
+  //   `resolveGoodbyeContent` with hours + next-opening info, which
+  //   means there's ONE source of truth for the closed-state goodbye
+  //   (no doubled greetings). Same mechanism order calls use to close
+  //   cleanly in ~2s; closed-state now matches that.
+  //
+  // - `maxDurationSeconds: 30` is a belt-and-suspenders hard cap
+  //   on the assistant config. If Vapi silently ignores
+  //   firstMessageMode for any reason (schema validation drift,
+  //   unknown-field behavior), the call still terminates at 30s
+  //   instead of hanging like the pre-redesign #183 bug. Open calls
+  //   intentionally don't set this — ordering callers thinking
+  //   through their order would get cut off mid-decision.
+  //
+  // - Tool catalog is stripped of every order-taking tool — the
+  //   LLM literally cannot finalize an order even if it tried.
+  //   Reservation tools and lookup_knowledge stay when their flags
+  //   are set (booking ahead + "what time do you open?" are both
+  //   legitimate during closed hours).
   //
   // DIALTONE_DEBUG_MODE=true forces is_currently_open=true upstream
   // in `buildPromptContext`, so this branch is unreachable in staging
@@ -495,13 +575,7 @@ async function handleAssistantRequest(
         restaurant.voice_agent_greeting,
         context.specials_summary,
       )
-    : renderClosedGreeting(
-        context.tone,
-        context.restaurant_name,
-        context.hours_today,
-        context.next_opening_label,
-        context.voice_agent_closed_greeting,
-      );
+    : '';
 
   // Upsert with ignoreDuplicates: on a retry, this is a no-op; the
   // existing voice_calls row (and its in-progress cart) stays intact.
@@ -587,9 +661,27 @@ async function handleAssistantRequest(
     return wrapped;
   });
 
+  // #206 — closed-state assistant config extras. When the restaurant
+  // is closed, Vapi needs to invoke the model at call start (instead
+  // of speaking firstMessage alone and entering listen mode) so the
+  // model can invoke end_call. The `assistant-speaks-first-with-
+  // model-generated-message` mode is Vapi's documented pattern for
+  // this. `maxDurationSeconds: 30` is a hard belt-and-suspenders cap
+  // so the call still terminates if firstMessageMode is silently
+  // ignored — better than the pre-#206 30s of dead air. Open calls
+  // intentionally don't set either field (ordering callers thinking
+  // about modifiers shouldn't get cut off at 30s).
+  const closedStateExtras = context.is_currently_open
+    ? {}
+    : {
+        firstMessageMode: 'assistant-speaks-first-with-model-generated-message' as const,
+        maxDurationSeconds: 30,
+      };
+
   return jsonResponse({
     assistant: {
       firstMessage,
+      ...closedStateExtras,
       model: {
         provider: 'openai',
         model: 'gpt-4o-mini',
