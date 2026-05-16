@@ -19,6 +19,12 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
+import { Button } from '../../components/ui/button';
+import { Input, Label, FieldError } from '../../components/ui/input';
+
+// E.164 — must match the menu_categories check constraint regex in
+// migration 0029. Keep these two in sync.
+const E164 = /^\+[1-9]\d{1,14}$/;
 
 export function PaymentsSettingsPage() {
   const { restaurant } = useAuth();
@@ -26,18 +32,30 @@ export function PaymentsSettingsPage() {
   const [onboardingComplete, setOnboardingComplete] = useState(false);
   const [loading, setLoading] = useState(true);
 
+  // SMS sender DID (#218). Empty string = "no value"; saved as null.
+  const [smsFromNumber, setSmsFromNumber] = useState<string>('');
+  const [smsFromInitial, setSmsFromInitial] = useState<string>('');
+  const [smsSaveState, setSmsSaveState] = useState<
+    { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string }
+  >({ kind: 'idle' });
+  const smsFromTouched = smsFromNumber !== smsFromInitial;
+  const smsFromValid = smsFromNumber === '' || E164.test(smsFromNumber);
+
   useEffect(() => {
     let cancelled = false;
     async function load(): Promise<void> {
       if (!restaurant) return;
       const { data } = await supabase
         .from('restaurants')
-        .select('stripe_account_id, stripe_onboarding_complete')
+        .select('stripe_account_id, stripe_onboarding_complete, sms_from_number')
         .eq('id', restaurant.id)
         .single();
       if (cancelled) return;
       setStripeAccountId(data?.stripe_account_id ?? null);
       setOnboardingComplete(data?.stripe_onboarding_complete ?? false);
+      const initial = data?.sms_from_number ?? '';
+      setSmsFromInitial(initial);
+      setSmsFromNumber(initial);
       setLoading(false);
     }
     void load();
@@ -45,6 +63,22 @@ export function PaymentsSettingsPage() {
       cancelled = true;
     };
   }, [restaurant]);
+
+  const saveSmsFromNumber = async (): Promise<void> => {
+    if (!restaurant || !smsFromValid) return;
+    setSmsSaveState({ kind: 'saving' });
+    const payload = smsFromNumber === '' ? null : smsFromNumber;
+    const { error } = await supabase
+      .from('restaurants')
+      .update({ sms_from_number: payload })
+      .eq('id', restaurant.id);
+    if (error) {
+      setSmsSaveState({ kind: 'error', message: error.message });
+      return;
+    }
+    setSmsFromInitial(smsFromNumber);
+    setSmsSaveState({ kind: 'saved' });
+  };
 
   const status =
     onboardingComplete && stripeAccountId
@@ -96,6 +130,52 @@ export function PaymentsSettingsPage() {
             </p>
           </div>
         )}
+      </section>
+
+      <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-4">
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-stone-200">SMS sender number</h2>
+          <p className="text-xs text-stone-500">
+            The phone number customers see on the payment link, order confirmation,
+            status updates, and reservation texts. Must be your restaurant's own
+            Telnyx-provisioned DID in E.164 format (e.g. <span className="font-mono">+19013331451</span>).
+            Leave blank to use the project-level default.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="sms-from">Sender DID</Label>
+          <div className="flex items-start gap-2">
+            <div className="flex-1 space-y-1">
+              <Input
+                id="sms-from"
+                value={smsFromNumber}
+                onChange={(e) => {
+                  setSmsFromNumber(e.target.value.trim());
+                  setSmsSaveState({ kind: 'idle' });
+                }}
+                placeholder="+19013331451"
+                className="font-mono"
+              />
+              {!smsFromValid && smsFromNumber.length > 0 && (
+                <FieldError message="Use E.164 format starting with +" />
+              )}
+              {smsSaveState.kind === 'saved' && (
+                <p className="text-xs text-emerald-400">Saved.</p>
+              )}
+              {smsSaveState.kind === 'error' && (
+                <FieldError message={smsSaveState.message} />
+              )}
+            </div>
+            <Button
+              type="button"
+              onClick={() => void saveSmsFromNumber()}
+              disabled={!smsFromTouched || !smsFromValid || smsSaveState.kind === 'saving'}
+              loading={smsSaveState.kind === 'saving'}
+            >
+              Save
+            </Button>
+          </div>
+        </div>
       </section>
     </div>
   );

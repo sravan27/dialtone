@@ -1166,6 +1166,7 @@ export type Database = {
           primary_color: string | null
           secondary_color: string | null
           slug: string
+          sms_from_number: string | null
           stripe_account_id: string | null
           stripe_onboarding_complete: boolean
           tagline: string | null
@@ -1190,6 +1191,7 @@ export type Database = {
           primary_color?: string | null
           secondary_color?: string | null
           slug: string
+          sms_from_number?: string | null
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
           tagline?: string | null
@@ -1214,6 +1216,7 @@ export type Database = {
           primary_color?: string | null
           secondary_color?: string | null
           slug?: string
+          sms_from_number?: string | null
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
           tagline?: string | null
@@ -1764,3 +1767,4 @@ export const Constants = {
     },
   },
 } as const
+

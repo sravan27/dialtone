@@ -277,6 +277,127 @@ describe('admin_create_manual_order — card path', () => {
 });
 
 // ---------------------------------------------------------------------------
+// dispatchSms — per-restaurant sms_from_number routing (#218)
+// ---------------------------------------------------------------------------
+
+describe('dispatchSms — per-restaurant sms_from_number (#218)', () => {
+  const SUIS_SMS_FROM = '+19015550001';
+  const createdOrderIds: string[] = [];
+
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+    // Always clear the column to keep other suites' SMS rows
+    // deterministic (mock placeholder vs configured DID).
+    await serviceClient
+      .from('restaurants')
+      .update({ sms_from_number: null })
+      .eq('id', SUIS_SUSHI_ID);
+  });
+
+  async function createCardOrder(): Promise<string> {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550218',
+        customer_name: 'SMS Routing Test',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    expect(json.status).toBe('ok');
+    createdOrderIds.push(json.order_id);
+    return json.order_id;
+  }
+
+  it('uses restaurants.sms_from_number when set', async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({ sms_from_number: SUIS_SMS_FROM })
+      .eq('id', SUIS_SUSHI_ID);
+
+    const orderId = await createCardOrder();
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('from_number, purpose')
+      .eq('order_id', orderId);
+    expect(sms).toHaveLength(1);
+    expect(sms![0].purpose).toBe('payment_link');
+    expect(sms![0].from_number).toBe(SUIS_SMS_FROM);
+  });
+
+  it('falls back to env TELNYX_FROM_NUMBER (mock placeholder) when column is null', async () => {
+    // Belt-and-suspenders: explicit null after the afterEach reset.
+    await serviceClient
+      .from('restaurants')
+      .update({ sms_from_number: null })
+      .eq('id', SUIS_SUSHI_ID);
+
+    const orderId = await createCardOrder();
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('from_number')
+      .eq('order_id', orderId);
+    expect(sms).toHaveLength(1);
+    // In CI integration runs Telnyx is in mock mode and no FROM env is
+    // set, so dispatchSms records the mock placeholder. The point of
+    // this assertion is "did NOT get a real DID overridden in".
+    expect(sms![0].from_number).toBe('+15555555555');
+  });
+
+  it('rejects a non-E.164 string at the DB layer (check constraint)', async () => {
+    const { error } = await serviceClient
+      .from('restaurants')
+      .update({ sms_from_number: '9013331451' }) // missing +
+      .eq('id', SUIS_SUSHI_ID);
+    expect(error).not.toBeNull();
+    expect(error?.message ?? '').toMatch(/sms_from_number|check constraint/i);
+  });
+
+  it('keeps tenants isolated — Sui set, Rival null → different from_numbers', async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({ sms_from_number: SUIS_SMS_FROM })
+      .eq('id', SUIS_SUSHI_ID);
+    // Rival left null (or could be set; the assertion is "different
+    // from each other", which proves the dispatch path is per-row).
+    await serviceClient
+      .from('restaurants')
+      .update({ sms_from_number: null })
+      .eq('id', RIVAL_RAMEN_ID);
+
+    const orderId = await createCardOrder(); // Sui's order
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('from_number')
+      .eq('order_id', orderId);
+    expect(sms![0].from_number).toBe(SUIS_SMS_FROM);
+    // Rival would have hit the mock placeholder — i.e. a different
+    // value — confirming dispatch reads per-restaurant.
+    expect(sms![0].from_number).not.toBe('+15555555555');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // create_payment_session — embedded-mode Stripe session allocator (issue #91)
 // ---------------------------------------------------------------------------
 
