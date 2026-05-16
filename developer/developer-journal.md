@@ -4,6 +4,77 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## May 15, 2026 — Doc cleanup, voice polish, closed-state Vapi-architecture trap
+
+Big-shape ship day followed by a deep diagnostic chase that didn't fully close. Fifteen-ish PRs total; the closed-state-hangup bug stays open as #206 with a workaround.
+
+**Doc + ops layer (PRs #180, #182/#199, #185, #195, #196):**
+
+Cleared the deck of doc PRs that had been queued without a coherent home:
+
+- **`developer/new-restaurant-runbook.md` (#180)** — end-to-end onboarding playbook. 12 ordered steps with copy-paste SQL templates, common gotchas, verify queries, and a 5-scenario smoke test. Documents the SQL-driven flow (no admin "create restaurant" UI in v1) and external-system steps (Vapi, Stripe Connect, Telnyx). 609 lines.
+- **`developer/production-architecture.md` (#185)** — single-page topology + per-vendor deep-dives (Cloudflare, Supabase, Vapi, Telnyx, Stripe, OpenAI). Explicit failure-containment matrix (what degrades vs hard-fails when each vendor is down), cost ceiling table at 1/5/25/100 restaurants, and the gap list for monitoring/alerting. Calls out the third Supabase project (`dialtone-dev`) as the marketing-site backend so future-me doesn't conflate it with this app's stack.
+- **`developer/OPS-PLAYBOOK.md` (#196)** — implementation companion to #185. Where #185 says WHAT the topology is, OPS-PLAYBOOK says HOW to build the operational layer (cost monitoring rituals, vendor-by-vendor failure playbooks, 5-layer monitoring + alerting model with concrete Sentry/UptimeRobot wireup steps). All-caps filename to visually mark it as the "build it" doc vs the lowercase day-to-day operations docs.
+- **Seed fix (#195)** — Sui's KB sources were seeded with `index_status='ready'` but no actual chunks ever populated (no embedder runs at seed time). Admin UI showed misleading "ready / 0 chunks" rows AND the voice prompt's `knowledge_base_enabled` gate flipped TRUE → agent's tool catalog included `lookup_knowledge` → every retrieval returned empty → caller-facing "I don't have that information." Flipped seed rows to `'pending'` so admin UI is honest and the gate stays false until operator clicks Reindex. Companion #199 (runbook addendum) added a callout to Step 7 with a discrepancy-surfacing Verify query that emits per-source `effective_state` (`OK` / `NEEDS_REINDEX` / `PENDING_FIRST_INDEX` / `FAILED`) so operators can't sign off on "ready" rows that have zero chunks.
+
+**Filed seven new ops + observability issues** that surfaced from the production-architecture doc — pg_cron in prod (#186), stale-pending-payment sweeper (#187), Sentry wireup (#188), pending-payment alert (#189), Stripe webhook delivery alerting (#190), external uptime monitor (#191), 10DLC Brand+Campaign verification (#192). Plus #200 (manual closure with operator-authored statement, leveraging #197's closed-state infrastructure once it works), #193 + #194 (split #131 into the admin-sidebar-logo half and the SMS-tagline half — share zero code, deserve separate PRs).
+
+**Voice polish — closed-state gate (#197) + specials announcement (#201) + delivery removal (#147 lingering):**
+
+- **Closed-restaurant gate (#197 → PR #197).** Migration `0027_voice_agent_closed_greeting.sql` adds the operator-override column. New `findNextOpening()` helper walks 7 weekly hours rows, returns spoken-friendly label ("today at 11am" / "tomorrow at 11am" / "Wednesday at 11am" / "next Sunday at 11am" / null when permanently closed). Three-layer enforcement: closed firstMessage with hours + next-opening, minimal closed-state system prompt with "Do NOT attempt to take an order" rule, AND `selectTools({closed: true})` strips ALL order-taking tools (reservations + KB stay when their flags are set). Drops Core rule 5 from PROMPT_TEMPLATE — gated server-side now, prompt rule was redundant. Bonus latent bug: `renderGreeting` and `renderClosedGreeting` used `??` for whitespace-only override fallback (which is truthy under `??` and renders an empty greeting); switched to `||` so whitespace falls back correctly.
+- **Specials announcement (#184 → PR #201, originally #198 stacked on #197).** Convention category named `Today's Special` (case-insensitive, locked decision). Detection in `_shared/context.ts` after `normalizeMenu` runs; up to 3 items spoken with natural prose ("the Dragon Roll for fourteen dollars and ninety-nine cents and the Miso Soup for three dollars and ninety-nine cents"); overflow phrase "plus a few more, ask me about specials" (NOT "and a few more" — chains awkwardly with the Oxford-comma "and"); free-item price clauses dropped (`price_cents <= 0`); singular vs plural dollar/cent. Reservations + specials intentionally NOT a combined variant because pre-framing the call as an order before "order or reserve?" hurts the booking path. Greptile P1 caught a sub-dollar pricing bug (`centsToSpokenPrice(50)` → "0 dollars and 50 cents"); fixed with a `dollars === 0` branch.
+- **GitHub auto-closes stacked PRs when their base branch is deleted.** Discovered when #198 auto-closed the moment #197 squash-merged. Reopened as #201 with a clean rebase. Workflow note: when stacking, change PR_B's base to `main` BEFORE merging PR_A, OR just merge PR_A first and rebase + reopen PR_B (small overhead).
+
+**Closed-state hangup chase — TWO bugs, only one fixed (PRs #202, #203, #204, #205, issue #206 still open):**
+
+The closed-state test exposed a much deeper trap. The chase took most of the afternoon and didn't fully close.
+
+- **Bug observed:** closed-state firstMessage plays correctly, then the call DOESN'T HANG UP. Caller hears the goodbye + ~30 seconds of dead air, then the call drops. Plus Vapi reports 500s on the end-of-call webhook.
+- **PR #202 (greeting + directive prompt) didn't fix it.** Added "goodbye!" to all six closed-greeting templates AND rewrote the closed-state system prompt directive-first ("Your IMMEDIATE next action is to call end_call ... Do this NOW"). Caller still heard goodbye + dead air. Operator: "still not hanging up."
+- **`silenceTimeoutSeconds: 5` (in PR #202 branch but never landed)** was Vapi's documented field for this case, but Vapi appears to silently ignore it for our config shape (or has a higher floor than 5). Caller waited 15+ seconds, no termination.
+- **Empty `firstMessage` to force model-first behavior** also didn't trigger an LLM turn at call start.
+- **Diagnostic PRs #203 + #204** added trace breadcrumbs through `vapi_call_start` + a log of `invokeEdgeFunction(vapi_call_end)`'s full result. Together they proved:
+  - The 500 was actually from `vapi_call_end` returning 400, NOT a function crash. The `EDGE_FUNCTION_ERROR` header on the Supabase response was misleading — our function was returning a handled 500 via `jsonResponse(result, 500)`, not crashing.
+  - `vapi_call_end`'s Zod schema rejected the payload: `"ended_at": ["Invalid input: expected string, received number"]`. **Vapi sends `message.timestamp` as a NUMBER (epoch ms) on end-of-call-reports**, not a string. Schema validation 400'd at the Kong gateway BEFORE reaching `vapi_call_end`'s handler — which is why the function's invocations log showed zero entries during the failing tests.
+- **PR #205 fixed bug #2** (silently broken end-of-call recording) by adding `coerceVapiTimestamp(input: string | number)` in `handleEndOfCallReport`. Greptile P1 caught a defect in the first cut: unparseable string returned the raw input, which would have re-triggered the same 400 — now returns `undefined` properly. P2 cleaned up dead `Number.isNaN` guard. **ALL end-of-call-reports were broken** until #205 — order-path tests had silently-failing call recording that no one was checking. The closed-state test just made it visible.
+- **Bug #1 (closed-state doesn't hang up) stays open as #206.** Architectural root cause: Vapi's webhook pattern only invokes the LLM in response to caller speech. `firstMessage` is spoken by Vapi DIRECTLY without invoking the LLM. The closed-state caller has no reason to speak after the goodbye, so the LLM never gets a turn to invoke `end_call` — no hangup. Order-path closes work because the caller's "no thanks" → LLM turn → speech + `end_call` atomic emission. The cleanest next attempt (per #206): **`firstMessageMode: 'assistant-speaks-first-with-model-generated-message'`** — Vapi's documented pattern for "trigger model immediately at call start." The model's first response can include both the greeting (verbatim per prompt directive) AND `end_call` invocation in one atomic turn, same shape as the order-path close.
+
+**Workaround:** demo only during open hours. Set Sui's seeded hours wide-open (00:00-23:59:59 every day) on the demo environment; closed-state path simply isn't exercised. Operators in real ops can use the same workaround until #206 is fixed. AGENTS.md gets a new convention paragraph documenting the Vapi behavior so the next person doesn't fall into the same trap.
+
+**Releases / merges into main today:**
+
+| PR | What | Status |
+|---|---|---|
+| #180 | new-restaurant runbook | merged |
+| #185 | production-architecture.md | merged |
+| #195 | seed fix: KB sources as 'pending' | merged |
+| #196 | OPS-PLAYBOOK.md | merged |
+| #197 | closed-restaurant gate (#183) — schema + code + tests | merged (migration ran via migrate.yml staging-then-prod) |
+| #199 | runbook KB addendum (#182) | merged |
+| #201 | specials announcement (#184) | merged |
+| #202 | closed-state goodbye + directive prompt | merged (didn't fix bug) |
+| #203 | trace breadcrumbs in vapi_call_start | merged |
+| #204 | log `invokeEdgeFunction(vapi_call_end)` result detail | merged |
+| #205 | fix: coerce Vapi end-of-call timestamp number→ISO string | open, awaiting merge |
+
+Plus #131 closed (split into #193/#194). Issues filed: #186-#192 (ops/observability), #193/#194 (branding split), #200 (manual closure), #206 (closed-state hangup).
+
+**Lessons + conventions added to AGENTS.md:**
+
+- Vapi's webhook pattern: LLM only runs in response to caller speech; `firstMessage` is Vapi-played, not LLM-generated. Mechanism for forcing model-first: `firstMessageMode: 'assistant-speaks-first-with-model-generated-message'`. `silenceTimeoutSeconds` and `endCallPhrases` historically rejected by Vapi (M5 incident).
+- Vapi sends `message.timestamp` as a number (epoch ms) on end-of-call-reports. `coerceVapiTimestamp()` in `vapi_call_start/index.ts` is the canonical conversion.
+- When Supabase returns 500 with `EDGE_FUNCTION_ERROR` header AND no application log, the function may be returning 500 cleanly (not crashing). Distinguish by checking response body size (~80-byte `serverError` envelope vs ~211-byte Supabase platform envelope).
+
+**Workflow notes:**
+
+- Stacking PRs: when PR_B has base = PR_A's branch, squash-merging PR_A deletes the branch and AUTO-CLOSES PR_B. Either change PR_B's base to `main` before merging PR_A, or merge PR_A first and rebase + reopen PR_B.
+- Migrations require manual `migrate.yml` workflow_dispatch; if you squash a code+migration PR before running migrate, the function code deploys to a database without the new schema → 5xx until migration catches up. Sequence is migrate-first for any PR that adds a file to `supabase/migrations/`.
+- Logo asset for Sui's branding came from a sibling `~/dev/notes/projects/dialtone/suis_branding_pack/` directory; the SVG favicon (icon-only enso) was uploaded to Supabase Storage `branding` bucket on staging and `restaurants.logo_url` updated. Bucket needed Public toggle on (initially missed; fixed mid-session). Bucket creation is a one-time per-env Dashboard step; worth automating in M12 onboarding work.
+
+**Next session:** demo prep / new restaurant onboarding. Closed-state hangup (#206) parked with a working workaround until someone has time for the `firstMessageMode` experiment. Diagnostic logging from PRs #203 + #204 stays in `vapi_call_start` until #205 verifies live-clean — then a small follow-up PR strips both.
+
+---
+
 ## May 10, 2026 — Payment funnel end-to-end + voice polish + script hardening
 
 Long day. Shipped the full embedded-checkout payment funnel to prod, plus a stack of voice/SMS/script polish on top. Captured several real-world lessons along the way.
