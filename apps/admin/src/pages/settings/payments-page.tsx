@@ -41,21 +41,41 @@ export function PaymentsSettingsPage() {
   const smsFromTouched = smsFromNumber !== smsFromInitial;
   const smsFromValid = smsFromNumber === '' || E164.test(smsFromNumber);
 
+  // Callback SLA (#227) — minutes the agent promises a callback within.
+  // 1-120 to match the DB check constraint in migration 0030.
+  const [callbackSlaMinutes, setCallbackSlaMinutes] = useState<string>('');
+  const [callbackSlaInitial, setCallbackSlaInitial] = useState<string>('');
+  const [callbackSlaSaveState, setCallbackSlaSaveState] = useState<
+    { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string }
+  >({ kind: 'idle' });
+  const callbackSlaParsed = Number.parseInt(callbackSlaMinutes, 10);
+  const callbackSlaValid =
+    callbackSlaMinutes !== '' &&
+    Number.isFinite(callbackSlaParsed) &&
+    callbackSlaParsed >= 1 &&
+    callbackSlaParsed <= 120;
+  const callbackSlaTouched = callbackSlaMinutes !== callbackSlaInitial;
+
   useEffect(() => {
     let cancelled = false;
     async function load(): Promise<void> {
       if (!restaurant) return;
       const { data } = await supabase
         .from('restaurants')
-        .select('stripe_account_id, stripe_onboarding_complete, sms_from_number')
+        .select(
+          'stripe_account_id, stripe_onboarding_complete, sms_from_number, callback_sla_minutes',
+        )
         .eq('id', restaurant.id)
         .single();
       if (cancelled) return;
       setStripeAccountId(data?.stripe_account_id ?? null);
       setOnboardingComplete(data?.stripe_onboarding_complete ?? false);
-      const initial = data?.sms_from_number ?? '';
-      setSmsFromInitial(initial);
-      setSmsFromNumber(initial);
+      const initialSms = data?.sms_from_number ?? '';
+      setSmsFromInitial(initialSms);
+      setSmsFromNumber(initialSms);
+      const initialSla = String(data?.callback_sla_minutes ?? 15);
+      setCallbackSlaInitial(initialSla);
+      setCallbackSlaMinutes(initialSla);
       setLoading(false);
     }
     void load();
@@ -63,6 +83,21 @@ export function PaymentsSettingsPage() {
       cancelled = true;
     };
   }, [restaurant]);
+
+  const saveCallbackSla = async (): Promise<void> => {
+    if (!restaurant || !callbackSlaValid) return;
+    setCallbackSlaSaveState({ kind: 'saving' });
+    const { error } = await supabase
+      .from('restaurants')
+      .update({ callback_sla_minutes: callbackSlaParsed })
+      .eq('id', restaurant.id);
+    if (error) {
+      setCallbackSlaSaveState({ kind: 'error', message: error.message });
+      return;
+    }
+    setCallbackSlaInitial(callbackSlaMinutes);
+    setCallbackSlaSaveState({ kind: 'saved' });
+  };
 
   const saveSmsFromNumber = async (): Promise<void> => {
     if (!restaurant || !smsFromValid) return;
@@ -171,6 +206,56 @@ export function PaymentsSettingsPage() {
               onClick={() => void saveSmsFromNumber()}
               disabled={!smsFromTouched || !smsFromValid || smsSaveState.kind === 'saving'}
               loading={smsSaveState.kind === 'saving'}
+            >
+              Save
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-4">
+        <div className="space-y-1">
+          <h2 className="text-sm font-semibold text-stone-200">Callback SLA</h2>
+          <p className="text-xs text-stone-500">
+            When the voice agent can't answer a question or the caller asks for a
+            person, it promises a callback within this many minutes. Range 1-120,
+            default 15.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="callback-sla">Minutes to call back</Label>
+          <div className="flex items-start gap-2">
+            <div className="flex-1 space-y-1">
+              <Input
+                id="callback-sla"
+                type="number"
+                min={1}
+                max={120}
+                step={1}
+                value={callbackSlaMinutes}
+                onChange={(e) => {
+                  setCallbackSlaMinutes(e.target.value.trim());
+                  setCallbackSlaSaveState({ kind: 'idle' });
+                }}
+                placeholder="15"
+              />
+              {!callbackSlaValid && callbackSlaMinutes !== '' && (
+                <FieldError message="Enter a number between 1 and 120" />
+              )}
+              {callbackSlaSaveState.kind === 'saved' && (
+                <p className="text-xs text-emerald-400">Saved.</p>
+              )}
+              {callbackSlaSaveState.kind === 'error' && (
+                <FieldError message={callbackSlaSaveState.message} />
+              )}
+            </div>
+            <Button
+              type="button"
+              onClick={() => void saveCallbackSla()}
+              disabled={
+                !callbackSlaTouched || !callbackSlaValid || callbackSlaSaveState.kind === 'saving'
+              }
+              loading={callbackSlaSaveState.kind === 'saving'}
             >
               Save
             </Button>

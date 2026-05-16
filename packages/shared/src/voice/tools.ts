@@ -168,12 +168,55 @@ const endCall: ToolSchema = {
           'clarification_failed',
           'off_topic_escalation',
           'customer_declined',
+          // #227 — agent committed to a callback before hanging up.
+          // Always paired with a prior request_callback tool invocation.
+          'callback_requested',
           'other',
         ],
       },
       notes: { type: 'string', description: 'Optional freeform note about why the call ended.' },
     },
     required: ['reason'],
+  },
+};
+
+// #227 — universal escape hatch. Available in EVERY catalog (closed
+// restaurant, reservations off, KB off) because escalation can happen
+// on any call — a curious caller dialing outside hours, an off-topic
+// question on an order call, a caller asking for a human at any point.
+// Server-side persistence + spoken-commitment readback so the agent
+// doesn't have to fabricate the SLA or restaurant name.
+const requestCallback: ToolSchema = {
+  name: 'request_callback',
+  description:
+    "Commit the caller to a callback when the agent CAN'T resolve their request or the caller explicitly asks to speak to a person. Use ONLY when you're about to end the call without resolution. The response includes a `spoken_commitment` string — read it back to the caller verbatim before calling end_call. After invoking this tool the next action must be end_call with reason 'callback_requested'.",
+  parameters: {
+    type: 'object',
+    properties: {
+      name: {
+        type: 'string',
+        description:
+          "Caller's name. If you haven't captured it yet in the conversation, ASK for it (\"Sure — can I get your name so someone can follow up?\") before invoking this tool.",
+      },
+      reason: {
+        type: 'string',
+        enum: [
+          'knowledge_not_found',
+          'off_topic_escalation',
+          'caller_requested_human',
+          'clarification_failed',
+          'other',
+        ],
+        description:
+          "Why the call is being escalated. Use 'caller_requested_human' when the caller explicitly asks for a person; use 'knowledge_not_found' when lookup_knowledge returned nothing useful; use 'clarification_failed' when after 2-3 turns you still can't understand what the caller wants.",
+      },
+      notes: {
+        type: 'string',
+        description:
+          "Optional short context — what the caller wanted in their own words, anything they mentioned that the staff follow-up should know. Keep it to one or two sentences.",
+      },
+    },
+    required: ['name', 'reason'],
   },
 };
 
@@ -327,6 +370,10 @@ export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
   if (flags.knowledge_base_enabled) {
     tools.push(lookupKnowledge);
   }
+  // request_callback is unconditional — see its definition for the
+  // rationale. Sits right before end_call so the LLM sees the
+  // escalation tool adjacent to its terminal action.
+  tools.push(requestCallback);
   tools.push(endCall);
   return tools;
 }

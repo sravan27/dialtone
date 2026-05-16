@@ -483,6 +483,7 @@ describe('selectTools', () => {
       'update_pickup_time',
       'send_payment_link',
       'cancel_order',
+      'request_callback',
       'end_call',
     ]);
   });
@@ -545,15 +546,16 @@ describe('selectTools', () => {
   });
 
   describe('closed-state mode (#183)', () => {
-    it('strips ALL order-taking tools when closed=true', () => {
+    it('strips ALL order-taking tools when closed=true (request_callback still present)', () => {
       const names = selectTools({
         reservations_enabled: false,
         knowledge_base_enabled: false,
         closed: true,
       }).map((t) => t.name);
-      // Only end_call survives — the agent literally cannot take an
-      // order on a closed-restaurant call.
-      expect(names).toEqual(['end_call']);
+      // Order tools gone — agent cannot take an order on a closed call.
+      // request_callback is the universal escape hatch (#227) so it
+      // stays available; end_call remains unconditional.
+      expect(names).toEqual(['request_callback', 'end_call']);
       expect(names).not.toContain('get_menu');
       expect(names).not.toContain('add_item_to_order');
       expect(names).not.toContain('finalize_order');
@@ -566,7 +568,13 @@ describe('selectTools', () => {
         closed: true,
       }).map((t) => t.name);
       // Booking ahead during closed hours is legitimate.
-      expect(names).toEqual(['check_availability', 'create_reservation', 'cancel_reservation', 'end_call']);
+      expect(names).toEqual([
+        'check_availability',
+        'create_reservation',
+        'cancel_reservation',
+        'request_callback',
+        'end_call',
+      ]);
     });
 
     it('keeps lookup_knowledge when closed but knowledge_base_enabled', () => {
@@ -576,7 +584,7 @@ describe('selectTools', () => {
         closed: true,
       }).map((t) => t.name);
       // "What time do you open?" is exactly what KB lookup is for.
-      expect(names).toEqual(['lookup_knowledge', 'end_call']);
+      expect(names).toEqual(['lookup_knowledge', 'request_callback', 'end_call']);
     });
 
     it('keeps reservations + KB but never order tools when closed', () => {
@@ -590,6 +598,7 @@ describe('selectTools', () => {
         'create_reservation',
         'cancel_reservation',
         'lookup_knowledge',
+        'request_callback',
         'end_call',
       ]);
       expect(names).not.toContain('get_menu');
@@ -604,6 +613,85 @@ describe('selectTools', () => {
       }).map((t) => t.name);
       expect(namesWithoutFlag).toContain('get_menu');
       expect(namesWithoutFlag).toContain('finalize_order');
+    });
+  });
+
+  describe('request_callback escape hatch (#227)', () => {
+    // The callback tool is unconditional — it must appear in every
+    // combination of flags. It's the escalation path used when the
+    // agent can't resolve the caller's intent (knowledge_not_found,
+    // off_topic_escalation, clarification_failed, caller_requested_human),
+    // which can happen on any call regardless of order/reservation/KB
+    // configuration.
+    const flagCombos = [
+      { reservations_enabled: false, knowledge_base_enabled: false },
+      { reservations_enabled: true, knowledge_base_enabled: false },
+      { reservations_enabled: false, knowledge_base_enabled: true },
+      { reservations_enabled: true, knowledge_base_enabled: true },
+      { reservations_enabled: false, knowledge_base_enabled: false, closed: true },
+      { reservations_enabled: true, knowledge_base_enabled: true, closed: true },
+    ] as const;
+
+    it('appears in every flag combination', () => {
+      for (const flags of flagCombos) {
+        const names = selectTools(flags).map((t) => t.name);
+        expect(names, `flags=${JSON.stringify(flags)}`).toContain('request_callback');
+      }
+    });
+
+    it('is always positioned immediately before end_call', () => {
+      for (const flags of flagCombos) {
+        const names = selectTools(flags).map((t) => t.name);
+        expect(names.indexOf('request_callback'), `flags=${JSON.stringify(flags)}`).toBe(
+          names.indexOf('end_call') - 1,
+        );
+      }
+    });
+
+    it('declares the required parameters (name + reason)', () => {
+      const callback = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: false,
+      }).find((t) => t.name === 'request_callback');
+      expect(callback).toBeDefined();
+      const params = callback!.parameters as {
+        required?: string[];
+        properties: Record<string, unknown>;
+      };
+      expect(params.required).toEqual(['name', 'reason']);
+      expect(params.properties).toHaveProperty('name');
+      expect(params.properties).toHaveProperty('reason');
+      expect(params.properties).toHaveProperty('notes');
+    });
+
+    it('enumerates the four escalation reasons + other', () => {
+      const callback = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: false,
+      }).find((t) => t.name === 'request_callback')!;
+      const params = callback.parameters as {
+        properties: { reason: { enum: string[] } };
+      };
+      expect(params.properties.reason.enum.sort()).toEqual(
+        [
+          'caller_requested_human',
+          'clarification_failed',
+          'knowledge_not_found',
+          'off_topic_escalation',
+          'other',
+        ].sort(),
+      );
+    });
+
+    it('adds callback_requested to the end_call reason enum', () => {
+      const endCall = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: false,
+      }).find((t) => t.name === 'end_call')!;
+      const params = endCall.parameters as {
+        properties: { reason: { enum: string[] } };
+      };
+      expect(params.properties.reason.enum).toContain('callback_requested');
     });
   });
 });

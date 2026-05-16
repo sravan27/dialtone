@@ -869,6 +869,8 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
                           ? 'vapi_cancel_reservation'
                           : name === 'lookup_knowledge'
                             ? 'vapi_lookup_knowledge'
+                          : name === 'request_callback'
+                            ? 'vapi_request_callback'
                             : null;
 
       const result = functionName

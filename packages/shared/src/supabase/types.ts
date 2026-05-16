@@ -34,6 +34,73 @@ export type Database = {
   }
   public: {
     Tables: {
+      callback_requests: {
+        Row: {
+          created_at: string
+          customer_name: string | null
+          customer_phone: string
+          id: string
+          notes: string | null
+          reason: string
+          requested_at: string
+          resolved_at: string | null
+          resolved_by: string | null
+          restaurant_id: string
+          sla_minutes: number
+          voice_call_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          customer_name?: string | null
+          customer_phone: string
+          id?: string
+          notes?: string | null
+          reason: string
+          requested_at?: string
+          resolved_at?: string | null
+          resolved_by?: string | null
+          restaurant_id: string
+          sla_minutes: number
+          voice_call_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          customer_name?: string | null
+          customer_phone?: string
+          id?: string
+          notes?: string | null
+          reason?: string
+          requested_at?: string
+          resolved_at?: string | null
+          resolved_by?: string | null
+          restaurant_id?: string
+          sla_minutes?: number
+          voice_call_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "callback_requests_resolved_by_fkey"
+            columns: ["resolved_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "callback_requests_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "callback_requests_voice_call_id_fkey"
+            columns: ["voice_call_id"]
+            isOneToOne: false
+            referencedRelation: "voice_calls"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       customers: {
         Row: {
           created_at: string
@@ -1155,6 +1222,7 @@ export type Database = {
       restaurants: {
         Row: {
           alcohol_enabled: boolean
+          callback_sla_minutes: number
           created_at: string
           display_name: string | null
           font: string | null
@@ -1180,6 +1248,7 @@ export type Database = {
         }
         Insert: {
           alcohol_enabled?: boolean
+          callback_sla_minutes?: number
           created_at?: string
           display_name?: string | null
           font?: string | null
@@ -1205,6 +1274,7 @@ export type Database = {
         }
         Update: {
           alcohol_enabled?: boolean
+          callback_sla_minutes?: number
           created_at?: string
           display_name?: string | null
           font?: string | null

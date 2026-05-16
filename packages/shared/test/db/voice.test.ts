@@ -203,6 +203,8 @@ describe('vapi_call_start', () => {
       'create_reservation',
       'cancel_reservation',
       'lookup_knowledge',
+      // #227 — universal escape hatch, immediately before end_call.
+      'request_callback',
       'end_call',
     ]);
     // We deliberately do NOT set serverMessages on the dynamic
@@ -363,6 +365,11 @@ describe('vapi_call_start', () => {
         // Reservation tools + KB stay (legitimate during closed hours).
         expect(toolNames).toContain('check_availability');
         expect(toolNames).toContain('lookup_knowledge');
+        // #227 — request_callback is unconditional, including on
+        // closed calls (off-hours caller with an unanswerable question
+        // can still escalate).
+        expect(toolNames).toContain('request_callback');
+        expect(toolNames.indexOf('request_callback')).toBe(toolNames.indexOf('end_call') - 1);
         // end_call is always last.
         expect(toolNames[toolNames.length - 1]).toBe('end_call');
       } finally {
@@ -1160,5 +1167,211 @@ describe('vapi_send_payment_link', () => {
     expect(status).toBe(200);
     expect(json.status).toBe('validation_error');
     expect(json.error).toBe('order_not_finalized');
+  });
+});
+
+describe('vapi_request_callback (#227)', () => {
+  const callId = uniqueCallId('callback');
+  // The Edge Function inserts into callback_requests; clean those up
+  // alongside the call so the next test starts fresh.
+  async function cleanupCallback(): Promise<void> {
+    const { data: call } = await serviceClient
+      .from('voice_calls')
+      .select('id')
+      .eq('vapi_call_id', callId)
+      .maybeSingle();
+    if (call?.id) {
+      await serviceClient.from('callback_requests').delete().eq('voice_call_id', call.id);
+    }
+    await cleanupCall(callId);
+  }
+  afterEach(async () => cleanupCallback());
+
+  it('persists a callback row and returns the spoken commitment', async () => {
+    await startCall(callId, '+15555550227');
+
+    // Snapshot Sui's current SLA so the assertion isn't brittle on
+    // restaurant-row tweaks; default is 15 per migration 0030.
+    const { data: r } = await serviceClient
+      .from('restaurants')
+      .select('callback_sla_minutes, display_name, name')
+      .eq('id', SUIS_SUSHI_ID)
+      .single();
+    const expectedSla = r!.callback_sla_minutes;
+    const expectedRestaurantName = r!.display_name ?? r!.name;
+
+    const { status, json } = await callFn<{
+      status: string;
+      callback_id: string;
+      sla_minutes: number;
+      restaurant_name: string;
+      caller_phone: string;
+      spoken_commitment: string;
+    }>('vapi_request_callback', {
+      call_id: callId,
+      arguments: {
+        name: 'Sam',
+        reason: 'caller_requested_human',
+        notes: 'Wants to ask about a private event',
+      },
+    });
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.sla_minutes).toBe(expectedSla);
+    expect(json.restaurant_name).toBe(expectedRestaurantName);
+    expect(json.caller_phone).toBe('+15555550227');
+    expect(json.spoken_commitment).toContain('Sam');
+    expect(json.spoken_commitment).toContain('+15555550227');
+    expect(json.spoken_commitment).toContain(expectedRestaurantName);
+    expect(json.spoken_commitment).toContain(`${expectedSla} minutes`);
+
+    const { data: row } = await serviceClient
+      .from('callback_requests')
+      .select('customer_name, customer_phone, reason, notes, sla_minutes, resolved_at, resolved_by, restaurant_id')
+      .eq('id', json.callback_id)
+      .single();
+    expect(row?.customer_name).toBe('Sam');
+    expect(row?.customer_phone).toBe('+15555550227');
+    expect(row?.reason).toBe('caller_requested_human');
+    expect(row?.notes).toBe('Wants to ask about a private event');
+    expect(row?.sla_minutes).toBe(expectedSla);
+    expect(row?.resolved_at).toBeNull();
+    expect(row?.resolved_by).toBeNull();
+    expect(row?.restaurant_id).toBe(SUIS_SUSHI_ID);
+  });
+
+  it('snapshots SLA at request time so later operator changes do not rewrite history', async () => {
+    await startCall(callId, '+15555550228');
+
+    // Bump Sui's SLA to 42 just for this assertion, then restore.
+    const { data: before } = await serviceClient
+      .from('restaurants')
+      .select('callback_sla_minutes')
+      .eq('id', SUIS_SUSHI_ID)
+      .single();
+    const originalSla = before!.callback_sla_minutes;
+
+    try {
+      await serviceClient
+        .from('restaurants')
+        .update({ callback_sla_minutes: 42 })
+        .eq('id', SUIS_SUSHI_ID);
+
+      const { json } = await callFn<{ callback_id: string; sla_minutes: number }>(
+        'vapi_request_callback',
+        {
+          call_id: callId,
+          arguments: { name: 'Snap', reason: 'other' },
+        },
+      );
+      expect(json.sla_minutes).toBe(42);
+
+      // Operator changes the SLA AFTER the callback was logged.
+      await serviceClient
+        .from('restaurants')
+        .update({ callback_sla_minutes: 7 })
+        .eq('id', SUIS_SUSHI_ID);
+
+      const { data: row } = await serviceClient
+        .from('callback_requests')
+        .select('sla_minutes')
+        .eq('id', json.callback_id)
+        .single();
+      // Row still holds the 42-minute snapshot, not the new 7-minute value.
+      expect(row?.sla_minutes).toBe(42);
+    } finally {
+      await serviceClient
+        .from('restaurants')
+        .update({ callback_sla_minutes: originalSla })
+        .eq('id', SUIS_SUSHI_ID);
+    }
+  });
+
+  it('returns 404 when call_id is unknown (auth-first shape)', async () => {
+    // No matching voice_calls row — must NOT leak schema details even
+    // if the rest of the payload is malformed.
+    const { status, json } = await callFn<{ status: string }>('vapi_request_callback', {
+      call_id: 'nonexistent-call-id-227',
+      arguments: { name: 'X', reason: 'other' },
+    });
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+  });
+
+  it('rejects invalid reason enum at the schema layer', async () => {
+    await startCall(callId, '+15555550229');
+    const { status, json } = await callFn<{ status: string }>('vapi_request_callback', {
+      call_id: callId,
+      arguments: { name: 'Z', reason: 'made_up_reason' },
+    });
+    expect(status).toBe(400);
+    expect(json.status).toBe('bad_request');
+  });
+
+  it('is idempotent on repeat invocation — returns same callback_id, no duplicate row', async () => {
+    // Greptile P2 (#229 review): without the unique index + dup-key
+    // recovery, an LLM retry on the same call would silently create
+    // two follow-up tasks for staff. The partial unique index on
+    // (voice_call_id WHERE resolved_at IS NULL) + the catch-and-
+    // return-existing path in vapi_request_callback collapses both
+    // invocations to the same row.
+    await startCall(callId, '+15555550230');
+
+    const first = await callFn<{ status: string; callback_id: string; spoken_commitment: string }>(
+      'vapi_request_callback',
+      {
+        call_id: callId,
+        arguments: { name: 'Alex', reason: 'caller_requested_human', notes: 'first attempt' },
+      },
+    );
+    expect(first.status).toBe(200);
+    expect(first.json.status).toBe('ok');
+
+    // Second invocation — different args (name + notes) on purpose,
+    // proving the existing-row path returns the ORIGINAL commitment
+    // rather than re-writing the row. Otherwise the LLM could
+    // overwrite a staff-relevant note with a hallucinated one on
+    // retry.
+    const second = await callFn<{ status: string; callback_id: string; spoken_commitment: string }>(
+      'vapi_request_callback',
+      {
+        call_id: callId,
+        arguments: { name: 'Alex (wrong)', reason: 'clarification_failed', notes: 'retry' },
+      },
+    );
+    expect(second.status).toBe(200);
+    expect(second.json.status).toBe('ok');
+    expect(second.json.callback_id).toBe(first.json.callback_id);
+    // The spoken commitment on the dup path uses the ORIGINAL stored
+    // name so the agent doesn't speak something different than what
+    // staff see in the DB. Defense against an LLM-hallucinated retry
+    // with a degraded name (mistranscription, formatting drift, etc.).
+    expect(second.json.spoken_commitment).toContain('Alex');
+    expect(second.json.spoken_commitment).not.toContain('Alex (wrong)');
+
+    // Database side: still exactly one open row, with the original
+    // name + notes intact.
+    const { data: rows } = await serviceClient
+      .from('callback_requests')
+      .select('id, customer_name, notes, reason, resolved_at')
+      .eq('id', first.json.callback_id);
+    expect(rows).toHaveLength(1);
+    expect(rows![0].customer_name).toBe('Alex');
+    expect(rows![0].notes).toBe('first attempt');
+    expect(rows![0].reason).toBe('caller_requested_human');
+    expect(rows![0].resolved_at).toBeNull();
+
+    // And no OTHER open row exists for this voice_call_id.
+    const { data: call } = await serviceClient
+      .from('voice_calls')
+      .select('id')
+      .eq('vapi_call_id', callId)
+      .single();
+    const { data: allRows } = await serviceClient
+      .from('callback_requests')
+      .select('id')
+      .eq('voice_call_id', call!.id);
+    expect(allRows).toHaveLength(1);
   });
 });
