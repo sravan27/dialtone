@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { cn } from '@dialtone/shared';
 import { useAuth } from '../../lib/auth-context';
 import { canManageHours, canManageMenu } from '../../lib/role';
-import { FALLBACK_PRIMARY, googleFontHref, hexToRgba, safeFontFamily } from '../../lib/branding';
+import { FALLBACK_PRIMARY, googleFontHref, hexToRgba, safeFontFamily, safeLogoUrl } from '../../lib/branding';
 import { Button } from '../ui/button';
 import { Spinner } from '../ui/spinner';
 
@@ -29,6 +29,7 @@ export function AppLayout() {
   const displayName = restaurant?.display_name ?? restaurant?.name ?? 'DialTone';
   const fontFamily = safeFontFamily(restaurant?.font);
   const googleHref = googleFontHref(restaurant?.font);
+  const logoSrc = safeLogoUrl(restaurant?.logo_url);
 
   // Apply restaurant font to document body
   useEffect(() => {
@@ -99,13 +100,23 @@ export function AppLayout() {
       {/* Sidebar */}
       <aside className="flex w-56 flex-col border-r border-white/10 bg-stone-900">
         {/* Logo / restaurant name */}
-        <div className="border-b border-white/10 px-5 py-5">
-          <p className="text-xs uppercase tracking-widest" style={{ color: primary }}>
-            {displayName}
-          </p>
-          <p className="mt-0.5 truncate text-sm font-semibold text-stone-100">
-            {restaurant?.name ?? '—'}
-          </p>
+        <div className="flex items-center gap-3 border-b border-white/10 px-5 py-5">
+          {logoSrc && (
+            <img
+              src={logoSrc}
+              alt=""
+              aria-hidden="true"
+              className="h-9 w-9 flex-shrink-0 rounded-sm object-cover"
+            />
+          )}
+          <div className="min-w-0">
+            <p className="text-xs uppercase tracking-widest" style={{ color: primary }}>
+              {displayName}
+            </p>
+            <p className="mt-0.5 truncate text-sm font-semibold text-stone-100">
+              {displayName}
+            </p>
+          </div>
         </div>
 
         {/* Nav links */}

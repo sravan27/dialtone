@@ -50,7 +50,7 @@ export async function lookupRestaurantByDestination(
   const { data: restaurants, error: rErr } = await client
     .from('restaurants')
     .select(
-      'id, name, timezone, voice_agent_tone, voice_agent_greeting, voice_agent_closed_greeting, voice_agent_name, voice_id, phone_number',
+      'id, name, display_name, timezone, voice_agent_tone, voice_agent_greeting, voice_agent_closed_greeting, voice_agent_name, voice_id, phone_number',
     )
     .in('phone_number', lookupCandidates)
     .eq('is_active', true);
@@ -86,7 +86,12 @@ export async function lookupRestaurantByDestination(
 
   return {
     restaurant_id: restaurant.id,
-    restaurant_name: restaurant.name,
+    // Prefer the operator-set marketing name ("Shorty's") over the
+    // legal entity name ("Shortys LLC"). Voice agent speaks this, the
+    // admin sidebar wordmark renders it, customer payment pages use it.
+    // Legal `name` stays in the DB for receipts/invoices/anywhere the
+    // formal entity name is appropriate.
+    restaurant_name: restaurant.display_name ?? restaurant.name,
     restaurant_timezone: restaurant.timezone,
     voice_agent_tone: restaurant.voice_agent_tone as ToneName,
     voice_agent_greeting: restaurant.voice_agent_greeting,
