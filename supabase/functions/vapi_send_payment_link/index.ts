@@ -106,7 +106,7 @@ Deno.serve(async (req) => {
 
     const { data: restaurant, error: restaurantErr } = await client
       .from('restaurants')
-      .select('name')
+      .select('name, display_name')
       .eq('id', voiceCall.restaurant_id)
       .single();
     if (restaurantErr) throw restaurantErr;
@@ -121,7 +121,7 @@ Deno.serve(async (req) => {
     const paymentUrl = `${publicBaseUrl}/p/${order.payment_short_code}`;
 
     const body = paymentLinkSms({
-      restaurant_name: restaurant.name,
+      restaurant_name: restaurant.display_name ?? restaurant.name,
       payment_url: paymentUrl,
     });
 

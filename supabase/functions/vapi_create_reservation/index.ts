@@ -67,7 +67,7 @@ Deno.serve(async (req) => {
     // Fetch restaurant timezone and name for SMS formatting.
     const { data: restaurant, error: rErr } = await client
       .from('restaurants')
-      .select('id, name, timezone')
+      .select('id, name, display_name, timezone')
       .eq('id', state.restaurant_id)
       .maybeSingle();
     if (rErr) throw rErr;
@@ -115,7 +115,7 @@ Deno.serve(async (req) => {
         restaurant_id: state.restaurant_id,
         to: state.caller_phone,
         body: reservationConfirmationSms({
-          restaurant_name: restaurant.name,
+          restaurant_name: restaurant.display_name ?? restaurant.name,
           requested_for_display,
           party_size: args.party_size,
         }),

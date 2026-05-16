@@ -326,7 +326,7 @@ Deno.serve(async (req) => {
 
     const { data: restaurant } = await service
       .from('restaurants')
-      .select('name')
+      .select('name, display_name')
       .eq('id', body.restaurant_id)
       .single();
 
@@ -343,7 +343,7 @@ Deno.serve(async (req) => {
     let sms_outcome: { mode: 'live' | 'mock' } | null = null;
     try {
       const smsBody = paymentLinkSms({
-        restaurant_name: restaurant?.name ?? 'Your order',
+        restaurant_name: restaurant?.display_name ?? restaurant?.name ?? 'Your order',
         payment_url: paymentUrl,
       });
       const outcome = await dispatchSms(service, {
