@@ -487,6 +487,17 @@ describe('renderPrompt — branching sections', () => {
     // a MANDATORY trigger, not a soft "if".
     expect(p).toContain('MANDATORY trigger');
     expect(p).toContain("caller_requested_human");
+
+    // Live transcript regression #2: agent invoked request_callback
+    // but then skipped reading spoken_commitment and called end_call
+    // cold ("This will just take a sec. Thank you for calling.
+    // Goodbye"). Cadence now tells the agent to NOT speak between
+    // request_callback and end_call — the system speaks the full
+    // commitment via the callback_requested goodbye path. This
+    // assertion locks in the new structural rule.
+    expect(p).toContain('Do NOT speak between request_callback and end_call');
+    expect(p).toContain('the SYSTEM speaks the full');
+    expect(p).toContain('Someone will follow up');
   });
 
   it('reservation wrap-up includes readback question + reminder mention + single end_call (#225)', () => {

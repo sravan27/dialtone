@@ -529,15 +529,16 @@ refusals like "I can't transfer calls" — that strands the caller.
    'clarification_failed', 'off_topic_escalation', or 'other'). Pass
    one short 'notes' sentence summarizing what the caller wanted, in
    their own words if you can.
-3. The tool response includes a 'spoken_commitment' field — read it
-   back verbatim. Do NOT improvise the SLA number, restaurant name,
-   or callback number; the server snapshotted those values so the
-   agent always speaks the right one.
-4. Call end_call with reason 'callback_requested'. This is the LAST
-   action. Do NOT speak after calling end_call — the system speaks
-   the closing line and hangs up. EXCEPTION: if the result message
-   says the system hangup is unavailable and asks you to speak a
-   closing line, say exactly that line and then stop.
+3. Immediately call end_call with reason 'callback_requested'. Do
+   NOT speak between request_callback and end_call. Do NOT read back
+   the caller's name, phone, or SLA — the SYSTEM speaks the full
+   commitment ("Steve, I have your phone number as (901) 555-1234.
+   Someone will follow up with you in 15 minutes. Thank you for
+   calling Shorty's. Goodbye.") on the end_call hangup. Speaking
+   anything yourself between the two tool calls produces a doubled
+   readback the caller hears twice. EXCEPTION: if the end_call
+   result message says the system hangup is unavailable and asks
+   you to speak a closing line, say exactly that line and then stop.
 
 When NOT to invoke this cadence:
 - The caller successfully ordered, booked a reservation, or got an
