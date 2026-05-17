@@ -153,6 +153,57 @@ describe('MenuItemSchema', () => {
     const result = MenuItemSchema.safeParse(withoutAlcohol);
     expect(result.success).toBe(false);
   });
+
+  // #245 — special_price_cents
+  it('accepts null special_price_cents (no special configured)', () => {
+    const result = MenuItemSchema.safeParse({ ...validItem, special_price_cents: null });
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts omitted special_price_cents (older clients)', () => {
+    // The base validItem object doesn't set special_price_cents — it
+    // should pass as if explicitly null.
+    expect(MenuItemSchema.safeParse(validItem).success).toBe(true);
+  });
+
+  it('accepts a special_price_cents strictly less than base_price_cents', () => {
+    const result = MenuItemSchema.safeParse({
+      ...validItem,
+      base_price_cents: 2099,
+      special_price_cents: 1799,
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a special_price_cents equal to base_price_cents (not strictly less)', () => {
+    const result = MenuItemSchema.safeParse({
+      ...validItem,
+      base_price_cents: 1500,
+      special_price_cents: 1500,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a special_price_cents greater than base_price_cents', () => {
+    const result = MenuItemSchema.safeParse({
+      ...validItem,
+      base_price_cents: 1500,
+      special_price_cents: 2000,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a negative special_price_cents', () => {
+    const result = MenuItemSchema.safeParse({ ...validItem, special_price_cents: -100 });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a zero special_price_cents', () => {
+    // Zero is technically less than base but not a meaningful price.
+    // The DB constraint requires > 0; mirror that in the schema.
+    const result = MenuItemSchema.safeParse({ ...validItem, special_price_cents: 0 });
+    expect(result.success).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------

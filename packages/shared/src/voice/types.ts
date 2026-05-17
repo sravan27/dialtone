@@ -32,7 +32,24 @@ export interface MenuItem {
   id: string;
   name: string;
   description: string | null;
+  /**
+   * The price the agent quotes and the cart records — the discounted
+   * price if `special_price_cents` is set on the underlying row,
+   * otherwise the regular base price. `base_price_cents` ALWAYS
+   * reflects effective (current) pricing so downstream cart math
+   * stays uniform. The original base price is preserved on
+   * `original_price_cents` only when it differs (i.e. item is on
+   * special), so callers can render "regularly $X, on special for $Y".
+   */
   base_price_cents: number;
+  /**
+   * #245 — original / regular price, present ONLY when the item is
+   * currently on special (i.e. `special_price_cents` was set and the
+   * resolver applied the discount). Null otherwise. The voice agent
+   * uses this to surface marketing copy in the specials announcement;
+   * absence means there's no "regular price" to mention.
+   */
+  original_price_cents: number | null;
   sort_order: number;
   is_available: boolean;
   is_alcohol: boolean;

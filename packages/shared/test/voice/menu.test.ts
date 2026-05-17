@@ -194,6 +194,65 @@ describe('normalizeMenu', () => {
     const sake = drinks.items.find((i) => i.name === 'Sake')!;
     expect(sake.is_alcohol).toBe(true);
   });
+
+  describe('special_price_cents override (#245)', () => {
+    function rawWithSpecial(override: { base: number; special: number | null }): RawMenuData {
+      return {
+        restaurant_id: RESTAURANT_ID,
+        alcohol_enabled: true,
+        categories: [
+          { id: 'c1', name: 'Dinner', description: null, sort_order: 0, is_active: true },
+        ],
+        items: [
+          {
+            id: 'i1',
+            category_id: 'c1',
+            name: 'Brisket',
+            description: null,
+            base_price_cents: override.base,
+            special_price_cents: override.special,
+            sort_order: 0,
+            is_available: true,
+            is_active: true,
+            is_alcohol: false,
+          },
+        ],
+        modifier_groups: [],
+        modifier_options: [],
+      };
+    }
+
+    it('replaces base_price_cents with special_price_cents and exposes original on original_price_cents', () => {
+      const menu = normalizeMenu(rawWithSpecial({ base: 2099, special: 1799 }));
+      const brisket = menu.categories[0]!.items[0]!;
+      // The effective price the agent quotes + cart records is the
+      // discount; the regular price is preserved on the side for
+      // marketing copy ("regularly $20.99, on special for $17.99").
+      expect(brisket.base_price_cents).toBe(1799);
+      expect(brisket.original_price_cents).toBe(2099);
+    });
+
+    it('leaves base_price_cents alone and sets original_price_cents=null when no special', () => {
+      const menu = normalizeMenu(rawWithSpecial({ base: 2099, special: null }));
+      const brisket = menu.categories[0]!.items[0]!;
+      expect(brisket.base_price_cents).toBe(2099);
+      // No special → no "regular price" to preserve.
+      expect(brisket.original_price_cents).toBeNull();
+    });
+
+    it('treats omitted special_price_cents the same as null (older callers don\'t need to specify it)', () => {
+      // The integration shape: PostgREST returns the column as
+      // missing rather than null when an older client SELECTs
+      // without it. The normalizer tolerates both.
+      const raw = rawWithSpecial({ base: 1500, special: null });
+      // Remove the special field entirely to simulate older SELECTs.
+      delete (raw.items[0] as Partial<RawMenuData['items'][number]>).special_price_cents;
+      const menu = normalizeMenu(raw);
+      const item = menu.categories[0]!.items[0]!;
+      expect(item.base_price_cents).toBe(1500);
+      expect(item.original_price_cents).toBeNull();
+    });
+  });
 });
 
 describe('menuSummary', () => {
@@ -218,8 +277,17 @@ describe('filterMenuByCategory', () => {
   });
 });
 
-describe('formatSpecialsSummary (#184)', () => {
-  function withSpecials(items: { name: string; price_cents: number }[], categoryName = SPECIALS_CATEGORY_NAME): Menu {
+describe('formatSpecialsSummary (#184, rewritten for #245)', () => {
+  // Helper: builds a menu with items currently on special. Each item
+  // gets base_price_cents (the effective / discounted price the agent
+  // quotes) AND original_price_cents (some larger number) so the item
+  // passes the "is on special" filter in formatSpecialsSummary. The
+  // category name is decorative — the post-#245 scan-based detection
+  // ignores it.
+  function withSpecials(
+    items: { name: string; price_cents: number }[],
+    categoryName = SPECIALS_CATEGORY_NAME,
+  ): Menu {
     return {
       restaurant_id: RESTAURANT_ID,
       categories: [
@@ -233,6 +301,9 @@ describe('formatSpecialsSummary (#184)', () => {
             name: it.name,
             description: null,
             base_price_cents: it.price_cents,
+            // Non-null = "on special" per the new detector. Value is
+            // immaterial for these tests; just needs to be set.
+            original_price_cents: it.price_cents + 500,
             sort_order: idx,
             is_available: true,
             is_alcohol: false,
@@ -243,7 +314,7 @@ describe('formatSpecialsSummary (#184)', () => {
     };
   }
 
-  it('returns null when no Today\'s Special category exists', () => {
+  it('returns null when menu has no items at all', () => {
     expect(formatSpecialsSummary({ restaurant_id: RESTAURANT_ID, categories: [] })).toBeNull();
   });
 
@@ -252,14 +323,135 @@ describe('formatSpecialsSummary (#184)', () => {
     expect(formatSpecialsSummary(menu)).toBeNull();
   });
 
-  it('matches the convention category name case-insensitively', () => {
-    const menu = withSpecials([{ name: 'Spicy Tuna Roll', price_cents: 1199 }], "today's specials");
-    expect(formatSpecialsSummary(menu)).toContain('Spicy Tuna Roll');
+  it('returns null when items exist but none are on special', () => {
+    // Specials announcement only fires for items with
+    // original_price_cents set. Items present in the menu without
+    // the marker get returned by get_menu but don't appear in the
+    // opening greeting.
+    const menu: Menu = {
+      restaurant_id: RESTAURANT_ID,
+      categories: [
+        {
+          id: 'c1',
+          name: 'Dinner',
+          description: null,
+          sort_order: 0,
+          items: [
+            {
+              id: 'i1',
+              name: 'Brisket',
+              description: null,
+              base_price_cents: 2099,
+              original_price_cents: null,
+              sort_order: 0,
+              is_available: true,
+              is_alcohol: false,
+              modifier_groups: [],
+            },
+          ],
+        },
+      ],
+    };
+    expect(formatSpecialsSummary(menu)).toBeNull();
   });
 
-  it('also matches lowercase and trimmed variants', () => {
-    const menu = withSpecials([{ name: 'Edamame', price_cents: 599 }], "  TODAY'S SPECIALS  ");
-    expect(formatSpecialsSummary(menu)).toContain('Edamame');
+  it('scans items across all categories — category name is irrelevant', () => {
+    // Replaces the deprecated "matches convention category name
+    // case-insensitively" test. The new spirit: specials are
+    // detected by per-item original_price_cents, not by category
+    // name. Distribute three specials across three category names
+    // (none of them "Today's Specials"); all should be picked up.
+    const menu: Menu = {
+      restaurant_id: RESTAURANT_ID,
+      categories: [
+        {
+          id: 'c1',
+          name: 'Entrées',
+          description: null,
+          sort_order: 0,
+          items: [
+            {
+              id: 'i1',
+              name: 'Brisket',
+              description: null,
+              base_price_cents: 1799,
+              original_price_cents: 2099,
+              sort_order: 0,
+              is_available: true,
+              is_alcohol: false,
+              modifier_groups: [],
+            },
+          ],
+        },
+        {
+          id: 'c2',
+          name: 'Sides',
+          description: null,
+          sort_order: 1,
+          items: [
+            {
+              id: 'i2',
+              name: 'Slaw',
+              description: null,
+              base_price_cents: 299,
+              original_price_cents: 499,
+              sort_order: 0,
+              is_available: true,
+              is_alcohol: false,
+              modifier_groups: [],
+            },
+          ],
+        },
+      ],
+    };
+    const summary = formatSpecialsSummary(menu)!;
+    expect(summary).toContain('Brisket');
+    expect(summary).toContain('Slaw');
+    // Alphabetical sort: Brisket → Slaw.
+    expect(summary.indexOf('Brisket')).toBeLessThan(summary.indexOf('Slaw'));
+  });
+
+  it('skips items with original_price_cents=null even when in the same category as specials', () => {
+    // Mixed category: one regular item, one on special. Only the
+    // special should be announced.
+    const menu: Menu = {
+      restaurant_id: RESTAURANT_ID,
+      categories: [
+        {
+          id: 'c1',
+          name: 'Lunch',
+          description: null,
+          sort_order: 0,
+          items: [
+            {
+              id: 'i1',
+              name: 'Regular Burger',
+              description: null,
+              base_price_cents: 1299,
+              original_price_cents: null,
+              sort_order: 0,
+              is_available: true,
+              is_alcohol: false,
+              modifier_groups: [],
+            },
+            {
+              id: 'i2',
+              name: 'Discounted Salad',
+              description: null,
+              base_price_cents: 799,
+              original_price_cents: 1099,
+              sort_order: 1,
+              is_available: true,
+              is_alcohol: false,
+              modifier_groups: [],
+            },
+          ],
+        },
+      ],
+    };
+    const summary = formatSpecialsSummary(menu)!;
+    expect(summary).toContain('Discounted Salad');
+    expect(summary).not.toContain('Regular Burger');
   });
 
   it('renders a single item naturally with price clause', () => {

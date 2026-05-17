@@ -180,6 +180,7 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           sort_order: editing.sort_order,
           is_available: editing.is_available,
           is_alcohol: editing.is_alcohol,
+          special_price_cents: editing.special_price_cents ?? null,
         }
       : {
           name: '',
@@ -188,13 +189,24 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           sort_order: 0,
           is_available: true,
           is_alcohol: false,
+          special_price_cents: null,
         },
   });
 
   const onSubmit = async (values: MenuItemValues) => {
     setSubmitError(null);
+    // #245 — RHF surfaces an empty number input as NaN; coerce to
+    // null so the DB column stores no override rather than choking
+    // on NaN at the JSON serialization layer.
+    const payload = {
+      ...values,
+      special_price_cents:
+        typeof values.special_price_cents === 'number' && Number.isFinite(values.special_price_cents)
+          ? values.special_price_cents
+          : null,
+    };
     if (editing) {
-      const { error } = await supabase.from('menu_items').update(values).eq('id', editing.id);
+      const { error } = await supabase.from('menu_items').update(payload).eq('id', editing.id);
       if (error) {
         setSubmitError(error.message);
         return;
@@ -202,7 +214,7 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
     } else {
       const { error } = await supabase
         .from('menu_items')
-        .insert({ ...values, restaurant_id: restaurantId, category_id: categoryId });
+        .insert({ ...payload, restaurant_id: restaurantId, category_id: categoryId });
       if (error) {
         setSubmitError(error.message);
         return;
@@ -228,6 +240,21 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           <Label htmlFor="item-price">Price (cents)</Label>
           <Input id="item-price" type="number" min={0} {...register('base_price_cents', { valueAsNumber: true })} />
           <FieldError message={errors.base_price_cents?.message} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="item-special">Special price (cents) <span className="text-xs font-normal text-gray-500">(optional)</span></Label>
+          <Input
+            id="item-special"
+            type="number"
+            min={1}
+            placeholder="Leave blank for no special"
+            {...register('special_price_cents', { setValueAs: (v) => (v === '' || v === null ? null : Number(v)) })}
+          />
+          <p className="text-xs text-stone-500">
+            When set, the agent quotes this discounted price and announces the item in
+            the opening greeting. Must be lower than the regular price.
+          </p>
+          <FieldError message={errors.special_price_cents?.message} />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="item-order">Sort order</Label>
@@ -624,7 +651,17 @@ export function MenuPage() {
                         {item.description && (
                           <p className="mt-0.5 text-xs text-stone-500">{item.description}</p>
                         )}
-                        <p className="mt-1 text-xs text-stone-400">{formatCents(item.base_price_cents)}</p>
+                        {item.special_price_cents != null ? (
+                          <p className="mt-1 text-xs">
+                            <span className="text-amber-300">{formatCents(item.special_price_cents)}</span>
+                            <span className="ml-2 text-stone-500 line-through">{formatCents(item.base_price_cents)}</span>
+                            <span className="ml-2 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                              On special
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-xs text-stone-400">{formatCents(item.base_price_cents)}</p>
+                        )}
                       </div>
                       <div className="flex items-center gap-2">
                         <button

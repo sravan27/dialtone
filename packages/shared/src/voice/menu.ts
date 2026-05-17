@@ -51,6 +51,15 @@ interface RawItem {
   is_available: boolean;
   is_active: boolean;
   is_alcohol: boolean;
+  /**
+   * #245 — optional discounted price for daily specials. When set
+   * (and < base_price_cents per the DB check constraint), the
+   * `effective_price` resolved by normalizeMenu is the discounted
+   * price; `base_price_cents` on the output preserves the regular
+   * price so callers can render "regularly $X, on special for $Y".
+   * The cart snapshots the effective price at add_item_to_order time.
+   */
+  special_price_cents?: number | null;
 }
 
 interface RawGroup {
@@ -189,12 +198,23 @@ export function normalizeMenu(raw: RawMenuData, options: NormalizeMenuOptions = 
   for (const it of raw.items) {
     if (!it.is_available || !it.is_active) continue;
     if (it.is_alcohol && !raw.alcohol_enabled) continue;
+    // #245 — per-item pricing override. When special_price_cents is
+    // set (DB check constraint guarantees it's < base_price_cents),
+    // the effective price is the discount; original_price_cents
+    // carries the regular price so the agent can surface "regularly
+    // $X, on special for $Y". When unset, effective = base, original
+    // = null (no marketing copy to add).
+    const hasSpecial =
+      typeof it.special_price_cents === 'number' && it.special_price_cents !== null;
+    const effectivePrice = hasSpecial ? it.special_price_cents! : it.base_price_cents;
+    const originalPrice = hasSpecial ? it.base_price_cents : null;
     const list = itemsByCategory.get(it.category_id) ?? [];
     list.push({
       id: it.id,
       name: it.name,
       description: it.description,
-      base_price_cents: it.base_price_cents,
+      base_price_cents: effectivePrice,
+      original_price_cents: originalPrice,
       sort_order: it.sort_order,
       is_available: it.is_available,
       is_alcohol: it.is_alcohol,
@@ -237,11 +257,16 @@ export function filterMenuByCategory(menu: Menu, categoryName: string | undefine
 }
 
 /**
- * #184 — convention name for the daily-specials category. Operators
- * create exactly this category (case-insensitive match) on the admin
- * Menu page and toggle items in/out via existing `is_available`
- * each day. Detection is server-side; the agent surfaces the
- * resulting list in the opening turn.
+ * #184 / #245 — convention name for the daily-specials category.
+ * KEPT FOR BACKWARDS-COMPATIBILITY ONLY. As of #245, the specials
+ * announcement is driven by per-item `special_price_cents` overrides,
+ * not by a convention-named category. Operators who still organize
+ * their menu around a "Today's Specials" category can keep it — the
+ * agent treats it like any other category. The name doesn't affect
+ * which items get announced.
+ *
+ * @deprecated since #245 — specials detection is now per-item.
+ *   Will be removed once no test/seed references remain.
  */
 export const SPECIALS_CATEGORY_NAME = "Today's Specials";
 
@@ -249,31 +274,46 @@ const MAX_SPOKEN_SPECIALS = 3;
 
 /**
  * Build the spoken summary the voice agent reads in the opening turn
- * (#184). Returns null when the convention category isn't present
- * OR has no available items, so the caller falls through to the
- * existing greeting unchanged. Cap at 3 items spoken; overflow
- * appends "plus a few more — ask me about specials." Reading 8 items
- * aloud feels stilted and tanks the prompt-cost benefit of the
- * announcement.
+ * (#184, rewritten for #245). Scans every item in every category for
+ * ones currently on special — i.e. items whose `original_price_cents`
+ * is non-null (set by `normalizeMenu` when the underlying row has
+ * `special_price_cents` configured). The category an item lives in
+ * is irrelevant; one item per row, one source of truth.
+ *
+ * Returns null when no items are on special, so the caller falls
+ * through to the no-specials greeting unchanged. Cap at 3 items
+ * spoken; overflow appends "plus a few more — ask me about specials."
+ * Reading 8 items aloud feels stilted and tanks the prompt-cost
+ * benefit of the announcement.
  *
  * "Plus" not "and" because the Oxford-comma list already ends with
  * "...and the C for 3 dollars" — chaining "and a few more" produces
  * back-to-back "and"s that TTS doesn't separate cleanly even with
  * the em-dash pause hint.
  *
- * Item-side filtering (is_available, is_active, alcohol gate) is
- * already done by `normalizeMenu`, so we trust the menu shape here
- * and just pluck the bucket.
+ * Item-side filtering (is_available, is_active, alcohol gate, serving
+ * hours) is already done by `normalizeMenu`, so we trust the menu
+ * shape here and just collect items with the special-marker set.
  */
 export function formatSpecialsSummary(menu: Menu): string | null {
-  const category = menu.categories.find(
-    (c) => c.name.trim().toLowerCase() === SPECIALS_CATEGORY_NAME.toLowerCase(),
-  );
-  if (!category || category.items.length === 0) return null;
+  const specials: MenuItem[] = [];
+  for (const category of menu.categories) {
+    for (const item of category.items) {
+      if (item.original_price_cents !== null) {
+        specials.push(item);
+      }
+    }
+  }
+  if (specials.length === 0) return null;
 
-  const head = category.items.slice(0, MAX_SPOKEN_SPECIALS).map(specialAsSpokenLine);
+  // Stable ordering: by name. Specials can come from any category in
+  // any order; without a deterministic sort, two calls with the same
+  // menu would announce items in different order between renders.
+  specials.sort((a, b) => a.name.localeCompare(b.name));
+
+  const head = specials.slice(0, MAX_SPOKEN_SPECIALS).map(specialAsSpokenLine);
   const summary = joinNaturalList(head);
-  if (category.items.length > MAX_SPOKEN_SPECIALS) {
+  if (specials.length > MAX_SPOKEN_SPECIALS) {
     return `${summary} — plus a few more, ask me about specials`;
   }
   return summary;

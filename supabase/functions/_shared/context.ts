@@ -217,7 +217,7 @@ export async function buildPromptContext(
     client
       .from('menu_items')
       .select(
-        'id, category_id, name, description, base_price_cents, sort_order, is_available, is_active',
+        'id, category_id, name, description, base_price_cents, special_price_cents, sort_order, is_available, is_active',
       )
       .eq('restaurant_id', restaurant.restaurant_id),
   ]);

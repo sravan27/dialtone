@@ -56,7 +56,7 @@ Deno.serve(async (req) => {
       client
         .from('menu_items')
         .select(
-          'id, restaurant_id, category_id, name, description, base_price_cents, sort_order, is_available, is_active, is_alcohol',
+          'id, restaurant_id, category_id, name, description, base_price_cents, special_price_cents, sort_order, is_available, is_active, is_alcohol',
         )
         .eq('id', args.menu_item_id)
         .eq('restaurant_id', state.restaurant_id)

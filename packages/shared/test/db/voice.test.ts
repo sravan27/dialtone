@@ -454,12 +454,22 @@ describe('vapi_call_start', () => {
         .single();
       if (catErr) throw catErr;
       categoryId = catRow!.id;
-      // Items in the category.
+      // Items in the category. Post-#245 the specials announcement
+      // is driven by per-item special_price_cents, NOT by the
+      // category name. The price the test cares about is what the
+      // agent QUOTES (the effective discounted price), so set:
+      //   base_price_cents:    price_cents + 500  (the marketing
+      //                        "regularly $X" anchor)
+      //   special_price_cents: price_cents        (the price the
+      //                        agent quotes + announces)
+      // The check constraint requires special < base; +500 cents is
+      // arbitrary headroom that satisfies it.
       const itemRows = items.map((it, idx) => ({
         restaurant_id: SUIS_SUSHI_ID,
         category_id: categoryId!,
         name: it.name,
-        base_price_cents: it.price_cents,
+        base_price_cents: it.price_cents + 500,
+        special_price_cents: it.price_cents,
         sort_order: idx,
         is_available: true,
         is_active: true,
@@ -691,6 +701,84 @@ describe('vapi_get_menu', () => {
       'White rice',
       'Brown rice',
     ]);
+  });
+
+  describe('item-level special_price_cents (#245)', () => {
+    // California Roll is the canary. Toggle special_price_cents on
+    // and verify vapi_get_menu reports the discounted price as the
+    // effective base_price_cents (single source of truth — what the
+    // agent quotes and the cart records). afterEach restores null.
+    let originalBasePrice: number | null = null;
+
+    afterEach(async () => {
+      // Always clear special_price_cents so other suites are
+      // deterministic; restore base if a test stomped on it.
+      const updates: { special_price_cents: null; base_price_cents?: number } = {
+        special_price_cents: null,
+      };
+      if (originalBasePrice !== null) {
+        updates.base_price_cents = originalBasePrice;
+        originalBasePrice = null;
+      }
+      await serviceClient
+        .from('menu_items')
+        .update(updates)
+        .eq('id', CALIFORNIA_ROLL_ID);
+    });
+
+    it('returns the discounted price as base_price_cents when special is set', async () => {
+      // Snapshot the seed base price so we can restore it.
+      const { data: before } = await serviceClient
+        .from('menu_items')
+        .select('base_price_cents')
+        .eq('id', CALIFORNIA_ROLL_ID)
+        .single();
+      originalBasePrice = before!.base_price_cents;
+      const specialPrice = Math.max(1, originalBasePrice - 200);
+
+      await serviceClient
+        .from('menu_items')
+        .update({ special_price_cents: specialPrice })
+        .eq('id', CALIFORNIA_ROLL_ID);
+
+      const { json } = await callFn<{
+        menu: { categories: Array<{ items: Array<{ id: string; base_price_cents: number; original_price_cents: number | null }> }> };
+      }>('vapi_get_menu', { call_id: callId, arguments: { category: 'Sushi Rolls' } });
+      const roll = json.menu.categories[0]?.items.find((i) => i.id === CALIFORNIA_ROLL_ID);
+      // base_price_cents is the EFFECTIVE (discounted) price the
+      // agent quotes and add_item_to_order snapshots.
+      expect(roll?.base_price_cents).toBe(specialPrice);
+      // original_price_cents surfaces the regular price for the
+      // "regularly $X, on special for $Y" marketing copy.
+      expect(roll?.original_price_cents).toBe(originalBasePrice);
+    });
+
+    it('returns base_price_cents unchanged + original_price_cents=null when no special', async () => {
+      // No mutation; just assert default seed shape.
+      const { json } = await callFn<{
+        menu: { categories: Array<{ items: Array<{ id: string; base_price_cents: number; original_price_cents: number | null }> }> };
+      }>('vapi_get_menu', { call_id: callId, arguments: { category: 'Sushi Rolls' } });
+      const roll = json.menu.categories[0]?.items.find((i) => i.id === CALIFORNIA_ROLL_ID);
+      expect(roll?.base_price_cents).toBeGreaterThan(0);
+      expect(roll?.original_price_cents).toBeNull();
+    });
+
+    it('rejects a special_price_cents >= base_price_cents at the DB layer', async () => {
+      // The DB check constraint enforces strict-cheaper-than-base
+      // independently of the admin Zod refine. Both paths protect
+      // against the same misconfig.
+      const { data: row } = await serviceClient
+        .from('menu_items')
+        .select('base_price_cents')
+        .eq('id', CALIFORNIA_ROLL_ID)
+        .single();
+      const { error } = await serviceClient
+        .from('menu_items')
+        .update({ special_price_cents: row!.base_price_cents })
+        .eq('id', CALIFORNIA_ROLL_ID);
+      expect(error).not.toBeNull();
+      expect(error?.message ?? '').toMatch(/special_price_cents|check constraint/i);
+    });
   });
 
   describe('per-category serving hours (#211)', () => {
