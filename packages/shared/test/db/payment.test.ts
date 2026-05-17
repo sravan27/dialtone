@@ -280,12 +280,11 @@ describe('admin_create_manual_order — card path', () => {
 // dispatchSms — per-restaurant sms_from_number routing (#218)
 // ---------------------------------------------------------------------------
 
-// Hotfix 2026-05-16: the per-restaurant lookup these tests assert was
-// reverted in dispatchSms because SMS delivery broke on staging after
-// #219. The schema column + admin UI stay in place; tests are skipped
-// here until the dispatch wiring is restored. See the follow-up
-// regression issue for the root-cause investigation.
-describe.skip('dispatchSms — per-restaurant sms_from_number (#218)', () => {
+// Restored 2026-05-17 (#223): the #222 hotfix that disabled per-
+// restaurant lookup was rolled back once Shorty's DID landed on the
+// 10DLC campaign (the actual root cause; the dispatch code was
+// correct). Tests are un-skipped to lock in the routing.
+describe('dispatchSms — per-restaurant sms_from_number (#218)', () => {
   const SUIS_SMS_FROM = '+19015550001';
   const createdOrderIds: string[] = [];
 

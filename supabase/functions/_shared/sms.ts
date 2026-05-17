@@ -23,6 +23,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
+import { optionalEnv } from './env.ts';
 import { sendSms as telnyxSendSms, type SendSmsOutcome } from './telnyx.ts';
 
 type SmsPurpose = Database['public']['Enums']['sms_purpose'];
@@ -65,19 +66,105 @@ export async function dispatchSms(
     .single();
   if (insertErr || !row) throw insertErr ?? new Error('sms_messages insert returned no row');
 
-  // NOTE (#218 regression hotfix 2026-05-16): the per-restaurant
-  // `sms_from_number` lookup that lived here in PR #219 was reverted
-  // because SMS delivery broke on staging after that release. The
-  // schema column + admin UI + integration tests stay in place so
-  // restoring the lookup is a one-edit fix once we identify the root
-  // cause (see follow-up issue). Until then, dispatch falls through
-  // to env-level TELNYX_FROM_NUMBER / TELNYX_MESSAGING_PROFILE_ID —
-  // same behavior as before #219.
+  // Per-restaurant outbound DID (#218 restored after the #222 hotfix
+  // was rolled back). When `sms_from_number` is configured we pass
+  // it explicitly so Telnyx uses that sender. The original #219
+  // implementation silently fell through to the env-level
+  // TELNYX_FROM_NUMBER when the column was null — which is what
+  // caused the regression chain in #223: Shorty's silently sent
+  // from Sui's number and customers ignored the unfamiliar sender.
+  //
+  // Fail-loud hardening (#223): in live Telnyx mode we now THROW
+  // when no DID is resolvable for the restaurant. Mock mode (no
+  // TELNYX_API_KEY, or DIALTONE_DEBUG_MODE=true) keeps the env
+  // fallback so dev / CI / staging-without-credentials keep working
+  // — those environments don't have per-restaurant DIDs configured
+  // and shouldn't need them. The lookup itself is wrapped in
+  // try/catch so a transient PostgREST blip doesn't break SMS for
+  // every caller (we log and fall through; the live-mode guard
+  // below catches the bad-config case explicitly).
+  // Three distinct outcomes from the restaurants lookup that the
+  // fail-loud guard below needs to differentiate so the
+  // sms_messages.error_message tells the operator the actual cause:
+  //   1. Lookup succeeded, column is non-null → `restaurantFrom` set
+  //   2. Lookup succeeded, column is null → `restaurantFrom`
+  //      undefined, `lookupErrored=false` (genuine misconfig)
+  //   3. Lookup itself errored (PostgREST returned `{error}` or threw)
+  //      → `restaurantFrom` undefined, `lookupErrored=true` with
+  //      `lookupErrorDetail` populated for the diagnostic message
+  // Greptile P comment on PR #239: without this differentiation a
+  // PostgREST error masquerades as a null column and the operator
+  // gets the misleading "set sms_from_number via Admin Settings"
+  // copy instead of the actual DB error.
+  let restaurantFrom: string | undefined;
+  let lookupErrored = false;
+  let lookupErrorDetail: string | null = null;
+  try {
+    const { data: restaurant, error: lookupErr } = await client
+      .from('restaurants')
+      .select('sms_from_number')
+      .eq('id', input.restaurant_id)
+      .maybeSingle();
+    if (lookupErr) {
+      lookupErrored = true;
+      lookupErrorDetail = lookupErr.message ?? String(lookupErr);
+      console.error('[sms_from_lookup_failed]', {
+        restaurant_id: input.restaurant_id,
+        code: lookupErr.code,
+        message: lookupErr.message,
+      });
+    } else {
+      restaurantFrom = restaurant?.sms_from_number ?? undefined;
+    }
+  } catch (lookupErr) {
+    // Network / SDK-level throw (rare with Supabase JS; would happen on
+    // a connectivity issue rather than a PostgREST 4xx). Same treatment.
+    lookupErrored = true;
+    lookupErrorDetail = lookupErr instanceof Error ? lookupErr.message : String(lookupErr);
+    console.error('[sms_from_lookup_failed]', {
+      restaurant_id: input.restaurant_id,
+      error: lookupErrorDetail,
+    });
+  }
+
+  // Live-mode guard: refuse to send when no per-restaurant DID is
+  // set AND no env-level fallback exists OR we're explicitly in
+  // live mode. Mark the row failed so admin diagnostics show the
+  // misconfiguration loudly rather than silently sending from the
+  // wrong number. Detection mirrors telnyx.ts — Telnyx is "live"
+  // when TELNYX_API_KEY is set AND DIALTONE_DEBUG_MODE isn't.
+  const telnyxLive =
+    optionalEnv('TELNYX_API_KEY') !== undefined &&
+    optionalEnv('DIALTONE_DEBUG_MODE') !== 'true';
+  const envHasSender =
+    optionalEnv('TELNYX_MESSAGING_PROFILE_ID') !== undefined ||
+    optionalEnv('TELNYX_FROM_NUMBER') !== undefined;
+  if (telnyxLive && !restaurantFrom && !envHasSender) {
+    // Different diagnostic depending on which of the three lookup
+    // outcomes we're in. Operator reading sms_messages.error_message
+    // should know whether to (a) configure the column, (b) check DB
+    // health, or (c) chase a transient retry.
+    const errMsg = lookupErrored
+      ? `sms_from_number lookup failed for restaurant ${input.restaurant_id}: ${lookupErrorDetail}. ` +
+        `No env-level TELNYX_FROM_NUMBER / TELNYX_MESSAGING_PROFILE_ID fallback configured. ` +
+        `Refusing to send. Investigate DB connectivity / RLS before retrying.`
+      : `restaurants.sms_from_number is null for restaurant ${input.restaurant_id} ` +
+        `and no env-level TELNYX_FROM_NUMBER / TELNYX_MESSAGING_PROFILE_ID is set. ` +
+        `Refusing to send to avoid silently using the wrong DID. ` +
+        `Set sms_from_number via Admin Settings → Payments.`;
+    await client
+      .from('sms_messages')
+      .update({ twilio_status: 'failed', error_message: errMsg.slice(0, 500) })
+      .eq('id', row.id);
+    throw new Error(errMsg);
+  }
+
   let outcome: SendSmsOutcome;
   try {
     outcome = await telnyxSendSms({
       to: input.to,
       body: input.body,
+      from: restaurantFrom,
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
