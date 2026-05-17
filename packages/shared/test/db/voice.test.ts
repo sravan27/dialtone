@@ -166,6 +166,11 @@ describe('vapi_call_start', () => {
         serverMessages?: string[];
         endCallFunctionEnabled?: boolean;
         endCallPhrases?: string[];
+        hooks?: Array<{
+          on: string;
+          options: { timeoutSeconds: number; triggerMaxCount: number; triggerResetMode: string };
+          do: Array<unknown>;
+        }>;
       };
     }>('vapi_call_start', {
       message: {
@@ -221,6 +226,16 @@ describe('vapi_call_start', () => {
     // not via top-level assistant endCall* config.
     expect(json.assistant.endCallFunctionEnabled).toBeUndefined();
     expect(json.assistant.endCallPhrases).toBeUndefined();
+    // #242 — silence-handling hooks attached on open-state. Two
+    // hooks of type customer.speech.timeout — 12s reprompt, 20s
+    // polite hangup. See buildSilenceHooks for the policy. If this
+    // fails after a Vapi API change, fall back to the server-side
+    // path sketched in issue #242 section (C).
+    expect(json.assistant.hooks).toBeDefined();
+    expect(json.assistant.hooks).toHaveLength(2);
+    expect(json.assistant.hooks![0]?.options.timeoutSeconds).toBe(12);
+    expect(json.assistant.hooks![0]?.options.triggerResetMode).toBe('onUserSpeech');
+    expect(json.assistant.hooks![1]?.options.timeoutSeconds).toBe(20);
   });
 
   it('returns 404 for an unknown destination number', async () => {
@@ -311,6 +326,7 @@ describe('vapi_call_start', () => {
           firstMessage: string;
           firstMessageMode?: string;
           maxDurationSeconds?: number;
+          hooks?: Array<unknown>;
           model: {
             messages: Array<{ role: string; content: string }>;
             tools: Array<{ function: { name: string } }>;
@@ -372,6 +388,10 @@ describe('vapi_call_start', () => {
         expect(toolNames.indexOf('request_callback')).toBe(toolNames.indexOf('end_call') - 1);
         // end_call is always last.
         expect(toolNames[toolNames.length - 1]).toBe('end_call');
+        // #242 — closed-state must NOT ship silence hooks. The
+        // agent's first action is end_call; a 12s reprompt would
+        // race with the hangup and produce a doubled goodbye.
+        expect(json.assistant.hooks).toBeUndefined();
       } finally {
         await cleanupCall(closedCallId);
       }

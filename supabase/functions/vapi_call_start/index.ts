@@ -19,6 +19,7 @@ import {
   renderGreeting,
   renderPrompt,
 } from '../../../packages/shared/src/voice/prompt.ts';
+import { buildSilenceHooks } from '../../../packages/shared/src/voice/hooks.ts';
 import { selectTools } from '../../../packages/shared/src/voice/tools.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
@@ -739,10 +740,17 @@ async function handleAssistantRequest(
         maxDurationSeconds: 30,
       };
 
+  // #242 — silence handling. Open-state only; closed state's
+  // immediate end_call would race with a silence reprompt. See
+  // buildSilenceHooks for the policy + Vapi-compatibility caveat.
+  const silenceHooks = buildSilenceHooks(context.is_currently_open);
+  const hooksExtras = silenceHooks.length > 0 ? { hooks: silenceHooks } : {};
+
   return jsonResponse({
     assistant: {
       firstMessage,
       ...closedStateExtras,
+      ...hooksExtras,
       model: {
         provider: 'openai',
         model: 'gpt-4o-mini',
