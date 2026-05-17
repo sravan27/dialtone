@@ -38,6 +38,7 @@
 
 import { z } from 'zod';
 
+import { formatPhoneForVerbatimSpeech } from '../../../packages/shared/src/voice/numbers.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { loadCallState } from '../_shared/call-state.ts';
@@ -146,7 +147,15 @@ Deno.serve(async (req) => {
       caller_phone: callerPhone,
       // Spoken-form helper the agent uses verbatim — keeps phrasing
       // out of LLM hands per [[agent-naturalness-paramount]].
-      spoken_commitment: `I have your name as ${spokeName} and your number as ${callerPhone}. A ${restaurantName} representative will call you back within ${slaMinutes} minutes.`,
+      // Phone in spoken_commitment is formatted via
+      // formatPhoneForVerbatimSpeech so it matches what the system
+      // speaks via resolveGoodbyeContent on end_call ("nine zero one,
+      // five five five, one two three four"). The agent is told NOT
+      // to read this back — the system does — but if anything reuses
+      // the field later (debug logs, fallback path), it should carry
+      // the speech-friendly form, not raw E.164. See PR #235 for the
+      // formatter rationale.
+      spoken_commitment: `I have your name as ${spokeName} and your number as ${formatPhoneForVerbatimSpeech(callerPhone)}. A ${restaurantName} representative will call you back within ${slaMinutes} minutes.`,
     });
   } catch (e) {
     return serverError('request_callback_failed', e);

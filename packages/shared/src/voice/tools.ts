@@ -184,12 +184,13 @@ const endCall: ToolSchema = {
 // restaurant, reservations off, KB off) because escalation can happen
 // on any call — a curious caller dialing outside hours, an off-topic
 // question on an order call, a caller asking for a human at any point.
-// Server-side persistence + spoken-commitment readback so the agent
-// doesn't have to fabricate the SLA or restaurant name.
+// Server-side persistence + system-spoken commitment on end_call so
+// the agent never has to read back the SLA or phone — and skipping
+// the readback isn't possible (the system speaks it on hangup).
 const requestCallback: ToolSchema = {
   name: 'request_callback',
   description:
-    "Commit the caller to a callback when the agent CAN'T resolve their request or the caller explicitly asks to speak to a person. Use ONLY when you're about to end the call without resolution. The response includes a `spoken_commitment` string — read it back to the caller verbatim before calling end_call. After invoking this tool the next action must be end_call with reason 'callback_requested'.",
+    "Commit the caller to a callback when the agent CAN'T resolve their request or the caller explicitly asks to speak to a person. Use ONLY when you're about to end the call without resolution. After invoking this tool, IMMEDIATELY call end_call with reason 'callback_requested' — do NOT speak between the two tool calls. The SYSTEM delivers the spoken commitment (name, phone number, SLA) on the end_call hangup; if you speak it yourself the caller hears it doubled.",
   parameters: {
     type: 'object',
     properties: {

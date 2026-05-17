@@ -1222,7 +1222,12 @@ describe('vapi_request_callback (#227)', () => {
     expect(json.restaurant_name).toBe(expectedRestaurantName);
     expect(json.caller_phone).toBe('+15555550227');
     expect(json.spoken_commitment).toContain('Sam');
-    expect(json.spoken_commitment).toContain('+15555550227');
+    // spoken_commitment phone is the speech-friendly spelled-out form
+    // (Greptile P-comment on PR #236) so any downstream consumer of
+    // the string gets TTS-safe text. The raw E.164 stays available on
+    // json.caller_phone for tool / DB callers that need it.
+    expect(json.spoken_commitment).toContain('five five five, five five five, zero two two seven');
+    expect(json.spoken_commitment).not.toContain('+15555550227');
     expect(json.spoken_commitment).toContain(expectedRestaurantName);
     expect(json.spoken_commitment).toContain(`${expectedSla} minutes`);
 
