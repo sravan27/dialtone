@@ -166,6 +166,16 @@ export interface PromptContext {
    */
   specials_summary: string | null;
   /**
+   * #137 — operator-controlled toggle for whether the opening
+   * greeting includes the specials line on the with-reservations
+   * path. Default false preserves the historical behavior (specials
+   * only appear on the order-only greeting). When true, the
+   * with_reservations_and_specials greeting variant fires when
+   * specials_summary is non-null AND reservations are enabled.
+   * Set via Settings → Specials in opening greeting.
+   */
+  announce_specials_in_greeting: boolean;
+  /**
    * #214 — schedule awareness for menus that have per-category serving
    * windows (#211). When set, the prompt instructs the agent to use
    * these labels when answering transition questions ("do you serve

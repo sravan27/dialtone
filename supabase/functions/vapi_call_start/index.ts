@@ -636,6 +636,7 @@ async function handleAssistantRequest(
         context.restaurant_name,
         restaurant.voice_agent_greeting,
         context.specials_summary,
+        context.announce_specials_in_greeting,
       )
     : '';
 

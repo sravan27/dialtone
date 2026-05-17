@@ -1225,6 +1225,7 @@ export type Database = {
       restaurants: {
         Row: {
           alcohol_enabled: boolean
+          announce_specials_in_greeting: boolean
           callback_sla_minutes: number
           created_at: string
           display_name: string | null
@@ -1251,6 +1252,7 @@ export type Database = {
         }
         Insert: {
           alcohol_enabled?: boolean
+          announce_specials_in_greeting?: boolean
           callback_sla_minutes?: number
           created_at?: string
           display_name?: string | null
@@ -1277,6 +1279,7 @@ export type Database = {
         }
         Update: {
           alcohol_enabled?: boolean
+          announce_specials_in_greeting?: boolean
           callback_sla_minutes?: number
           created_at?: string
           display_name?: string | null

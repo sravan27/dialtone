@@ -31,6 +31,17 @@ export const DEFAULT_GREETINGS: Record<
   ToneName,
   {
     with_reservations: string;
+    /**
+     * #137 — opt-in variant that injects specials into the
+     * with-reservations greeting. Used when `reservations_enabled`
+     * AND `restaurants.announce_specials_in_greeting=true` AND a
+     * non-null `specials_summary`. The default (toggle off) keeps
+     * the existing behavior: specials don't appear on the
+     * with-reservations path, since pre-framing the call as an
+     * order historically hurt the booking path. Restaurants that
+     * actively want to merchandise specials opt into this variant.
+     */
+    with_reservations_and_specials: string;
     order_only: string;
     /**
      * #184 — order-only variant that announces today's specials.
@@ -47,6 +58,8 @@ export const DEFAULT_GREETINGS: Record<
   warm_casual: {
     with_reservations:
       'Hi, thanks for calling {{restaurant_name}}! Are you calling to place an order or make a reservation?',
+    with_reservations_and_specials:
+      "Hi, thanks for calling {{restaurant_name}}! Today's specials are {{specials_summary}}. Are you calling to place an order or make a reservation?",
     order_only:
       'Hi, thanks for calling {{restaurant_name}}! What can I get started for you today?',
     order_only_with_specials:
@@ -55,12 +68,16 @@ export const DEFAULT_GREETINGS: Record<
   polished: {
     with_reservations:
       'Thank you for calling {{restaurant_name}}. Are you calling to place an order or to book a reservation?',
+    with_reservations_and_specials:
+      "Thank you for calling {{restaurant_name}}. Today's specials: {{specials_summary}}. Are you calling to place an order or to book a reservation?",
     order_only: 'Thank you for calling {{restaurant_name}}. How may I help you?',
     order_only_with_specials:
       'Thank you for calling {{restaurant_name}}. We have specials today: {{specials_summary}}. How may I help you?',
   },
   fast_efficient: {
     with_reservations: '{{restaurant_name}} — order or reservation?',
+    with_reservations_and_specials:
+      "{{restaurant_name}} — specials today are {{specials_summary}}. Order or reservation?",
     order_only: '{{restaurant_name}} — what would you like to order?',
     order_only_with_specials:
       "{{restaurant_name}} — specials today are {{specials_summary}}. What'll it be?",
@@ -624,24 +641,34 @@ export function renderGreeting(
   restaurantName: string,
   customOverride: string | null | undefined,
   specialsSummary?: string | null,
+  /**
+   * #137 — when true, the with-reservations greeting variant
+   * includes the specials line (assuming any specials exist).
+   * Default false preserves the pre-#137 behavior: specials only
+   * appear on the order-only greeting variant. Operators opt in
+   * via Settings → Specials in opening greeting.
+   */
+  announceSpecialsInGreeting?: boolean,
 ): string {
   // `||` (not `??`) so whitespace-only overrides fall back to the
   // default — `'   '.trim()` is `''` which is truthy under `??` and
   // would otherwise render an empty greeting.
   //
-  // Greeting selection (#184):
+  // Greeting selection precedence:
   // - operator override → use override (highest priority; specials
   //   not auto-injected since the override copy is hand-authored)
-  // - reservations enabled → use with_reservations (no specials
-  //   variant; mentioning specials before "order or reserve?" pre-
-  //   frames the call)
-  // - specials present → order_only_with_specials
+  // - reservations enabled + opt-in toggle + specials present →
+  //   with_reservations_and_specials (#137)
+  // - reservations enabled (no opt-in OR no specials) → with_reservations
+  // - specials present on the order-only path → order_only_with_specials
   // - default → order_only
   const presets = DEFAULT_GREETINGS[tone];
   const template =
     customOverride?.trim() ||
     (reservationsEnabled
-      ? presets.with_reservations
+      ? announceSpecialsInGreeting && specialsSummary
+        ? presets.with_reservations_and_specials
+        : presets.with_reservations
       : specialsSummary
         ? presets.order_only_with_specials
         : presets.order_only);

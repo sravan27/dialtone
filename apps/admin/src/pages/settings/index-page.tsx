@@ -1,0 +1,496 @@
+/**
+ * Settings index page (#137). Surfaces operator-level toggles that
+ * have no other home AND links out to the dedicated settings sub-
+ * pages. Fields exposed here today (all already DB columns; this PR
+ * is the first UI):
+ *
+ *   - announce_specials_in_greeting (boolean, new in 0032)
+ *   - voice_agent_tone (warm_casual / polished / fast_efficient)
+ *   - voice_agent_name (optional spoken name)
+ *   - voice_id (optional ElevenLabs voice ID override)
+ *   - tagline (optional ≤120-char marketing line)
+ *
+ * Save is per-row with optimistic feedback. Operators wanting more
+ * structured editing surfaces (branding, custom greetings) get
+ * dedicated sub-pages in follow-ups.
+ */
+
+import { useEffect, useState } from 'react';
+import { NavLink } from 'react-router-dom';
+import type { Database } from '@dialtone/shared';
+import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../lib/auth-context';
+import { Button } from '../../components/ui/button';
+import { Input, Label, FieldError, Textarea } from '../../components/ui/input';
+import type { ToneName } from '@dialtone/shared/voice/types';
+
+type RestaurantUpdate = Database['public']['Tables']['restaurants']['Update'];
+
+type SaveState =
+  | { kind: 'idle' }
+  | { kind: 'saving' }
+  | { kind: 'saved' }
+  | { kind: 'error'; message: string };
+
+const TONE_OPTIONS: ReadonlyArray<{ value: ToneName; label: string; helper: string }> = [
+  {
+    value: 'warm_casual',
+    label: 'Warm + casual',
+    helper:
+      'Friendly neighborhood-restaurant energy. Contractions, light warmth, "sounds great". Default.',
+  },
+  {
+    value: 'polished',
+    label: 'Polished',
+    helper:
+      'Maître d\' formality. Complete sentences, precise language, gracious but efficient.',
+  },
+  {
+    value: 'fast_efficient',
+    label: 'Fast + efficient',
+    helper:
+      'Counter-rush energy. Short sentences, "got it, what else?" pace.',
+  },
+];
+
+const SUB_PAGE_CARDS: ReadonlyArray<{ to: string; title: string; description: string }> = [
+  {
+    to: '/settings/payments',
+    title: 'Payments',
+    description:
+      'Stripe Connect, SMS sender DID, callback SLA. Money + customer-facing notifications.',
+  },
+  {
+    to: '/settings/tables',
+    title: 'Tables',
+    description:
+      'Dining-room layout that backs reservation availability checks. Capacity per table, seating tags.',
+  },
+  {
+    to: '/settings/reservations',
+    title: 'Reservation rules',
+    description:
+      'Max party size, lead-time minimums, advance-booking window, default duration.',
+  },
+  {
+    to: '/settings/knowledge',
+    title: 'Knowledge base',
+    description:
+      'FAQ-style content the agent looks up when callers ask non-menu questions. Reindex after edits.',
+  },
+  {
+    to: '/settings/alcohol',
+    title: 'Alcohol',
+    description:
+      'Master gate for alcohol items. When off, the agent literally cannot offer them.',
+  },
+];
+
+export function SettingsIndexPage() {
+  const { restaurant } = useAuth();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Specials toggle
+  const [announceSpecials, setAnnounceSpecials] = useState(false);
+  const [announceSpecialsInitial, setAnnounceSpecialsInitial] = useState(false);
+  const [specialsSave, setSpecialsSave] = useState<SaveState>({ kind: 'idle' });
+
+  // Voice agent tone
+  const [tone, setTone] = useState<ToneName>('warm_casual');
+  const [toneInitial, setToneInitial] = useState<ToneName>('warm_casual');
+  const [toneSave, setToneSave] = useState<SaveState>({ kind: 'idle' });
+
+  // Voice agent name
+  const [agentName, setAgentName] = useState<string>('');
+  const [agentNameInitial, setAgentNameInitial] = useState<string>('');
+  const [agentNameSave, setAgentNameSave] = useState<SaveState>({ kind: 'idle' });
+
+  // Voice ID
+  const [voiceId, setVoiceId] = useState<string>('');
+  const [voiceIdInitial, setVoiceIdInitial] = useState<string>('');
+  const [voiceIdSave, setVoiceIdSave] = useState<SaveState>({ kind: 'idle' });
+
+  // Tagline
+  const [tagline, setTagline] = useState<string>('');
+  const [taglineInitial, setTaglineInitial] = useState<string>('');
+  const [taglineSave, setTaglineSave] = useState<SaveState>({ kind: 'idle' });
+  const taglineLength = tagline.length;
+  const taglineTooLong = taglineLength > 120;
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load(): Promise<void> {
+      if (!restaurant) return;
+      const { data, error } = await supabase
+        .from('restaurants')
+        .select('announce_specials_in_greeting, voice_agent_tone, voice_agent_name, voice_id, tagline')
+        .eq('id', restaurant.id)
+        .single();
+      if (cancelled) return;
+
+      if (error || !data) {
+        setLoadError(error?.message ?? 'Settings not found for this restaurant.');
+        setLoading(false);
+        return;
+      }
+
+      setAnnounceSpecialsInitial(data.announce_specials_in_greeting);
+      setAnnounceSpecials(data.announce_specials_in_greeting);
+
+      const initialTone = (data.voice_agent_tone ?? 'warm_casual') as ToneName;
+      setToneInitial(initialTone);
+      setTone(initialTone);
+
+      const initialAgentName = data.voice_agent_name ?? '';
+      setAgentNameInitial(initialAgentName);
+      setAgentName(initialAgentName);
+
+      const initialVoiceId = data.voice_id ?? '';
+      setVoiceIdInitial(initialVoiceId);
+      setVoiceId(initialVoiceId);
+
+      const initialTagline = data.tagline ?? '';
+      setTaglineInitial(initialTagline);
+      setTagline(initialTagline);
+
+      setLoading(false);
+    }
+    void load();
+    return (): void => {
+      cancelled = true;
+    };
+  }, [restaurant]);
+
+  // Generic save helper would lose Supabase's per-column type safety,
+  // so each save handler keeps its own typed update call. Slight
+  // boilerplate, but the update payload type-checks against the
+  // generated schema (catches column-name typos at compile time).
+  async function applyUpdate(
+    update: RestaurantUpdate,
+    onSavedCommit: () => void,
+    setSave: (s: SaveState) => void,
+  ): Promise<void> {
+    if (!restaurant) return;
+    setSave({ kind: 'saving' });
+    const { error } = await supabase
+      .from('restaurants')
+      .update(update)
+      .eq('id', restaurant.id);
+    if (error) {
+      setSave({ kind: 'error', message: error.message });
+      return;
+    }
+    onSavedCommit();
+    setSave({ kind: 'saved' });
+  }
+
+  const saveSpecials = (): Promise<void> =>
+    applyUpdate(
+      { announce_specials_in_greeting: announceSpecials },
+      () => setAnnounceSpecialsInitial(announceSpecials),
+      setSpecialsSave,
+    );
+
+  const saveTone = (): Promise<void> =>
+    applyUpdate({ voice_agent_tone: tone }, () => setToneInitial(tone), setToneSave);
+
+  const saveAgentName = (): Promise<void> => {
+    const trimmed = agentName.trim();
+    return applyUpdate(
+      { voice_agent_name: trimmed === '' ? null : trimmed },
+      () => {
+        setAgentName(trimmed);
+        setAgentNameInitial(trimmed);
+      },
+      setAgentNameSave,
+    );
+  };
+
+  const saveVoiceId = (): Promise<void> => {
+    const trimmed = voiceId.trim();
+    return applyUpdate(
+      { voice_id: trimmed === '' ? null : trimmed },
+      () => {
+        setVoiceId(trimmed);
+        setVoiceIdInitial(trimmed);
+      },
+      setVoiceIdSave,
+    );
+  };
+
+  const saveTagline = (): Promise<void> => {
+    const trimmed = tagline.trim();
+    return applyUpdate(
+      { tagline: trimmed === '' ? null : trimmed },
+      () => {
+        setTagline(trimmed);
+        setTaglineInitial(trimmed);
+      },
+      setTaglineSave,
+    );
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl p-8 space-y-6">
+      <header className="space-y-1">
+        <h1 className="text-xl font-semibold text-stone-100">Settings</h1>
+        <p className="text-sm text-stone-400">
+          Restaurant-level options for the voice agent and customer-facing surfaces. Some
+          settings have dedicated pages — see the cards below.
+        </p>
+      </header>
+
+      {loading ? (
+        <section className="rounded-xl border border-white/10 bg-white/5 p-6">
+          <p className="text-sm text-stone-500">Loading…</p>
+        </section>
+      ) : loadError ? (
+        <section className="rounded-xl border border-red-500/40 bg-red-500/10 p-6">
+          <p className="text-sm font-semibold text-red-300">Couldn't load settings</p>
+          <p className="mt-1 text-xs text-red-200/80">{loadError}</p>
+        </section>
+      ) : (
+        <>
+          {/* Specials in opening greeting (#137 / #245) */}
+          <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-200">Specials in opening greeting</h2>
+              <p className="text-xs text-stone-500">
+                When on, the agent announces today's specials in the opening line even
+                when reservations are enabled. When off (default), specials only appear
+                on the order-only greeting — the historical behavior, which avoids
+                pre-framing the call as an order before the reservations question.
+              </p>
+            </div>
+            <label className="flex items-center gap-3 text-sm text-stone-300">
+              <input
+                type="checkbox"
+                checked={announceSpecials}
+                onChange={(e) => {
+                  setAnnounceSpecials(e.target.checked);
+                  setSpecialsSave({ kind: 'idle' });
+                }}
+                className="h-4 w-4 accent-emerald-500"
+              />
+              Announce specials in the opening greeting
+            </label>
+            <div className="flex items-center gap-3">
+              <Button
+                type="button"
+                size="sm"
+                disabled={announceSpecials === announceSpecialsInitial || specialsSave.kind === 'saving'}
+                loading={specialsSave.kind === 'saving'}
+                onClick={() => void saveSpecials()}
+              >
+                Save
+              </Button>
+              {specialsSave.kind === 'saved' && (
+                <span className="text-xs text-emerald-400">Saved.</span>
+              )}
+              {specialsSave.kind === 'error' && (
+                <FieldError message={specialsSave.message} />
+              )}
+            </div>
+          </section>
+
+          {/* Voice agent tone */}
+          <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-200">Voice agent tone</h2>
+              <p className="text-xs text-stone-500">
+                Drives the agent's spoken style across every call — greeting,
+                modifier reads, cart confirmation, goodbye. Pick one.
+              </p>
+            </div>
+            <div className="space-y-2">
+              {TONE_OPTIONS.map((opt) => (
+                <label
+                  key={opt.value}
+                  className="flex items-start gap-3 rounded-lg border border-white/5 bg-stone-900 p-3 text-sm text-stone-300 cursor-pointer hover:bg-white/5"
+                >
+                  <input
+                    type="radio"
+                    name="voice-tone"
+                    value={opt.value}
+                    checked={tone === opt.value}
+                    onChange={() => {
+                      setTone(opt.value);
+                      setToneSave({ kind: 'idle' });
+                    }}
+                    className="mt-0.5 h-4 w-4 accent-emerald-500"
+                  />
+                  <div className="space-y-0.5">
+                    <p className="font-medium text-stone-100">{opt.label}</p>
+                    <p className="text-xs text-stone-500">{opt.helper}</p>
+                  </div>
+                </label>
+              ))}
+            </div>
+            <div className="flex items-center gap-3">
+              <Button
+                type="button"
+                size="sm"
+                disabled={tone === toneInitial || toneSave.kind === 'saving'}
+                loading={toneSave.kind === 'saving'}
+                onClick={() => void saveTone()}
+              >
+                Save
+              </Button>
+              {toneSave.kind === 'saved' && (
+                <span className="text-xs text-emerald-400">Saved.</span>
+              )}
+              {toneSave.kind === 'error' && <FieldError message={toneSave.message} />}
+            </div>
+          </section>
+
+          {/* Voice agent name */}
+          <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-200">Voice agent name</h2>
+              <p className="text-xs text-stone-500">
+                Optional. When set, the agent answers "What's your name?" with this name.
+                Use a phonetic respelling (e.g. <span className="font-mono">My-tay</span> for
+                Maite) if your TTS pronounces an unusual name wrong.
+              </p>
+            </div>
+            <div className="flex items-start gap-2">
+              <div className="flex-1 space-y-1">
+                <Label htmlFor="agent-name" className="sr-only">Voice agent name</Label>
+                <Input
+                  id="agent-name"
+                  value={agentName}
+                  onChange={(e) => {
+                    setAgentName(e.target.value);
+                    setAgentNameSave({ kind: 'idle' });
+                  }}
+                  placeholder="Leave blank for no name"
+                />
+                {agentNameSave.kind === 'saved' && (
+                  <p className="text-xs text-emerald-400">Saved.</p>
+                )}
+                {agentNameSave.kind === 'error' && (
+                  <FieldError message={agentNameSave.message} />
+                )}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={agentName === agentNameInitial || agentNameSave.kind === 'saving'}
+                loading={agentNameSave.kind === 'saving'}
+                onClick={() => void saveAgentName()}
+              >
+                Save
+              </Button>
+            </div>
+          </section>
+
+          {/* Voice ID */}
+          <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-200">Voice ID (ElevenLabs)</h2>
+              <p className="text-xs text-stone-500">
+                Optional override of the default voice. Paste an ElevenLabs voice ID.
+                The Vapi assistant must have your ElevenLabs API key wired for custom
+                voice IDs to resolve (see Vapi → Provider Keys).
+              </p>
+            </div>
+            <div className="flex items-start gap-2">
+              <div className="flex-1 space-y-1">
+                <Label htmlFor="voice-id" className="sr-only">Voice ID</Label>
+                <Input
+                  id="voice-id"
+                  value={voiceId}
+                  onChange={(e) => {
+                    setVoiceId(e.target.value);
+                    setVoiceIdSave({ kind: 'idle' });
+                  }}
+                  placeholder="Leave blank to use the default"
+                  className="font-mono"
+                />
+                {voiceIdSave.kind === 'saved' && (
+                  <p className="text-xs text-emerald-400">Saved.</p>
+                )}
+                {voiceIdSave.kind === 'error' && (
+                  <FieldError message={voiceIdSave.message} />
+                )}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={voiceId === voiceIdInitial || voiceIdSave.kind === 'saving'}
+                loading={voiceIdSave.kind === 'saving'}
+                onClick={() => void saveVoiceId()}
+              >
+                Save
+              </Button>
+            </div>
+          </section>
+
+          {/* Tagline */}
+          <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-200">Tagline</h2>
+              <p className="text-xs text-stone-500">
+                Optional short marketing line (up to 120 characters). Used on the
+                customer-facing post-payment pages and reserved for SMS signatures
+                in a follow-up.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Textarea
+                rows={2}
+                value={tagline}
+                onChange={(e) => {
+                  setTagline(e.target.value);
+                  setTaglineSave({ kind: 'idle' });
+                }}
+                placeholder="Memphis morning to midnight"
+                aria-invalid={taglineTooLong}
+              />
+              <p className={taglineTooLong ? 'text-xs text-red-400' : 'text-xs text-stone-500'}>
+                {taglineLength}/120
+              </p>
+              {taglineSave.kind === 'saved' && (
+                <p className="text-xs text-emerald-400">Saved.</p>
+              )}
+              {taglineSave.kind === 'error' && (
+                <FieldError message={taglineSave.message} />
+              )}
+              <div className="flex items-center gap-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={tagline === taglineInitial || taglineTooLong || taglineSave.kind === 'saving'}
+                  loading={taglineSave.kind === 'saving'}
+                  onClick={() => void saveTagline()}
+                >
+                  Save
+                </Button>
+              </div>
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* Sub-page hub */}
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold uppercase tracking-widest text-stone-500">
+          More settings
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {SUB_PAGE_CARDS.map((card) => (
+            <NavLink
+              key={card.to}
+              to={card.to}
+              className="rounded-xl border border-white/10 bg-white/5 p-4 transition-colors hover:bg-white/10"
+            >
+              <p className="text-sm font-semibold text-stone-100">{card.title}</p>
+              <p className="mt-1 text-xs text-stone-500">{card.description}</p>
+            </NavLink>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

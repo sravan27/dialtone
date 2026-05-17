@@ -14,6 +14,12 @@ interface NavItem {
 
 interface NavSection {
   heading?: string;
+  /**
+   * #137 — when set, the section heading renders as a NavLink to
+   * this route (matches active-state styling with the rest of the
+   * sidebar). When omitted, the heading is non-clickable plain text.
+   */
+  headingTo?: string;
   items: NavItem[];
 }
 
@@ -75,6 +81,7 @@ export function AppLayout() {
       ? [
           {
             heading: 'Settings',
+            headingTo: '/settings',
             items: [
               { to: '/settings/payments', label: 'Payments' },
               { to: '/settings/tables', label: 'Tables' },
@@ -120,16 +127,35 @@ export function AppLayout() {
         <nav className="flex-1 space-y-3 px-2 py-3">
           {navSections.map((section, idx) => (
             <div key={section.heading ?? idx} className="space-y-0.5">
-              {section.heading && (
-                // Visual-only nav entry until #137 wires a real index page.
-                // Mirrors the inactive NavLink styling below so it looks like
-                // a sibling link rather than a chip/section caption — needed
-                // for marketing screenshots. Drop this and restore a chip
-                // style if #137 lands a real /settings route as a NavLink.
+              {section.heading && section.headingTo ? (
+                // #137 — heading routes to a real index page. Same
+                // active-state styling as the sub-link NavLinks below
+                // (no `end` prop on purpose: NavLink should match BOTH
+                // exactly `/settings` AND descendant routes like
+                // `/settings/payments` so the heading stays highlighted
+                // while a sub-page is active).
+                <NavLink
+                  key={section.headingTo}
+                  to={section.headingTo}
+                  className={({ isActive }) =>
+                    cn(
+                      'flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                      !isActive && 'text-stone-400 hover:bg-white/5 hover:text-stone-100',
+                    )
+                  }
+                  style={({ isActive }) =>
+                    isActive
+                      ? { backgroundColor: hexToRgba(primary, 0.15), color: primary }
+                      : undefined
+                  }
+                >
+                  {section.heading}
+                </NavLink>
+              ) : section.heading ? (
                 <p className="flex items-center rounded-lg px-3 py-2 text-sm font-medium text-stone-400">
                   {section.heading}
                 </p>
-              )}
+              ) : null}
               {section.items.map(({ to, label }) => (
                 <NavLink
                   key={to}

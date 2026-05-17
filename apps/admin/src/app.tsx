@@ -11,6 +11,7 @@ import { NewOrderPage } from './pages/orders/new-order-page';
 import { OrderResultPage } from './pages/orders/order-result-page';
 import { PaymentPage } from './pages/payment/payment-page';
 import { PaymentsSettingsPage } from './pages/settings/payments-page';
+import { SettingsIndexPage } from './pages/settings/index-page';
 import { TablesPage } from './pages/settings/tables-page';
 import { ReservationRulesPage } from './pages/settings/reservation-rules-page';
 import { KnowledgePage } from './pages/settings/knowledge-page';
@@ -125,6 +126,14 @@ function AppRoutes() {
         <Route path="/orders" element={<OrdersPage />} />
         <Route path="/orders/new" element={<NewOrderPage />} />
         <Route path="/reservations" element={<ReservationsPage />} />
+        <Route
+          path="/settings"
+          element={
+            <ManagerRoute>
+              <SettingsIndexPage />
+            </ManagerRoute>
+          }
+        />
         <Route
           path="/settings/payments"
           element={
