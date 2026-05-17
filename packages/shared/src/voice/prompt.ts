@@ -39,7 +39,7 @@ export const DEFAULT_GREETINGS: Record<
      * NOT a combined variant: mentioning specials before "order or
      * reserve?" pre-frames the call as an order, which is wrong for
      * callers who actually want to book a table. They can still hear
-     * specials by asking; the agent calls `get_menu({category: "Today's Special"})`.
+     * specials by asking; the agent calls `get_menu({category: "Today's Specials"})`.
      */
     order_only_with_specials: string;
   }

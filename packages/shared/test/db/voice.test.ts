@@ -398,9 +398,9 @@ describe('vapi_call_start', () => {
     });
   });
 
-  describe("Today's Special announcement (#184)", () => {
+  describe("Today's Specials announcement (#184)", () => {
     // Specials live in a conventional menu category named "Today's
-    // Special" (case-insensitive). The voice agent surfaces them in
+    // Specials" (case-insensitive). The voice agent surfaces them in
     // the opening turn ONLY when reservations are disabled — when
     // reservations are enabled, mentioning specials before "order or
     // reserve?" pre-frames the call.
@@ -408,7 +408,7 @@ describe('vapi_call_start', () => {
     // Sui's seed has reservations_enabled=true, so the open-state
     // greeting won't include specials by default. To test the path,
     // we temporarily flip Sui's reservations_enabled=false AND seed
-    // a Today's Special category. Restored in afterEach.
+    // a Today's Specials category. Restored in afterEach.
     let categoryId: string | null = null;
     let originalReservationsEnabled: boolean | null = null;
 
@@ -446,7 +446,7 @@ describe('vapi_call_start', () => {
         .from('menu_categories')
         .insert({
           restaurant_id: SUIS_SUSHI_ID,
-          name: "Today's Special",
+          name: "Today's Specials",
           sort_order: 99,
           is_active: true,
         })

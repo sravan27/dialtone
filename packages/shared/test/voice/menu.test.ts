@@ -253,12 +253,12 @@ describe('formatSpecialsSummary (#184)', () => {
   });
 
   it('matches the convention category name case-insensitively', () => {
-    const menu = withSpecials([{ name: 'Spicy Tuna Roll', price_cents: 1199 }], "today's special");
+    const menu = withSpecials([{ name: 'Spicy Tuna Roll', price_cents: 1199 }], "today's specials");
     expect(formatSpecialsSummary(menu)).toContain('Spicy Tuna Roll');
   });
 
   it('also matches lowercase and trimmed variants', () => {
-    const menu = withSpecials([{ name: 'Edamame', price_cents: 599 }], "  TODAY'S SPECIAL  ");
+    const menu = withSpecials([{ name: 'Edamame', price_cents: 599 }], "  TODAY'S SPECIALS  ");
     expect(formatSpecialsSummary(menu)).toContain('Edamame');
   });
 

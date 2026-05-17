@@ -243,7 +243,7 @@ export function filterMenuByCategory(menu: Menu, categoryName: string | undefine
  * each day. Detection is server-side; the agent surfaces the
  * resulting list in the opening turn.
  */
-export const SPECIALS_CATEGORY_NAME = "Today's Special";
+export const SPECIALS_CATEGORY_NAME = "Today's Specials";
 
 const MAX_SPOKEN_SPECIALS = 3;
 
