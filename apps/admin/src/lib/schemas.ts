@@ -218,7 +218,12 @@ export const ManualOrderSchema = z.object({
   // are enforced by the Edge Function via the shared serve-window
   // helper — client schema only validates shape.
   target_serve_time: z.string().optional(),
-  table_number: z.string().min(1).max(40).optional(),
+  // #220 — empty string is the natural RHF default for an untouched
+  // input; treating it as a violation made the field effectively
+  // required despite the label saying OPTIONAL. Drop the .min(1) so
+  // "" passes the schema, and let the submit handler coerce empty →
+  // undefined before POSTing.
+  table_number: z.string().max(40).optional(),
   items: z.array(ManualOrderItemSchema).min(1, 'Add at least one item'),
 });
 

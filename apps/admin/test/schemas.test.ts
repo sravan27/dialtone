@@ -377,6 +377,31 @@ describe('ManualOrderSchema', () => {
     if (result.success) expect(result.data.payment_method).toBe('cash');
   });
 
+  // #220 — table_number must actually be optional. RHF defaults
+  // untouched text inputs to '', so the .min(1) the schema previously
+  // had made an "optional" field reject empty submissions.
+  it('accepts an empty table_number (#220 — truly optional)', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      table_number: '',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts a populated table_number', () => {
+    const result = ManualOrderSchema.safeParse({
+      customer_phone: '+14155551234',
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      table_number: '12',
+      items: [baseItem],
+    });
+    expect(result.success).toBe(true);
+  });
+
   it('accepts payment_method card explicitly', () => {
     const result = ManualOrderSchema.safeParse({
       customer_phone: '+14155551234',

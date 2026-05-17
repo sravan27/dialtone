@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   centsToSpokenDollars,
   formatPhoneForSpeech,
+  formatPhoneForVerbatimSpeech,
   joinSpoken,
   numberToWords,
 } from '../../src/voice/numbers';
@@ -88,5 +89,45 @@ describe('formatPhoneForSpeech', () => {
   });
   it('falls back to plain digits when input is non-standard', () => {
     expect(formatPhoneForSpeech('555-1212')).toBe('5551212');
+  });
+});
+
+describe('formatPhoneForVerbatimSpeech (#227 callback goodbye)', () => {
+  // Live transcript regression: end_call's system-spoken goodbye
+  // (no LLM in between) read "1143" as "eleven forty-three" when
+  // handed "629, 250, 1143" by formatPhoneForSpeech. The verbatim
+  // variant spells each digit so TTS reads them one-by-one.
+  it('spells out a US E.164 number with country code', () => {
+    expect(formatPhoneForVerbatimSpeech('+19015551234')).toBe(
+      'nine zero one, five five five, one two three four',
+    );
+  });
+
+  it('spells out a bare 10-digit US number', () => {
+    expect(formatPhoneForVerbatimSpeech('9015551234')).toBe(
+      'nine zero one, five five five, one two three four',
+    );
+  });
+
+  it('eliminates the "eleven forty-three" TTS misread on the line-number group', () => {
+    // The exact failure mode from the live transcript: +16292501143
+    // read as "629 250 11 43" by TTS via the bare digit form. Verbatim
+    // form forces digit-by-digit reading.
+    const result = formatPhoneForVerbatimSpeech('+16292501143');
+    expect(result).toBe('six two nine, two five zero, one one four three');
+    // Negative-control: no 2-digit number words like "eleven" or
+    // "forty-three" can slip through.
+    expect(result).not.toContain('eleven');
+    expect(result).not.toContain('forty');
+  });
+
+  it('returns "" for empty input', () => {
+    expect(formatPhoneForVerbatimSpeech('')).toBe('');
+  });
+
+  it('falls back to digit-by-digit on non-10/11-digit input', () => {
+    expect(formatPhoneForVerbatimSpeech('+447911123456')).toBe(
+      'four four seven nine one one one two three four five six',
+    );
   });
 });

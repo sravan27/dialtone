@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   SPECIALS_CATEGORY_NAME,
+  buildMenuSchedule,
   filterMenuByCategory,
   formatSpecialsSummary,
   isCategoryServingNow,
@@ -532,5 +533,107 @@ describe('normalizeMenu serving-hours gate (#211)', () => {
     // current behavior — no surprise gating.
     const menu = normalizeMenu(rawWithServingHours({ start: '08:00', end: '11:00' }));
     expect(menu.categories.map((c) => c.name).sort()).toEqual(['Always', 'Brunch']);
+  });
+});
+
+describe('buildMenuSchedule (#214)', () => {
+  const tz = 'America/Chicago';
+  // 2026-05-16 17:00 UTC = 12:00 PM CDT — noon Chicago.
+  const noonChicago = new Date('2026-05-16T17:00:00Z');
+
+  it('returns null when no categories have serving windows', () => {
+    expect(
+      buildMenuSchedule(
+        [
+          { name: 'Always', serving_start_time: null, serving_end_time: null },
+          { name: 'Also', serving_start_time: null, serving_end_time: null },
+        ],
+        noonChicago,
+        tz,
+      ),
+    ).toBeNull();
+  });
+
+  it('bucketizes currently-serving vs upcoming vs already-passed for noon Chicago', () => {
+    const schedule = buildMenuSchedule(
+      [
+        { name: 'Brunch', serving_start_time: '08:00', serving_end_time: '13:00' },
+        { name: 'Dinner', serving_start_time: '17:00', serving_end_time: '22:00' },
+        { name: 'Late Night', serving_start_time: '22:00', serving_end_time: '02:00' },
+        // Already passed today (8 AM – 11 AM), should NOT appear in
+        // currently_serving or upcoming_today — only tomorrow.
+        { name: 'Early Coffee', serving_start_time: '08:00', serving_end_time: '11:00' },
+      ],
+      noonChicago,
+      tz,
+    );
+    expect(schedule).not.toBeNull();
+    expect(schedule!.currently_serving).toBe('Brunch (8 AM – 1 PM)');
+    expect(schedule!.upcoming_today).toBe('Dinner (5 PM – 10 PM), Late Night (10 PM – 2 AM)');
+    // tomorrow lists every windowed category — new day, all windows
+    // upcoming.
+    expect(schedule!.tomorrow).toContain('Brunch (8 AM – 1 PM)');
+    expect(schedule!.tomorrow).toContain('Dinner (5 PM – 10 PM)');
+    expect(schedule!.tomorrow).toContain('Early Coffee (8 AM – 11 AM)');
+  });
+
+  it('always-available categories are not surfaced in any bucket', () => {
+    const schedule = buildMenuSchedule(
+      [
+        { name: 'Brunch', serving_start_time: '08:00', serving_end_time: '13:00' },
+        { name: 'Drinks', serving_start_time: null, serving_end_time: null },
+        { name: 'Sides', serving_start_time: null, serving_end_time: null },
+      ],
+      noonChicago,
+      tz,
+    );
+    expect(schedule).not.toBeNull();
+    expect(schedule!.currently_serving).toBe('Brunch (8 AM – 1 PM)');
+    expect(schedule!.tomorrow).toBe('Brunch (8 AM – 1 PM)');
+    // Always-available categories never appear in the schedule view —
+    // they have no window to transition to/from.
+    expect(schedule!.tomorrow).not.toContain('Drinks');
+    expect(schedule!.tomorrow).not.toContain('Sides');
+  });
+
+  it('formats HH:MM with minutes when not on the hour', () => {
+    const schedule = buildMenuSchedule(
+      [{ name: 'Half-Brunch', serving_start_time: '08:30', serving_end_time: '12:45' }],
+      noonChicago,
+      tz,
+    );
+    expect(schedule!.currently_serving).toBe('Half-Brunch (8:30 AM – 12:45 PM)');
+  });
+
+  it('fails open when now or tz is undefined (puts all windows in tomorrow)', () => {
+    // Defensive: callers that haven't wired tz get the schedule
+    // labels at least, just not bucketed correctly.
+    const schedule = buildMenuSchedule(
+      [{ name: 'Brunch', serving_start_time: '08:00', serving_end_time: '13:00' }],
+      undefined,
+      tz,
+    );
+    expect(schedule).not.toBeNull();
+    expect(schedule!.currently_serving).toBe('');
+    expect(schedule!.upcoming_today).toBe('');
+    expect(schedule!.tomorrow).toBe('Brunch (8 AM – 1 PM)');
+  });
+
+  it('honors tz — same instant under UTC vs Chicago bucketizes differently', () => {
+    // 17:00 UTC is "5 PM" in UTC and "12 PM" in Chicago. A 16:00-18:00
+    // window is currently serving under UTC but upcoming under Chicago.
+    const utc = buildMenuSchedule(
+      [{ name: 'Late', serving_start_time: '16:00', serving_end_time: '18:00' }],
+      noonChicago,
+      'UTC',
+    );
+    expect(utc!.currently_serving).toBe('Late (4 PM – 6 PM)');
+    const chi = buildMenuSchedule(
+      [{ name: 'Late', serving_start_time: '16:00', serving_end_time: '18:00' }],
+      noonChicago,
+      'America/Chicago',
+    );
+    expect(chi!.currently_serving).toBe('');
+    expect(chi!.upcoming_today).toBe('Late (4 PM – 6 PM)');
   });
 });

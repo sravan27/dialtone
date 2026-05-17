@@ -16,6 +16,7 @@ import {
   localDayOfWeek,
 } from '../../../packages/shared/src/voice/hours.ts';
 import {
+  buildMenuSchedule,
   formatSpecialsSummary,
   menuSummary,
   normalizeMenu,
@@ -281,5 +282,10 @@ export async function buildPromptContext(
     next_opening_label,
     voice_agent_closed_greeting: restaurant.voice_agent_closed_greeting,
     specials_summary: formatSpecialsSummary(menu),
+    // #214 — schedule awareness for transition questions ("do you serve
+    // brunch?" outside brunch hours). Null when no category has a
+    // serving window configured, so the prompt's schedule block is
+    // elided for restaurants that don't use per-category hours.
+    menu_schedule: buildMenuSchedule(categoriesRes.data, now, tz),
   };
 }

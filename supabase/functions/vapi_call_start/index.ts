@@ -33,6 +33,7 @@ import {
   formatHoursToday,
   localDayOfWeek,
 } from '../../../packages/shared/src/voice/hours.ts';
+import { formatPhoneForVerbatimSpeech } from '../../../packages/shared/src/voice/numbers.ts';
 
 interface VapiToolCall {
   id?: string;
@@ -371,6 +372,12 @@ async function resolveGoodbyeContent(
   let nextOpeningLabel: string | null = null;
   let restaurantTz = 'America/Chicago';
   let closedOverride: string | null = null;
+  // #227 callback goodbye fields. Populated only when reason is
+  // 'callback_requested'; left null otherwise so the default case
+  // doesn't accidentally render a callback line.
+  let callbackName: string | null = null;
+  let callbackPhone: string | null = null;
+  let callbackSla: number | null = null;
   try {
     const client = serviceClient();
     const state = await loadCallState(client, callId);
@@ -399,6 +406,34 @@ async function resolveGoodbyeContent(
         r.voice_agent_closed_greeting.trim().length > 0
       ) {
         closedOverride = r.voice_agent_closed_greeting.trim();
+      }
+      // For callback hangups (#227), pull the just-persisted
+      // callback_requests row so the system-spoken goodbye can read
+      // back name + phone + SLA. Same pattern as the closed-state
+      // goodbye: agent invokes the tool then end_call, the system
+      // delivers the readback so the LLM doesn't have to (avoids the
+      // "agent skipped reading spoken_commitment" failure mode).
+      if (reason === 'callback_requested') {
+        const { data: voiceCall } = await client
+          .from('voice_calls')
+          .select('id')
+          .eq('vapi_call_id', callId)
+          .maybeSingle();
+        if (voiceCall?.id) {
+          const { data: cb } = await client
+            .from('callback_requests')
+            .select('customer_name, customer_phone, sla_minutes')
+            .eq('voice_call_id', voiceCall.id)
+            .is('resolved_at', null)
+            .order('requested_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (cb) {
+            callbackName = cb.customer_name ?? null;
+            callbackPhone = cb.customer_phone ?? null;
+            callbackSla = cb.sla_minutes ?? null;
+          }
+        }
       }
       // For closed-state hangups, pull hours so the goodbye can carry
       // today's hours + the next opening label. Only fetched when the
@@ -432,6 +467,32 @@ async function resolveGoodbyeContent(
       return `${restaurantName} thanks you for your order. Goodbye.`;
     case 'reservation_placed':
       return `${restaurantName} thanks you. We'll see you then. Goodbye.`;
+    case 'callback_requested': {
+      // #227 — system speaks the callback commitment so the agent
+      // doesn't have to read back spoken_commitment (which it was
+      // skipping on live calls, leaving the caller with a generic
+      // "thanks, goodbye" and no signal a callback was committed).
+      // Best-effort: if any field is missing (callback row lookup
+      // failed, or migration not yet applied) fall back to a
+      // generic-but-honest line. Per [[agent-naturalness-paramount]],
+      // the salutation + spoken phone read-back are the load-bearing
+      // bits — without name we still want to commit to the SLA.
+      // formatPhoneForVerbatimSpeech, not formatPhoneForSpeech, because
+      // this string is handed DIRECTLY to TTS (system-spoken goodbye)
+      // — there's no LLM in between to mediate digit reading. The
+      // verbatim form spells each digit ("six two nine, two five zero,
+      // one one four three") so TTS doesn't read "1143" as "eleven
+      // forty-three". See numbers.ts for the rationale.
+      const spokenPhone = callbackPhone ? formatPhoneForVerbatimSpeech(callbackPhone) : null;
+      const namePrefix = callbackName ? `${callbackName}, ` : '';
+      if (spokenPhone && callbackSla !== null) {
+        return `${namePrefix}I have your phone number as ${spokenPhone}. Someone will follow up with you in ${callbackSla} minutes. Thank you for calling ${restaurantName}. Goodbye.`;
+      }
+      if (callbackSla !== null) {
+        return `${namePrefix}someone will follow up with you in ${callbackSla} minutes. Thank you for calling ${restaurantName}. Goodbye.`;
+      }
+      return `${namePrefix}someone will follow up with you shortly. Thank you for calling ${restaurantName}. Goodbye.`;
+    }
     case 'restaurant_closed':
       // #206 — closed-state goodbye. Precedence: operator override
       // (voice_agent_closed_greeting) > hours-aware default >
@@ -869,6 +930,8 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
                           ? 'vapi_cancel_reservation'
                           : name === 'lookup_knowledge'
                             ? 'vapi_lookup_knowledge'
+                          : name === 'request_callback'
+                            ? 'vapi_request_callback'
                             : null;
 
       const result = functionName

@@ -6,6 +6,7 @@ import { type Database, voice } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
 import { formatCents } from '../../lib/format';
+import { localDateTimeToRestaurantIso } from '../../lib/datetime';
 import { formatServingHoursWindow } from '../../lib/serving-hours';
 import {
   ManualOrderSchema,
@@ -389,7 +390,10 @@ export function NewOrderPage() {
                 <Input
                   id="pickup-time"
                   type="datetime-local"
-                  step={300}
+                  // step=60 (1-min granularity) — Chrome's datetime-local
+                  // picker silently breaks click-to-select on the calendar
+                  // grid when step != 60 (#220).
+                  step={60}
                   {...register('target_serve_time')}
                 />
                 <p className="text-xs text-stone-500">
@@ -615,51 +619,6 @@ export function NewOrderPage() {
  * case where the required badge alone (or the absence of it) is
  * enough.
  */
-/**
- * Convert an HTML5 `<input type="datetime-local">` value
- * ("YYYY-MM-DDTHH:MM") to an ISO 8601 string with the restaurant's
- * timezone offset (e.g. "2026-05-14T20:00:00-05:00"). The voice
- * agent passes the same shape via the prompt rule, so the Edge
- * Function's serve-window validator gets a consistent input
- * regardless of which order-creation path was used.
- *
- * Approach: treat the local string as wall-clock in the restaurant's
- * tz, format the same instant in UTC, compute the offset between
- * the two, and append it as `±HH:MM`. Avoids pulling in a date
- * library for what is essentially one-off offset extraction.
- */
-function localDateTimeToRestaurantIso(localDateTime: string, tz: string): string {
-  // Parse "YYYY-MM-DDTHH:MM" — pad seconds, treat as UTC for math.
-  const [datePart, timePart] = localDateTime.split('T');
-  const time = timePart && timePart.length === 5 ? `${timePart}:00` : timePart ?? '00:00:00';
-  const wallAsUtcMs = Date.parse(`${datePart}T${time}Z`);
-
-  // Format the same UTC instant in the restaurant's tz to find the
-  // wall-clock the user would see there. Difference between that and
-  // the wall-clock they typed gives the tz offset for that instant.
-  const fmt = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  });
-  const parts = Object.fromEntries(
-    fmt.formatToParts(new Date(wallAsUtcMs)).map((p) => [p.type, p.value]),
-  );
-  const tzWall = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
-  const tzWallAsUtcMs = Date.parse(`${tzWall}Z`);
-  const offsetMinutes = Math.round((wallAsUtcMs - tzWallAsUtcMs) / 60_000);
-  const sign = offsetMinutes >= 0 ? '+' : '-';
-  const absMin = Math.abs(offsetMinutes);
-  const hh = String(Math.floor(absMin / 60)).padStart(2, '0');
-  const mm = String(absMin % 60).padStart(2, '0');
-  return `${datePart}T${time}${sign}${hh}:${mm}`;
-}
-
 function boundsHint(g: ModifierGroup): string | null {
   if (g.max_selections === 1) return null;
   const { min_selections: min, max_selections: max } = g;

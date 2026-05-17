@@ -148,4 +148,35 @@ export interface PromptContext {
    * Capped at 3 items spoken with a "and a few more" overflow phrase.
    */
   specials_summary: string | null;
+  /**
+   * #214 — schedule awareness for menus that have per-category serving
+   * windows (#211). When set, the prompt instructs the agent to use
+   * these labels when answering transition questions ("do you serve
+   * brunch?" at 8 PM → agent quotes the brunch window).
+   *
+   * Null when no category on the restaurant has a serving window
+   * configured (the always-available default). When set, contains
+   * three pre-formatted spoken-friendly lists:
+   *
+   *   currently_serving: "Brunch (8 AM – 1 PM)"   — what's available now
+   *   upcoming_today:    "Dinner (5 PM – close)"  — opens later today
+   *   tomorrow:          "Brunch (8 AM – 1 PM)"   — first windows tomorrow
+   *
+   * Always-available categories are intentionally omitted — they have
+   * no schedule and the agent doesn't need to "transition" to them.
+   */
+  menu_schedule: MenuSchedule | null;
+}
+
+/**
+ * #214 — pre-rendered category schedule data the prompt template
+ * reads to answer transition questions. All three fields are spoken-
+ * friendly comma-separated lists (e.g. "Brunch (8 AM – 1 PM), Dinner
+ * (5 PM – close)"); empty string means no entries in that bucket
+ * (e.g. nothing currently serving, or no upcoming windows today).
+ */
+export interface MenuSchedule {
+  currently_serving: string;
+  upcoming_today: string;
+  tomorrow: string;
 }

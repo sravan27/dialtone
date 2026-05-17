@@ -65,9 +65,20 @@ export async function dispatchSms(
     .single();
   if (insertErr || !row) throw insertErr ?? new Error('sms_messages insert returned no row');
 
+  // NOTE (#218 regression hotfix 2026-05-16): the per-restaurant
+  // `sms_from_number` lookup that lived here in PR #219 was reverted
+  // because SMS delivery broke on staging after that release. The
+  // schema column + admin UI + integration tests stay in place so
+  // restoring the lookup is a one-edit fix once we identify the root
+  // cause (see follow-up issue). Until then, dispatch falls through
+  // to env-level TELNYX_FROM_NUMBER / TELNYX_MESSAGING_PROFILE_ID —
+  // same behavior as before #219.
   let outcome: SendSmsOutcome;
   try {
-    outcome = await telnyxSendSms({ to: input.to, body: input.body });
+    outcome = await telnyxSendSms({
+      to: input.to,
+      body: input.body,
+    });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await client

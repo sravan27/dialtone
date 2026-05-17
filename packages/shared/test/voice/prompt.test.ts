@@ -38,6 +38,7 @@ function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
     next_opening_label: null,
     voice_agent_closed_greeting: null,
     specials_summary: null,
+    menu_schedule: null,
     ...overrides,
   };
 }
@@ -95,6 +96,26 @@ describe('renderPrompt — branching sections', () => {
     expect(on).toContain('call lookup_knowledge first');
     const off = renderPrompt(baseContext({ knowledge_base_enabled: false }));
     expect(off).toContain('does not have a knowledge base configured');
+  });
+
+  it('warns the agent against pre-filtering get_menu by category on item lookups (#224)', () => {
+    // Caller asks for "Chicken and Waffles" → the LLM heuristic of
+    // searching only the "Waffles and Pancakes" category misses the
+    // item (it's actually in Entrées). The rule should make the agent
+    // call get_menu unfiltered when looking up an item by name.
+    const p = renderPrompt(baseContext({}));
+    expect(p).toContain('WHEN LOOKING UP AN ITEM BY NAME');
+    expect(p).toContain('call get_menu with NO');
+    expect(p).toContain("'category' argument");
+    // Worked example must reference the exact pattern that surfaced
+    // on Shorty's, so a future contributor reading the rule sees the
+    // concrete failure mode it's guarding against.
+    expect(p).toContain('Chicken and Waffles');
+    expect(p).toContain('Waffles and Pancakes');
+    // The legit use case for the category argument must be called out
+    // so the rule doesn't get over-applied (e.g. agent never passing
+    // category when it should for "what's on the kids menu?").
+    expect(p).toContain("what's on the kids menu?");
   });
 
   it('injects the correct tone guidance for each preset', () => {
@@ -381,6 +402,131 @@ describe('renderPrompt — branching sections', () => {
     );
     expect(unnamed).not.toContain("I'm null");
   });
+
+  it('renders the menu_schedule block ONLY when menu_schedule is set (#214)', () => {
+    // No schedule → block elided, no labels surface in the prompt.
+    const noSchedule = renderPrompt(baseContext({ menu_schedule: null }));
+    expect(noSchedule).not.toContain('Menu schedule');
+    expect(noSchedule).not.toContain('Currently serving:');
+    expect(noSchedule).not.toContain('Upcoming today:');
+
+    // Schedule set → block renders with the three buckets + the
+    // transition guidance the agent uses to answer "do you serve X?".
+    const withSchedule = renderPrompt(
+      baseContext({
+        menu_schedule: {
+          currently_serving: 'Brunch (8 AM – 1 PM)',
+          upcoming_today: 'Dinner (5 PM – 10 PM)',
+          tomorrow: 'Brunch (8 AM – 1 PM), Dinner (5 PM – 10 PM)',
+        },
+      }),
+    );
+    expect(withSchedule).toContain('Menu schedule');
+    expect(withSchedule).toContain('Currently serving: Brunch (8 AM – 1 PM)');
+    expect(withSchedule).toContain('Upcoming today: Dinner (5 PM – 10 PM)');
+    expect(withSchedule).toContain('Tomorrow: Brunch (8 AM – 1 PM), Dinner (5 PM – 10 PM)');
+    // Transition rule must be present so the LLM knows what to do
+    // with the labels when a caller asks an off-window question.
+    expect(withSchedule).toContain("do you serve brunch?");
+    expect(withSchedule).toContain('give them the next time');
+    // Negative-control: even with the schedule block, the agent must
+    // not be told to try adding out-of-window items.
+    expect(withSchedule).toContain('do NOT try to add them');
+  });
+
+  it('callback escalation lists common human-handoff phrasings + bans the stock refusal (#227 tightening)', () => {
+    // Live transcript regression: caller said "Can I speak to someone?"
+    // and the agent replied "I can't transfer calls, but I can help
+    // you with an order or reservation" — never invoked
+    // request_callback. The original rule listed "speaking to a
+    // manager" but the LLM didn't match colloquial "speak to someone"
+    // and fell through to a stock refusal. Tightening enumerates the
+    // common phrasings AND explicitly bans the refusal copy.
+    //
+    // Canonical phrase list — kept in lockstep between rule 5 and the
+    // Callback escalation cadence header so the LLM can't infer two
+    // slightly different trigger criteria (Greptile P2 on PR #233).
+    // If you change this list, change BOTH spots in prompt.ts AND
+    // this test.
+    const CANONICAL_PHRASES = [
+      '"speak to someone"',
+      '"talk to a person"',
+      '"speak to a manager"',
+      '"speak with somebody"',
+      '"is there a real person"',
+      '"can I talk to a human"',
+      '"manager"',
+      '"owner"',
+    ];
+    // Normalize whitespace so a phrase that wraps across a line break
+    // in the template ("is there a real\n   person") still matches a
+    // search for the canonical single-space form.
+    const normalized = renderPrompt(baseContext({ reservations_enabled: true })).replace(/\s+/g, ' ');
+    for (const phrase of CANONICAL_PHRASES) {
+      // Each phrase MUST appear at least twice — once in rule 5 and
+      // once in the cadence header — so the lists stay aligned.
+      const occurrences = normalized.split(phrase).length - 1;
+      expect(
+        occurrences,
+        `phrase ${phrase} should appear in both rule 5 and the cadence header`,
+      ).toBeGreaterThanOrEqual(2);
+    }
+    const p = normalized;
+    // Cadence header explicitly notes it's the SAME list as rule 5 so
+    // a future contributor knows to keep them aligned.
+    expect(p).toContain('SAME list as rule 5');
+    // "Match liberally" defuses the LLM's tendency to require an exact
+    // phrase match — recover from any reasonable paraphrase.
+    expect(p).toContain('match liberally');
+    // The anti-pattern guard: explicitly ban the stock refusal copy
+    // the agent fell back on. If the LLM has the rule, the rule has
+    // teeth.
+    expect(p).toContain("I can't transfer calls");
+    expect(p).toContain('NEVER respond with stock');
+    // The operational-rule update should make the human-handoff path
+    // a MANDATORY trigger, not a soft "if".
+    expect(p).toContain('MANDATORY trigger');
+    expect(p).toContain("caller_requested_human");
+
+    // Live transcript regression #2: agent invoked request_callback
+    // but then skipped reading spoken_commitment and called end_call
+    // cold ("This will just take a sec. Thank you for calling.
+    // Goodbye"). Cadence now tells the agent to NOT speak between
+    // request_callback and end_call — the system speaks the full
+    // commitment via the callback_requested goodbye path. This
+    // assertion locks in the new structural rule.
+    expect(p).toContain('Do NOT speak between request_callback and end_call');
+    expect(p).toContain('the SYSTEM speaks the full');
+    expect(p).toContain('Someone will follow up');
+  });
+
+  it('reservation wrap-up includes readback question + reminder mention + single end_call (#225)', () => {
+    // Live transcript pattern this fixes: agent calls create_reservation,
+    // says "1 moment", calls end_call, and the system goodbye lands —
+    // no readback question, no reminder mention. Callers don't know the
+    // right thing was booked. New cadence: readback as a question, wait
+    // for yes, speak the warm wrap-up with the reminder mention, then
+    // end_call.
+    const p = renderPrompt(baseContext({ reservations_enabled: true }));
+    // Readback question must explicitly call out the question shape so
+    // the LLM doesn't just speak a flat readback and end the call.
+    expect(p).toContain('Read back the booking AS A QUESTION');
+    expect(p).toContain('sound right?');
+    expect(p).toContain('{party_size}');
+    // Wait-for-confirmation rule + the people/person pluralization
+    // guidance (live calls had agents saying "for 1 people").
+    expect(p).toContain('Then WAIT for the caller');
+    expect(p).toContain('"people" for 2+, "person" for 1');
+    // Warm wrap-up MUST include the reminder mention — defining
+    // requirement of #225 so the SMS reminder doesn't feel like spam.
+    expect(p).toContain('reminder text about an hour before');
+    expect(p).toContain('Thanks for your reservation');
+    // No filler before the wrap-up — abruptness was the symptom on
+    // the failing transcript ("1 moment" → end_call cold).
+    expect(p).toContain('do NOT pad with "1 moment"');
+    // end_call still fires after the wrap-up, single invocation.
+    expect(p).toContain("end_call with reason 'reservation_booked'");
+  });
 });
 
 describe('renderGreeting', () => {
@@ -483,6 +629,7 @@ describe('selectTools', () => {
       'update_pickup_time',
       'send_payment_link',
       'cancel_order',
+      'request_callback',
       'end_call',
     ]);
   });
@@ -545,15 +692,16 @@ describe('selectTools', () => {
   });
 
   describe('closed-state mode (#183)', () => {
-    it('strips ALL order-taking tools when closed=true', () => {
+    it('strips ALL order-taking tools when closed=true (request_callback still present)', () => {
       const names = selectTools({
         reservations_enabled: false,
         knowledge_base_enabled: false,
         closed: true,
       }).map((t) => t.name);
-      // Only end_call survives — the agent literally cannot take an
-      // order on a closed-restaurant call.
-      expect(names).toEqual(['end_call']);
+      // Order tools gone — agent cannot take an order on a closed call.
+      // request_callback is the universal escape hatch (#227) so it
+      // stays available; end_call remains unconditional.
+      expect(names).toEqual(['request_callback', 'end_call']);
       expect(names).not.toContain('get_menu');
       expect(names).not.toContain('add_item_to_order');
       expect(names).not.toContain('finalize_order');
@@ -566,7 +714,13 @@ describe('selectTools', () => {
         closed: true,
       }).map((t) => t.name);
       // Booking ahead during closed hours is legitimate.
-      expect(names).toEqual(['check_availability', 'create_reservation', 'cancel_reservation', 'end_call']);
+      expect(names).toEqual([
+        'check_availability',
+        'create_reservation',
+        'cancel_reservation',
+        'request_callback',
+        'end_call',
+      ]);
     });
 
     it('keeps lookup_knowledge when closed but knowledge_base_enabled', () => {
@@ -576,7 +730,7 @@ describe('selectTools', () => {
         closed: true,
       }).map((t) => t.name);
       // "What time do you open?" is exactly what KB lookup is for.
-      expect(names).toEqual(['lookup_knowledge', 'end_call']);
+      expect(names).toEqual(['lookup_knowledge', 'request_callback', 'end_call']);
     });
 
     it('keeps reservations + KB but never order tools when closed', () => {
@@ -590,6 +744,7 @@ describe('selectTools', () => {
         'create_reservation',
         'cancel_reservation',
         'lookup_knowledge',
+        'request_callback',
         'end_call',
       ]);
       expect(names).not.toContain('get_menu');
@@ -604,6 +759,85 @@ describe('selectTools', () => {
       }).map((t) => t.name);
       expect(namesWithoutFlag).toContain('get_menu');
       expect(namesWithoutFlag).toContain('finalize_order');
+    });
+  });
+
+  describe('request_callback escape hatch (#227)', () => {
+    // The callback tool is unconditional — it must appear in every
+    // combination of flags. It's the escalation path used when the
+    // agent can't resolve the caller's intent (knowledge_not_found,
+    // off_topic_escalation, clarification_failed, caller_requested_human),
+    // which can happen on any call regardless of order/reservation/KB
+    // configuration.
+    const flagCombos = [
+      { reservations_enabled: false, knowledge_base_enabled: false },
+      { reservations_enabled: true, knowledge_base_enabled: false },
+      { reservations_enabled: false, knowledge_base_enabled: true },
+      { reservations_enabled: true, knowledge_base_enabled: true },
+      { reservations_enabled: false, knowledge_base_enabled: false, closed: true },
+      { reservations_enabled: true, knowledge_base_enabled: true, closed: true },
+    ] as const;
+
+    it('appears in every flag combination', () => {
+      for (const flags of flagCombos) {
+        const names = selectTools(flags).map((t) => t.name);
+        expect(names, `flags=${JSON.stringify(flags)}`).toContain('request_callback');
+      }
+    });
+
+    it('is always positioned immediately before end_call', () => {
+      for (const flags of flagCombos) {
+        const names = selectTools(flags).map((t) => t.name);
+        expect(names.indexOf('request_callback'), `flags=${JSON.stringify(flags)}`).toBe(
+          names.indexOf('end_call') - 1,
+        );
+      }
+    });
+
+    it('declares the required parameters (name + reason)', () => {
+      const callback = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: false,
+      }).find((t) => t.name === 'request_callback');
+      expect(callback).toBeDefined();
+      const params = callback!.parameters as {
+        required?: string[];
+        properties: Record<string, unknown>;
+      };
+      expect(params.required).toEqual(['name', 'reason']);
+      expect(params.properties).toHaveProperty('name');
+      expect(params.properties).toHaveProperty('reason');
+      expect(params.properties).toHaveProperty('notes');
+    });
+
+    it('enumerates the four escalation reasons + other', () => {
+      const callback = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: false,
+      }).find((t) => t.name === 'request_callback')!;
+      const params = callback.parameters as {
+        properties: { reason: { enum: string[] } };
+      };
+      expect(params.properties.reason.enum.sort()).toEqual(
+        [
+          'caller_requested_human',
+          'clarification_failed',
+          'knowledge_not_found',
+          'off_topic_escalation',
+          'other',
+        ].sort(),
+      );
+    });
+
+    it('adds callback_requested to the end_call reason enum', () => {
+      const endCall = selectTools({
+        reservations_enabled: false,
+        knowledge_base_enabled: false,
+      }).find((t) => t.name === 'end_call')!;
+      const params = endCall.parameters as {
+        properties: { reason: { enum: string[] } };
+      };
+      expect(params.properties.reason.enum).toContain('callback_requested');
     });
   });
 });
