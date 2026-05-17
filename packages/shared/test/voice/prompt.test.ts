@@ -434,6 +434,61 @@ describe('renderPrompt — branching sections', () => {
     expect(withSchedule).toContain('do NOT try to add them');
   });
 
+  it('callback escalation lists common human-handoff phrasings + bans the stock refusal (#227 tightening)', () => {
+    // Live transcript regression: caller said "Can I speak to someone?"
+    // and the agent replied "I can't transfer calls, but I can help
+    // you with an order or reservation" — never invoked
+    // request_callback. The original rule listed "speaking to a
+    // manager" but the LLM didn't match colloquial "speak to someone"
+    // and fell through to a stock refusal. Tightening enumerates the
+    // common phrasings AND explicitly bans the refusal copy.
+    //
+    // Canonical phrase list — kept in lockstep between rule 5 and the
+    // Callback escalation cadence header so the LLM can't infer two
+    // slightly different trigger criteria (Greptile P2 on PR #233).
+    // If you change this list, change BOTH spots in prompt.ts AND
+    // this test.
+    const CANONICAL_PHRASES = [
+      '"speak to someone"',
+      '"talk to a person"',
+      '"speak to a manager"',
+      '"speak with somebody"',
+      '"is there a real person"',
+      '"can I talk to a human"',
+      '"manager"',
+      '"owner"',
+    ];
+    // Normalize whitespace so a phrase that wraps across a line break
+    // in the template ("is there a real\n   person") still matches a
+    // search for the canonical single-space form.
+    const normalized = renderPrompt(baseContext({ reservations_enabled: true })).replace(/\s+/g, ' ');
+    for (const phrase of CANONICAL_PHRASES) {
+      // Each phrase MUST appear at least twice — once in rule 5 and
+      // once in the cadence header — so the lists stay aligned.
+      const occurrences = normalized.split(phrase).length - 1;
+      expect(
+        occurrences,
+        `phrase ${phrase} should appear in both rule 5 and the cadence header`,
+      ).toBeGreaterThanOrEqual(2);
+    }
+    const p = normalized;
+    // Cadence header explicitly notes it's the SAME list as rule 5 so
+    // a future contributor knows to keep them aligned.
+    expect(p).toContain('SAME list as rule 5');
+    // "Match liberally" defuses the LLM's tendency to require an exact
+    // phrase match — recover from any reasonable paraphrase.
+    expect(p).toContain('match liberally');
+    // The anti-pattern guard: explicitly ban the stock refusal copy
+    // the agent fell back on. If the LLM has the rule, the rule has
+    // teeth.
+    expect(p).toContain("I can't transfer calls");
+    expect(p).toContain('NEVER respond with stock');
+    // The operational-rule update should make the human-handoff path
+    // a MANDATORY trigger, not a soft "if".
+    expect(p).toContain('MANDATORY trigger');
+    expect(p).toContain("caller_requested_human");
+  });
+
   it('reservation wrap-up includes readback question + reminder mention + single end_call (#225)', () => {
     // Live transcript pattern this fixes: agent calls create_reservation,
     // says "1 moment", calls end_call, and the system goodbye lands —
