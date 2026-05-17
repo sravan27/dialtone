@@ -113,3 +113,37 @@ export function formatPhoneForSpeech(e164: string): string {
   if (e164.startsWith('+')) return e164;
   return digits;
 }
+
+const DIGIT_WORDS = [
+  'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+];
+
+/**
+ * Spelled-out form for cases where the text is handed DIRECTLY to TTS
+ * without an LLM in between (e.g. the end_call system-spoken goodbye,
+ * #227 callback commitment). ElevenLabs reads "1143" as "eleven
+ * forty-three"; reads "one one four three" verbatim. The comma between
+ * area-code / exchange / line groups gives TTS a ~300ms pause so the
+ * caller hears the natural three-part rhythm of a US phone number.
+ *
+ * Use `formatPhoneForSpeech` for LLM-mediated readbacks (prompt
+ * variables the agent reads) — those benefit from the digit grouping
+ * because the LLM interprets phone-number context and reads it
+ * digit-by-digit anyway. Use this function only for direct-to-TTS
+ * surfaces.
+ */
+export function formatPhoneForVerbatimSpeech(e164: string): string {
+  if (!e164) return '';
+  const digits = e164.replace(/\D/g, '');
+  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  if (ten.length !== 10) {
+    // International or malformed — fall back to a bare digit string;
+    // marginal improvement over silence but we don't have a localized
+    // grouping for non-US numbers yet.
+    return ten.split('').map((d) => DIGIT_WORDS[Number(d)] ?? d).join(' ');
+  }
+  const groups = [ten.slice(0, 3), ten.slice(3, 6), ten.slice(6)];
+  return groups
+    .map((g) => g.split('').map((d) => DIGIT_WORDS[Number(d)] ?? d).join(' '))
+    .join(', ');
+}

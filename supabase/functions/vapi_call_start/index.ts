@@ -33,7 +33,7 @@ import {
   formatHoursToday,
   localDayOfWeek,
 } from '../../../packages/shared/src/voice/hours.ts';
-import { formatPhoneForSpeech } from '../../../packages/shared/src/voice/numbers.ts';
+import { formatPhoneForVerbatimSpeech } from '../../../packages/shared/src/voice/numbers.ts';
 
 interface VapiToolCall {
   id?: string;
@@ -477,7 +477,13 @@ async function resolveGoodbyeContent(
       // generic-but-honest line. Per [[agent-naturalness-paramount]],
       // the salutation + spoken phone read-back are the load-bearing
       // bits — without name we still want to commit to the SLA.
-      const spokenPhone = callbackPhone ? formatPhoneForSpeech(callbackPhone) : null;
+      // formatPhoneForVerbatimSpeech, not formatPhoneForSpeech, because
+      // this string is handed DIRECTLY to TTS (system-spoken goodbye)
+      // — there's no LLM in between to mediate digit reading. The
+      // verbatim form spells each digit ("six two nine, two five zero,
+      // one one four three") so TTS doesn't read "1143" as "eleven
+      // forty-three". See numbers.ts for the rationale.
+      const spokenPhone = callbackPhone ? formatPhoneForVerbatimSpeech(callbackPhone) : null;
       const namePrefix = callbackName ? `${callbackName}, ` : '';
       if (spokenPhone && callbackSla !== null) {
         return `${namePrefix}I have your phone number as ${spokenPhone}. Someone will follow up with you in ${callbackSla} minutes. Thank you for calling ${restaurantName}. Goodbye.`;
