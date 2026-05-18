@@ -310,7 +310,7 @@ export function CallsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl p-8 space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-8">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold text-stone-100">Calls</h1>
         <p className="text-sm text-stone-400">
@@ -320,14 +320,17 @@ export function CallsPage() {
 
       {/* Range + tab controls */}
       <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {RANGE_OPTIONS.map((opt) => (
             <button
               key={opt.key}
               type="button"
               onClick={() => setRange(opt.key)}
               className={
-                'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ' +
+                // py-3.5 + text-xs (16px line-height) = 44px — the iOS
+                // tap-target floor exactly. md:py-1.5 restores the
+                // chrome-ish desktop sizing.
+                'rounded-lg px-3 py-3.5 text-xs font-medium transition-colors md:py-1.5 ' +
                 (range === opt.key
                   ? 'bg-white/10 text-stone-100'
                   : 'text-stone-400 hover:bg-white/5 hover:text-stone-200')
@@ -338,7 +341,7 @@ export function CallsPage() {
           ))}
         </div>
         {openCallbackCount > 0 && activeTab !== 'callback' && (
-          <span className="ml-auto rounded-full bg-amber-500/15 px-3 py-1 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30">
+          <span className="rounded-full bg-amber-500/15 px-3 py-1 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30 md:ml-auto">
             {openCallbackCount} pending callback{openCallbackCount === 1 ? '' : 's'}
           </span>
         )}
@@ -351,7 +354,8 @@ export function CallsPage() {
             type="button"
             onClick={() => setActiveTab(k)}
             className={
-              '-mb-px rounded-t-lg border-b-2 px-3 py-2 text-sm font-medium transition-colors ' +
+              // py-3 + text-sm (20px line-height) = 44px on mobile.
+              '-mb-px rounded-t-lg border-b-2 px-3 py-3 text-sm font-medium transition-colors md:py-2 ' +
               (activeTab === k
                 ? 'border-emerald-500 text-stone-100'
                 : 'border-transparent text-stone-400 hover:text-stone-200')
@@ -415,31 +419,51 @@ function CallRowItem({
       ? `Callback resolved — ${humanizedCallbackReason(row.callback.reason)}`
       : humanizedEndedReason(row.ended_reason);
 
+  // Mobile (< md) stacks into three rows: timestamp+chevron / phone+badge+duration /
+  // outcome (and an optional self-end Mark-resolved button below). Desktop (≥ md)
+  // keeps the original single-row layout with fixed-width columns. The middle
+  // wrappers use `md:contents` so they disappear from the box tree on desktop —
+  // their children become direct flex items of the outer row, preserving the
+  // pre-#266 desktop look without duplicating the JSX.
   return (
     <li>
       <button
         type="button"
         onClick={onToggle}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-white/5"
+        className="flex w-full flex-col gap-1.5 px-4 py-3 text-left transition-colors hover:bg-white/5 md:flex-row md:items-center md:gap-3"
       >
-        <span className="w-32 shrink-0 text-xs tabular-nums text-stone-500">
-          {row.started_at ? formatDateTime(row.started_at) : formatDateTime(row.created_at)}
-        </span>
-        <span className="w-40 shrink-0 text-sm text-stone-200">
-          {formatPhoneE164(row.customer_phone) || <span className="text-stone-600">unknown</span>}
-        </span>
-        <span
-          className={
-            'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ring-1 ' +
-            CALL_TYPE_BADGE[type]
-          }
-        >
-          {CALL_TYPE_LABEL[type]}
-        </span>
-        <span className="w-16 shrink-0 text-right text-xs tabular-nums text-stone-500">
-          {formatDuration(row.duration_seconds)}
-        </span>
-        <span className="flex-1 truncate text-sm text-stone-300">{outcome}</span>
+        {/* Row 1 on mobile: timestamp + chevron split. On desktop: timestamp is the first cell. */}
+        <div className="flex items-center justify-between md:contents">
+          <span className="text-xs tabular-nums text-stone-500 md:w-32 md:shrink-0">
+            {row.started_at ? formatDateTime(row.started_at) : formatDateTime(row.created_at)}
+          </span>
+          {/* Mobile-only chevron — the desktop one sits at the end of the row below. */}
+          <span className="text-xs text-stone-500 md:hidden">{expanded ? '▾' : '▸'}</span>
+        </div>
+
+        {/* Row 2 on mobile: phone left, badge + duration right. On desktop: each is its own cell. */}
+        <div className="flex items-center justify-between gap-2 md:contents">
+          <span className="text-sm text-stone-200 md:w-40 md:shrink-0">
+            {formatPhoneE164(row.customer_phone) || <span className="text-stone-600">unknown</span>}
+          </span>
+          <div className="flex items-center gap-2 md:contents">
+            <span
+              className={
+                'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ring-1 ' +
+                CALL_TYPE_BADGE[type]
+              }
+            >
+              {CALL_TYPE_LABEL[type]}
+            </span>
+            <span className="text-xs tabular-nums text-stone-500 md:w-16 md:shrink-0 md:text-right">
+              {formatDuration(row.duration_seconds)}
+            </span>
+          </div>
+        </div>
+
+        {/* Outcome — own line on mobile (wraps freely), flex-1 + truncate on desktop. */}
+        <span className="text-sm text-stone-300 md:flex-1 md:truncate">{outcome}</span>
+
         {isOpenCallback && (
           <span
             onClick={(e) => {
@@ -456,7 +480,10 @@ function CallRowItem({
               }
             }}
             className={
-              'shrink-0 rounded-lg bg-amber-500/20 px-3 py-1 text-xs font-medium text-amber-200 ring-1 ring-amber-500/30 transition-colors ' +
+              // self-end + min-h-11 (~44px) so the button sits flush right
+              // on the mobile stack with a comfortable tap target. md:
+              // overrides restore the inline desktop appearance.
+              'inline-flex shrink-0 items-center self-end rounded-lg bg-amber-500/20 px-3 py-2 text-xs font-medium text-amber-200 ring-1 ring-amber-500/30 transition-colors min-h-11 md:min-h-0 md:self-auto md:py-1 ' +
               (resolveBusy
                 ? 'cursor-wait opacity-50'
                 : 'cursor-pointer hover:bg-amber-500/30')
@@ -466,7 +493,9 @@ function CallRowItem({
             {resolveBusy ? 'Resolving…' : 'Mark resolved'}
           </span>
         )}
-        <span className="text-xs text-stone-500">{expanded ? '▾' : '▸'}</span>
+
+        {/* Desktop-only chevron — at the end of the row. */}
+        <span className="hidden text-xs text-stone-500 md:inline">{expanded ? '▾' : '▸'}</span>
       </button>
 
       {expanded && <CallDetail row={row} resolveError={resolveError} />}
