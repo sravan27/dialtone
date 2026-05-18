@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { cn } from '@dialtone/shared';
 import { useAuth } from '../../lib/auth-context';
 import { canManageHours, canManageMenu } from '../../lib/role';
@@ -25,11 +25,24 @@ interface NavSection {
 
 /**
  * Root shell for authenticated admin pages.
- * Renders a fixed left sidebar with role-aware navigation and a main content area.
+ *
+ * Layout:
+ *   - **Desktop (≥ md):** fixed left sidebar (`w-56`) + main content,
+ *     identical to the original pre-#266 shell.
+ *   - **Mobile (< md):** sidebar hidden by default. Top app-bar shows
+ *     the restaurant logo + display name + hamburger button. Hamburger
+ *     slides the same sidebar in as an off-canvas drawer with a
+ *     dismissible backdrop.
+ *
+ * Drawer dismissal triggers: backdrop click, ESC key, route change
+ * (via `useLocation` effect — closes after every nav so the user
+ * doesn't have to tap twice).
  */
 export function AppLayout() {
   const { restaurant, staffRole, signOut, loading } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [navOpen, setNavOpen] = useState(false);
 
   const primary = restaurant?.primary_color ?? FALLBACK_PRIMARY;
   const displayName = restaurant?.display_name ?? restaurant?.name ?? 'DialTone';
@@ -56,6 +69,17 @@ export function AppLayout() {
     document.head.appendChild(link);
     return () => { document.getElementById('brand-font')?.remove(); };
   }, [googleHref]);
+
+  // Close the mobile drawer on every route change.
+  useEffect(() => { setNavOpen(false); }, [location.pathname]);
+
+  // ESC closes the drawer.
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navOpen]);
 
   if (loading) {
     return (
@@ -105,8 +129,54 @@ export function AppLayout() {
       className="flex min-h-screen bg-stone-950 text-stone-100"
       style={{ '--brand-primary': primary } as React.CSSProperties}
     >
-      {/* Sidebar */}
-      <aside className="flex w-56 flex-col border-r border-white/10 bg-stone-900">
+      {/* Mobile-only top app-bar */}
+      <header className="fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-3 border-b border-white/10 bg-stone-900/95 px-3 backdrop-blur md:hidden">
+        <button
+          type="button"
+          onClick={() => setNavOpen(true)}
+          aria-label="Open navigation"
+          aria-expanded={navOpen}
+          aria-controls="admin-sidebar"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-stone-300 hover:bg-white/5 hover:text-stone-100"
+        >
+          {/* Hamburger icon (3 lines) */}
+          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <line x1="3" y1="12" x2="21" y2="12" />
+            <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
+        {logoSrc && (
+          <img
+            src={logoSrc}
+            alt=""
+            aria-hidden="true"
+            className="h-8 w-8 flex-shrink-0 rounded-sm object-cover"
+          />
+        )}
+        <p className="min-w-0 truncate text-sm font-semibold text-stone-100">
+          {displayName}
+        </p>
+      </header>
+
+      {/* Backdrop (mobile only, only when drawer open) */}
+      {navOpen && (
+        <button
+          type="button"
+          aria-label="Close navigation"
+          onClick={() => setNavOpen(false)}
+          className="fixed inset-0 z-40 bg-black/50 md:hidden"
+        />
+      )}
+
+      {/* Sidebar — drawer on mobile, fixed on desktop */}
+      <aside
+        id="admin-sidebar"
+        className={cn(
+          'fixed inset-y-0 left-0 z-50 flex w-56 flex-col border-r border-white/10 bg-stone-900 transition-transform duration-200 ease-out md:relative md:translate-x-0',
+          navOpen ? 'translate-x-0' : '-translate-x-full',
+        )}
+      >
         {/* Logo / restaurant name */}
         <div className="flex items-center gap-3 border-b border-white/10 px-5 py-5">
           {logoSrc && (
@@ -117,30 +187,38 @@ export function AppLayout() {
               className="h-9 w-9 flex-shrink-0 rounded-sm object-cover"
             />
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-stone-100">
               {displayName}
             </p>
           </div>
+          {/* Mobile-only close button inside the drawer for accessibility */}
+          <button
+            type="button"
+            onClick={() => setNavOpen(false)}
+            aria-label="Close navigation"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-white/5 hover:text-stone-100 md:hidden"
+          >
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
+          </button>
         </div>
 
         {/* Nav links */}
-        <nav className="flex-1 space-y-3 px-2 py-3">
+        <nav className="flex-1 space-y-3 overflow-y-auto px-2 py-3">
           {navSections.map((section, idx) => (
             <div key={section.heading ?? idx} className="space-y-0.5">
               {section.heading && section.headingTo ? (
                 // #137 — heading routes to a real index page. Same
-                // active-state styling as the sub-link NavLinks below
-                // (no `end` prop on purpose: NavLink should match BOTH
-                // exactly `/settings` AND descendant routes like
-                // `/settings/payments` so the heading stays highlighted
-                // while a sub-page is active).
+                // active-state styling as the sub-link NavLinks below.
                 <NavLink
                   key={section.headingTo}
                   to={section.headingTo}
                   className={({ isActive }) =>
                     cn(
-                      'flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                      'flex items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
                       !isActive && 'text-stone-400 hover:bg-white/5 hover:text-stone-100',
                     )
                   }
@@ -153,7 +231,7 @@ export function AppLayout() {
                   {section.heading}
                 </NavLink>
               ) : section.heading ? (
-                <p className="flex items-center rounded-lg px-3 py-2 text-sm font-medium text-stone-400">
+                <p className="flex items-center rounded-lg px-3 py-2.5 text-sm font-medium text-stone-400">
                   {section.heading}
                 </p>
               ) : null}
@@ -163,7 +241,9 @@ export function AppLayout() {
                   to={to}
                   className={({ isActive }) =>
                     cn(
-                      'flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                      // py-2.5 (~44px tap target with text-sm + icon-less row) — meets the
+                      // iOS 44px guideline on mobile while staying tight on desktop.
+                      'flex items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
                       !isActive && 'text-stone-400 hover:bg-white/5 hover:text-stone-100',
                     )
                   }
@@ -193,8 +273,8 @@ export function AppLayout() {
         </div>
       </aside>
 
-      {/* Main content */}
-      <main className="flex-1 overflow-auto">
+      {/* Main content — `pt-14` on mobile reserves space for the fixed top app-bar */}
+      <main className="flex-1 overflow-auto pt-14 md:pt-0">
         <Outlet />
       </main>
     </div>
