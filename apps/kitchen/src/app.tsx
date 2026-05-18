@@ -655,7 +655,9 @@ function KitchenBoard({
           '--brand-primary': brandPrimary,
           '--brand-secondary': brandSecondary,
           '--brand-primary-tint-7': brandPrimaryTint07,
+          '--brand-primary-tint-10': brandPrimaryTint10,
           '--brand-primary-tint-14': brandPrimaryTint14,
+          '--brand-primary-tint-30': hexToRgba(brandPrimary, 0.3),
         } as React.CSSProperties
       }
     >
@@ -990,7 +992,7 @@ function OrderCard({
         onSelect(order);
       }}
       aria-label={`Order ${orderNumberDisplay} for ${order.customer_name ?? order.customer_phone}`}
-      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${isPaid ? "before:bg-[var(--brand-primary)]" : ''} ${accentBarClasses}`}
+      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${isPaid ? "before:bg-[var(--brand-primary)]" : ''} ${accentBarClasses}`}
       style={accentBarStyle}
     >
       {/* Header */}
@@ -999,7 +1001,10 @@ function OrderCard({
           <div className="flex items-center gap-2 font-mono text-[28px] font-extrabold leading-none tracking-tight text-fg md:text-[32px]">
             {orderNumberDisplay}
             {unseen && (
-              <span className="animate-badge-pop rounded-sm bg-accent-cyan px-1.5 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-shell">
+              <span
+                className="animate-badge-pop rounded-sm px-1.5 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-shell"
+                style={{ backgroundColor: brandPrimary }}
+              >
                 NEW
               </span>
             )}
@@ -1189,9 +1194,11 @@ function FlatButton({
   onClick: () => void;
 }) {
   const base = 'inline-flex min-h-9 items-center rounded border px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider transition';
+  // `active` stays on accent-green — semantic "sound armed" / on-state
+  // signal. Hover follows the restaurant brand.
   const tone = active
     ? 'border-accent-green/40 bg-accent-green/10 text-accent-green'
-    : 'border-line bg-rail text-fg-muted hover:border-accent-cyan/30 hover:bg-accent-cyan/5 hover:text-accent-cyan';
+    : 'border-line bg-rail text-fg-muted hover:border-[var(--brand-primary-tint-30)] hover:bg-[var(--brand-primary-tint-10)] hover:text-[var(--brand-primary)]';
   return (
     <button type="button" onClick={onClick} className={`${base} ${tone}`}>
       {children}
