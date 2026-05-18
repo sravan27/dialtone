@@ -232,7 +232,7 @@ export function SettingsIndexPage() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl p-8 space-y-6">
+    <div className="mx-auto max-w-3xl p-4 md:p-8 space-y-6">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold text-stone-100">Settings</h1>
         <p className="text-sm text-stone-400">
@@ -242,18 +242,18 @@ export function SettingsIndexPage() {
       </header>
 
       {loading ? (
-        <section className="rounded-xl border border-white/10 bg-white/5 p-6">
+        <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6">
           <p className="text-sm text-stone-500">Loading…</p>
         </section>
       ) : loadError ? (
-        <section className="rounded-xl border border-red-500/40 bg-red-500/10 p-6">
+        <section className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 md:p-6">
           <p className="text-sm font-semibold text-red-300">Couldn't load settings</p>
           <p className="mt-1 text-xs text-red-200/80">{loadError}</p>
         </section>
       ) : (
         <>
           {/* Specials in opening greeting (#137 / #245) */}
-          <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-3">
+          <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-stone-200">Specials in opening greeting</h2>
               <p className="text-xs text-stone-500">
@@ -295,7 +295,7 @@ export function SettingsIndexPage() {
           </section>
 
           {/* Voice agent tone */}
-          <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-3">
+          <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-stone-200">Voice agent tone</h2>
               <p className="text-xs text-stone-500">
@@ -345,7 +345,7 @@ export function SettingsIndexPage() {
           </section>
 
           {/* Voice agent name */}
-          <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-3">
+          <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-stone-200">Voice agent name</h2>
               <p className="text-xs text-stone-500">
@@ -386,7 +386,7 @@ export function SettingsIndexPage() {
           </section>
 
           {/* Voice ID */}
-          <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-3">
+          <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-stone-200">Voice ID (ElevenLabs)</h2>
               <p className="text-xs text-stone-500">
@@ -428,7 +428,7 @@ export function SettingsIndexPage() {
           </section>
 
           {/* Tagline */}
-          <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-3">
+          <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
               <h2 className="text-sm font-semibold text-stone-200">Tagline</h2>
               <p className="text-xs text-stone-500">

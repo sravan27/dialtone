@@ -70,7 +70,7 @@ export function TablesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-8">
+    <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-8">
       <header className="flex items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-stone-100">Dining tables</h1>
@@ -98,7 +98,8 @@ export function TablesPage() {
         </div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-white/10 bg-white/5">
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-sm">
             <thead className="bg-stone-950/60 text-left text-xs uppercase tracking-wide text-stone-500">
               <tr>
                 <th className="px-5 py-3">Label</th>
@@ -145,7 +146,8 @@ export function TablesPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         </div>
       )}
 

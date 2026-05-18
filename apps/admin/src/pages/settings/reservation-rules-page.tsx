@@ -137,7 +137,7 @@ export function ReservationRulesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6 p-8">
+    <div className="mx-auto max-w-2xl space-y-6 p-4 md:p-8">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold text-stone-100">Reservation rules</h1>
         <p className="text-sm text-stone-400">

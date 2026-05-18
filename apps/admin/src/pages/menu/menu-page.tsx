@@ -559,7 +559,7 @@ export function MenuPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-8">
+    <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-8">
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold text-stone-100">Menu</h1>
@@ -644,9 +644,9 @@ export function MenuPage() {
 
                 {(itemsByCategory[cat.id] ?? []).map((item) => (
                   <div key={item.id} className="rounded-lg border border-white/10 bg-stone-950 p-4 space-y-3">
-                    {/* Item row */}
-                    <div className="flex items-start gap-3">
-                      <div className="flex-1">
+                    {/* Item row — info above actions on mobile, side-by-side on md+ */}
+                    <div className="flex flex-col gap-3 md:flex-row md:items-start">
+                      <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-stone-100">{item.name}</p>
                         {item.description && (
                           <p className="mt-0.5 text-xs text-stone-500">{item.description}</p>
@@ -663,7 +663,7 @@ export function MenuPage() {
                           <p className="mt-1 text-xs text-stone-400">{formatCents(item.base_price_cents)}</p>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           onClick={() => toggle86(item)}
                           className={`text-xs px-2 py-0.5 rounded-full font-medium ${
@@ -703,8 +703,8 @@ export function MenuPage() {
 
                       {(groupsByItem[item.id] ?? []).map((group) => (
                         <div key={group.id} className="rounded-lg bg-white/5 p-3 space-y-2">
-                          <div className="flex items-center gap-2">
-                            <p className="flex-1 text-xs font-medium text-stone-200">
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                            <p className="flex-1 min-w-0 text-xs font-medium text-stone-200">
                               {group.name}
                               {group.is_required && (
                                 <span className="ml-1 text-xs text-amber-400">required</span>
@@ -713,21 +713,23 @@ export function MenuPage() {
                                 ({group.min_selections}–{group.max_selections})
                               </span>
                             </p>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setModal({ type: 'mod-group', itemId: item.id, editing: group })}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="text-red-400 hover:text-red-300"
-                              onClick={() => softDelete('modifier_groups', group.id)}
-                            >
-                              Delete
-                            </Button>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setModal({ type: 'mod-group', itemId: item.id, editing: group })}
+                              >
+                                Edit
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-red-400 hover:text-red-300"
+                                onClick={() => softDelete('modifier_groups', group.id)}
+                              >
+                                Delete
+                              </Button>
+                            </div>
                           </div>
 
                           {/* Options */}

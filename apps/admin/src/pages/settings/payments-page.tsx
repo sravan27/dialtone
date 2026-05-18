@@ -123,7 +123,7 @@ export function PaymentsSettingsPage() {
         : ({ label: 'Not connected', tone: 'stone' } as const);
 
   return (
-    <div className="mx-auto max-w-3xl p-8 space-y-6">
+    <div className="mx-auto max-w-3xl p-4 md:p-8 space-y-6">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold text-stone-100">Payments</h1>
         <p className="text-sm text-stone-400">
@@ -132,7 +132,7 @@ export function PaymentsSettingsPage() {
         </p>
       </header>
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-4">
+      <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-stone-200">Stripe Connect</h2>
           <span
@@ -167,7 +167,7 @@ export function PaymentsSettingsPage() {
         )}
       </section>
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-4">
+      <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-4">
         <div className="space-y-1">
           <h2 className="text-sm font-semibold text-stone-200">SMS sender number</h2>
           <p className="text-xs text-stone-500">
@@ -213,7 +213,7 @@ export function PaymentsSettingsPage() {
         </div>
       </section>
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-4">
+      <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-4">
         <div className="space-y-1">
           <h2 className="text-sm font-semibold text-stone-200">Callback SLA</h2>
           <p className="text-xs text-stone-500">

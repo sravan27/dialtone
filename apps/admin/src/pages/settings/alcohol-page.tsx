@@ -123,7 +123,7 @@ export function AlcoholSettingsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl p-8 space-y-6">
+    <div className="mx-auto max-w-3xl p-4 md:p-8 space-y-6">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold text-stone-100">Alcohol</h1>
         <p className="text-sm text-stone-400">
@@ -133,7 +133,7 @@ export function AlcoholSettingsPage() {
         </p>
       </header>
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-4">
+      <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div className="space-y-0.5">
             <h2 className="text-sm font-semibold text-stone-200">Alcohol service</h2>
