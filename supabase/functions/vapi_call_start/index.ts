@@ -923,6 +923,8 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
               ? 'vapi_remove_last_item'
               : name === 'get_cart_state'
                 ? 'vapi_get_cart_state'
+                : name === 'set_order_notes'
+                  ? 'vapi_set_order_notes'
                 : name === 'finalize_order'
                   ? 'vapi_finalize_order'
                   : name === 'update_pickup_time'

@@ -129,6 +129,30 @@ const updatePickupTime: ToolSchema = {
   },
 };
 
+// #154 — order-level notes (whole-party allergies, "all to-go").
+// Per-item notes still go on add_item_to_order's `notes` field; this
+// tool is exclusively for constraints that apply to the entire order
+// and would lose meaning if pinned to a specific line item. The
+// agent calls this whenever the caller volunteers such a constraint
+// (any point in the call); the value is persisted on call state and
+// copied onto orders.notes at finalize_order time.
+const setOrderNotes: ToolSchema = {
+  name: 'set_order_notes',
+  description:
+    "Record a WHOLE-ORDER constraint — allergies, dietary restrictions, or any request that applies to the entire order (e.g. 'shellfish allergy across the party', 'all to-go please', 'we're in a hurry'). Do NOT use this for per-item instructions (sauce on side, no pickles) — those belong on add_item_to_order's `notes` field. Idempotent: calling again replaces the prior value (use this if the caller revises — 'actually it's tree nuts not shellfish').",
+  parameters: {
+    type: 'object',
+    properties: {
+      text: {
+        type: 'string',
+        description:
+          'The constraint as plain text, written the way the kitchen should read it. Keep it terse — one or two short sentences max.',
+      },
+    },
+    required: ['text'],
+  },
+};
+
 const sendPaymentLink: ToolSchema = {
   name: 'send_payment_link',
   description:
@@ -354,10 +378,16 @@ export interface ToolAvailabilityFlags {
 export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
   const tools: ToolSchema[] = [];
   if (!flags.closed) {
+    // setOrderNotes sits adjacent to add/remove rather than inside the
+    // cart_state → finalize → pay → cancel lifecycle chain — it's an
+    // any-time tool (caller can mention an allergy at any point) and
+    // putting it in the finalize chain would suggest a sequenced
+    // relationship that doesn't exist.
     tools.push(
       getMenu,
       addItemToOrder,
       removeLastItem,
+      setOrderNotes,
       getCartState,
       finalizeOrder,
       updatePickupTime,
@@ -383,6 +413,7 @@ export const ORDERING_TOOLS: readonly ToolSchema[] = [
   getMenu,
   addItemToOrder,
   removeLastItem,
+  setOrderNotes,
   getCartState,
   finalizeOrder,
   updatePickupTime,

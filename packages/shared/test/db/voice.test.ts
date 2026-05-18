@@ -199,6 +199,9 @@ describe('vapi_call_start', () => {
       'get_menu',
       'add_item_to_order',
       'remove_last_item',
+      // #154 — any-time order-level notes tool. Adjacent to add/remove
+      // (constraints can surface at any point), not in the finalize chain.
+      'set_order_notes',
       'get_cart_state',
       'finalize_order',
       'update_pickup_time',
@@ -1031,6 +1034,162 @@ describe('vapi_finalize_order', () => {
     );
     expect(json.status).toBe('validation_error');
     expect(json.error).toBe('empty_cart');
+  });
+
+  // #154 — order-level notes pass-through. set_order_notes writes to
+  // voice_calls.raw_payload.order_notes; finalize_order copies it onto
+  // orders.notes. Covers the three load-bearing cases called out in the
+  // issue risk callout (set/revise/cleared) plus per-item-notes
+  // isolation (no regression of add_item_to_order's per-item notes path).
+  describe('vapi_set_order_notes + finalize pass-through (#154)', () => {
+    it('persists text on raw_payload.order_notes and copies it onto orders.notes at finalize', async () => {
+      await startCall(callId);
+      await addCaliforniaRoll(1);
+
+      const { json: setJson } = await callFn<{ status: string; order_notes: string }>(
+        'vapi_set_order_notes',
+        { call_id: callId, arguments: { text: 'Shellfish allergy across the party' } },
+      );
+      expect(setJson.status).toBe('ok');
+      expect(setJson.order_notes).toBe('Shellfish allergy across the party');
+
+      const { data: callRowMid } = await serviceClient
+        .from('voice_calls')
+        .select('raw_payload')
+        .eq('vapi_call_id', callId)
+        .single();
+      expect(
+        (callRowMid?.raw_payload as Record<string, unknown> | null)?.['order_notes'],
+      ).toBe('Shellfish allergy across the party');
+
+      const { json: finJson } = await callFn<{ status: string; order_id: string }>(
+        'vapi_finalize_order',
+        { call_id: callId, arguments: { customer_name: 'Allergy Caller' } },
+      );
+      expect(finJson.status).toBe('ok');
+
+      const { data: order } = await serviceClient
+        .from('orders')
+        .select('notes')
+        .eq('id', finJson.order_id)
+        .single();
+      expect(order?.notes).toBe('Shellfish allergy across the party');
+    });
+
+    it('is idempotent — a second call replaces the prior text', async () => {
+      await startCall(callId);
+      await addCaliforniaRoll(1);
+
+      await callFn('vapi_set_order_notes', {
+        call_id: callId,
+        arguments: { text: 'Shellfish allergy across the party' },
+      });
+      // Caller revises mid-call ("actually it's tree nuts not shellfish").
+      const { json: revisedJson } = await callFn<{ status: string; order_notes: string }>(
+        'vapi_set_order_notes',
+        { call_id: callId, arguments: { text: 'Tree nut allergy across the party' } },
+      );
+      expect(revisedJson.order_notes).toBe('Tree nut allergy across the party');
+
+      const { json: finJson } = await callFn<{ status: string; order_id: string }>(
+        'vapi_finalize_order',
+        { call_id: callId, arguments: { customer_name: 'Revised Caller' } },
+      );
+      const { data: order } = await serviceClient
+        .from('orders')
+        .select('notes')
+        .eq('id', finJson.order_id)
+        .single();
+      expect(order?.notes).toBe('Tree nut allergy across the party');
+    });
+
+    it('per-item notes path (add_item_to_order) is unaffected when order_notes is set (mixed case)', async () => {
+      // Load-bearing regression check called out in the #154 risk
+      // callout: a mixed case (one whole-party allergy + one per-item
+      // request) must produce BOTH orders.notes and order_items.notes
+      // populated independently.
+      await startCall(callId);
+
+      // Per-item note via add_item_to_order.
+      const { data: options } = await serviceClient
+        .from('modifier_options')
+        .select('id, name')
+        .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+      const whiteRiceId = options!.find((o) => o.name === 'White rice')!.id;
+      await callFn('vapi_add_item', {
+        call_id: callId,
+        arguments: {
+          menu_item_id: CALIFORNIA_ROLL_ID,
+          quantity: 1,
+          modifiers: [{ modifier_option_id: whiteRiceId }],
+          notes: 'sauce on side',
+        },
+      });
+
+      // Order-level allergy via set_order_notes.
+      await callFn('vapi_set_order_notes', {
+        call_id: callId,
+        arguments: { text: 'Shellfish allergy across the party' },
+      });
+
+      const { json: finJson } = await callFn<{ status: string; order_id: string }>(
+        'vapi_finalize_order',
+        { call_id: callId, arguments: { customer_name: 'Mixed Caller' } },
+      );
+
+      const { data: order } = await serviceClient
+        .from('orders')
+        .select('notes')
+        .eq('id', finJson.order_id)
+        .single();
+      expect(order?.notes).toBe('Shellfish allergy across the party');
+
+      const { data: items } = await serviceClient
+        .from('order_items')
+        .select('notes')
+        .eq('order_id', finJson.order_id);
+      expect(items).toHaveLength(1);
+      expect(items![0].notes).toBe('sauce on side');
+    });
+
+    it('leaves orders.notes null when set_order_notes was never called', async () => {
+      await startCall(callId);
+      await addCaliforniaRoll(1);
+      const { json } = await callFn<{ status: string; order_id: string }>(
+        'vapi_finalize_order',
+        { call_id: callId, arguments: { customer_name: 'No Notes' } },
+      );
+      const { data: order } = await serviceClient
+        .from('orders')
+        .select('notes')
+        .eq('id', json.order_id)
+        .single();
+      expect(order?.notes ?? null).toBeNull();
+    });
+
+    it('returns 404 for an unknown call_id', async () => {
+      const { status, json } = await callFn<{ status: string }>('vapi_set_order_notes', {
+        call_id: uniqueCallId('set-notes-unknown'),
+        arguments: { text: 'whatever' },
+      });
+      expect(status).toBe(404);
+      expect(json.status).toBe('not_found');
+    });
+
+    it('rejects whitespace-only text at the schema layer (no silent round-trip to null)', async () => {
+      // Greptile P2 on PR #248: pre-fix, `z.string().min(1)` validated
+      // raw length so " " passed, trimmed to "" downstream, then
+      // fromJson normalised the empty string back to null — silent
+      // data loss. `.trim().min(1)` rejects at validation time so the
+      // note never reaches the DB in the first place.
+      await startCall(callId);
+      const { status, json } = await callFn<{ status: string; message: string }>(
+        'vapi_set_order_notes',
+        { call_id: callId, arguments: { text: '   ' } },
+      );
+      expect(status).toBe(400);
+      expect(json.status).toBe('bad_request');
+    });
   });
 
   it('ignores fulfillment/delivery_address from the agent and finalizes as pickup (#147)', async () => {

@@ -693,6 +693,7 @@ describe('selectTools', () => {
       'get_menu',
       'add_item_to_order',
       'remove_last_item',
+      'set_order_notes',
       'get_cart_state',
       'finalize_order',
       'update_pickup_time',
@@ -701,6 +702,26 @@ describe('selectTools', () => {
       'request_callback',
       'end_call',
     ]);
+  });
+
+  it('places set_order_notes adjacent to add/remove, not in the finalize chain (#154)', () => {
+    const names = selectTools({ reservations_enabled: false, knowledge_base_enabled: false }).map(
+      (t) => t.name,
+    );
+    // set_order_notes is an any-time tool (caller can mention an
+    // allergy at any point), so it sits next to add/remove rather
+    // than inside the cart_state → finalize → pay → cancel chain.
+    expect(names.indexOf('set_order_notes')).toBe(names.indexOf('remove_last_item') + 1);
+    expect(names.indexOf('set_order_notes')).toBe(names.indexOf('get_cart_state') - 1);
+  });
+
+  it('strips set_order_notes when closed=true (no order tools on closed calls) (#154)', () => {
+    const names = selectTools({
+      reservations_enabled: false,
+      knowledge_base_enabled: false,
+      closed: true,
+    }).map((t) => t.name);
+    expect(names).not.toContain('set_order_notes');
   });
 
   it('places get_cart_state immediately before finalize_order', () => {
