@@ -3,7 +3,7 @@ import type { InputHTMLAttributes, LabelHTMLAttributes, TextareaHTMLAttributes }
 
 const fieldBase =
   'w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-stone-100 placeholder:text-stone-500 ' +
-  'focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 ' +
+  'focus:border-[var(--brand-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)] ' +
   'disabled:cursor-not-allowed disabled:opacity-50';
 
 /**

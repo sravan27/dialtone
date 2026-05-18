@@ -252,7 +252,7 @@ export function ReservationsPage() {
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value as ReservationStatus | 'all')}
-            className="rounded-lg border border-white/10 bg-stone-900 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500 md:py-1.5"
+            className="rounded-lg border border-white/10 bg-stone-900 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)] md:py-1.5"
           >
             {FILTERS.map((f) => (
               <option key={f.value} value={f.value}>{f.label}</option>
@@ -263,7 +263,7 @@ export function ReservationsPage() {
               type="checkbox"
               checked={todayOnly}
               onChange={(e) => setTodayOnly(e.target.checked)}
-              className="accent-emerald-500"
+              className="accent-[var(--brand-primary)]"
             />
             Today only
           </label>
@@ -380,7 +380,7 @@ export function ReservationsPage() {
                 value={selected.table_id ?? ''}
                 onChange={(e) => void assignTable(selected, e.target.value || null)}
                 disabled={busyId === selected.id}
-                className="w-full rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                className="w-full rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
               >
                 <option value="">— Unassigned —</option>
                 {tables

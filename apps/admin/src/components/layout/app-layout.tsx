@@ -167,10 +167,21 @@ export function AppLayout() {
     navigate('/sign-in', { replace: true });
   };
 
+  // Tint variants for brand-derived accents (selection bars, hover
+  // states, ring colors, etc.). Exposing them as CSS vars at the root
+  // means pages can use `var(--brand-primary-tint-15)` etc. without
+  // recomputing `hexToRgba(primary, 0.15)` per render. Mirrors the
+  // tint pattern in apps/kitchen/src/app.tsx.
   return (
     <div
       className="flex min-h-screen bg-stone-950 text-stone-100"
-      style={{ '--brand-primary': primary } as React.CSSProperties}
+      style={{
+        '--brand-primary': primary,
+        '--brand-primary-tint-10': hexToRgba(primary, 0.1),
+        '--brand-primary-tint-15': hexToRgba(primary, 0.15),
+        '--brand-primary-tint-20': hexToRgba(primary, 0.2),
+        '--brand-primary-tint-30': hexToRgba(primary, 0.3),
+      } as React.CSSProperties}
     >
       {/* Mobile-only top app-bar */}
       <header className="fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-3 border-b border-white/10 bg-stone-900/95 px-3 backdrop-blur md:hidden">

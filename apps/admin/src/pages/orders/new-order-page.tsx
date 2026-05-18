@@ -464,14 +464,15 @@ export function NewOrderPage() {
                           className={
                             'flex items-center justify-between rounded-lg px-3 py-2 transition-colors ' +
                             (inCart
-                              ? 'bg-emerald-500/10 ring-1 ring-emerald-500/30'
+                              ? 'bg-[var(--brand-primary-tint-10)] ring-1 ring-[var(--brand-primary-tint-30)]'
                               : 'hover:bg-white/5')
                           }
                         >
                           <div className="flex items-center gap-2">
                             {inCart && (
                               <span
-                                className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-emerald-500 px-1.5 text-[11px] font-semibold tabular-nums text-stone-950"
+                                className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums text-stone-950"
+                                style={{ backgroundColor: 'var(--brand-primary)' }}
                                 aria-label={`${qty} in cart`}
                               >
                                 {qty}
@@ -769,7 +770,7 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
                       className={
                         'flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ' +
                         (isChecked
-                          ? 'border-emerald-500/40 bg-emerald-500/5'
+                          ? 'border-[var(--brand-primary-tint-30)] bg-[var(--brand-primary-tint-10)]'
                           : 'border-white/10 hover:border-white/20')
                       }
                     >
@@ -779,7 +780,7 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
                           checked={isChecked}
                           onChange={() => toggleOption(g, o.id)}
                           name={`group-${g.id}`}
-                          className="accent-emerald-500"
+                          style={{ accentColor: 'var(--brand-primary)' }}
                         />
                         <span className="text-stone-200">{o.name}</span>
                       </div>

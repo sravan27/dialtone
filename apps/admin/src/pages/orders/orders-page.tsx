@@ -390,7 +390,7 @@ export function OrdersPage() {
                         'md:grid md:items-center md:gap-3 md:grid-cols-[70px_1fr_50px_90px_140px_110px] ' +
                         (!isLast ? 'border-b border-stone-800/60 ' : '') +
                         (isSelected
-                          ? 'bg-stone-800/60 border-l-2 border-l-amber-500 pl-[14px]'
+                          ? 'bg-stone-800/60 border-l-2 border-l-[var(--brand-primary)] pl-[14px]'
                           : 'hover:bg-stone-800/30')
                       }
                     >
@@ -661,7 +661,7 @@ function OrderDetailPanel({
 
           <dt className="text-stone-500">Phone</dt>
           <dd className="text-right tabular-nums text-stone-200">
-            <a href={`tel:${order.customer_phone}`} className="hover:text-amber-400">
+            <a href={`tel:${order.customer_phone}`} className="hover:text-[var(--brand-primary)]">
               {formatPhoneE164(order.customer_phone)}
             </a>
           </dd>

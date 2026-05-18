@@ -12,8 +12,13 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<Variant, string> = {
+  // Active bg comes from the inline `--brand-primary` style; the
+  // `bg-emerald-500` here is a non-rendering fallback for the rare
+  // case the style prop is dropped. Hover/disabled stay emerald-toned
+  // — a perfect-brand hover would need a derived darken, which we
+  // defer (it's a polish nit, not a correctness bug).
   primary:
-    'bg-emerald-500 text-white hover:bg-emerald-400 focus-visible:ring-emerald-500 disabled:bg-emerald-800 disabled:text-emerald-400',
+    'bg-emerald-500 text-white hover:bg-emerald-400 focus-visible:ring-[var(--brand-primary)] disabled:bg-emerald-800 disabled:text-emerald-400',
   secondary:
     'bg-white/10 text-stone-100 hover:bg-white/20 focus-visible:ring-white/30',
   ghost:

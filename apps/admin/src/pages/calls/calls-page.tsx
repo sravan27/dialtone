@@ -357,7 +357,7 @@ export function CallsPage() {
               // py-3 + text-sm (20px line-height) = 44px on mobile.
               '-mb-px rounded-t-lg border-b-2 px-3 py-3 text-sm font-medium transition-colors md:py-2 ' +
               (activeTab === k
-                ? 'border-emerald-500 text-stone-100'
+                ? 'border-[var(--brand-primary)] text-stone-100'
                 : 'border-transparent text-stone-400 hover:text-stone-200')
             }
           >
@@ -545,7 +545,7 @@ function CallDetail({ row, resolveError }: { row: CallRow; resolveError: string 
         <p>
           <Link
             to="/orders"
-            className="text-emerald-400 underline-offset-2 hover:underline"
+            className="text-[var(--brand-primary)] underline-offset-2 hover:underline"
           >
             View order →
           </Link>

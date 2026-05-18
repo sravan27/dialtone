@@ -62,7 +62,7 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
           </h2>
           <button
             onClick={onClose}
-            className="-mr-1 inline-flex h-9 w-9 items-center justify-center rounded-md text-stone-400 hover:text-stone-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="-mr-1 inline-flex h-9 w-9 items-center justify-center rounded-md text-stone-400 hover:text-stone-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
             aria-label="Close"
           >
             ✕

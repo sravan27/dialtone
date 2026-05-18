@@ -261,7 +261,7 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           <Input id="item-order" type="number" min={0} {...register('sort_order', { valueAsNumber: true })} />
         </div>
         <label className="flex items-center gap-2 text-sm text-stone-300">
-          <input type="checkbox" {...register('is_available')} className="accent-emerald-500" />
+          <input type="checkbox" {...register('is_available')} className="accent-[var(--brand-primary)]" />
           Available (not 86'd)
         </label>
         <label className="flex items-center gap-2 text-sm text-stone-300">
@@ -343,7 +343,7 @@ function ModGroupModal({ restaurantId, menuItemId, editing, onClose, onSaved }: 
           <FieldError message={errors.name?.message} />
         </div>
         <label className="flex items-center gap-2 text-sm text-stone-300">
-          <input type="checkbox" {...register('is_required')} className="accent-emerald-500" />
+          <input type="checkbox" {...register('is_required')} className="accent-[var(--brand-primary)]" />
           Required
         </label>
         <div className="grid grid-cols-2 gap-3">
@@ -432,7 +432,7 @@ function ModOptionModal({ restaurantId, groupId, editing, onClose, onSaved }: Mo
           <FieldError message={errors.price_delta_cents?.message} />
         </div>
         <label className="flex items-center gap-2 text-sm text-stone-300">
-          <input type="checkbox" {...register('is_default')} className="accent-emerald-500" />
+          <input type="checkbox" {...register('is_default')} className="accent-[var(--brand-primary)]" />
           Default selection
         </label>
         {submitError && <FieldError message={submitError} />}

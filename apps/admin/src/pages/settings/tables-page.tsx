@@ -87,7 +87,7 @@ export function TablesPage() {
           type="checkbox"
           checked={showInactive}
           onChange={(e) => setShowInactive(e.target.checked)}
-          className="accent-emerald-500"
+          className="accent-[var(--brand-primary)]"
         />
         Show inactive
       </label>
@@ -295,7 +295,7 @@ function TableModal({ restaurantId, locationId, editing, onClose, onSaved }: Tab
         </div>
 
         <label className="flex items-center gap-2 text-sm text-stone-300">
-          <input type="checkbox" {...register('is_active')} className="accent-emerald-500" />
+          <input type="checkbox" {...register('is_active')} className="accent-[var(--brand-primary)]" />
           Active
         </label>
 

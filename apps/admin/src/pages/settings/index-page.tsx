@@ -271,7 +271,7 @@ export function SettingsIndexPage() {
                   setAnnounceSpecials(e.target.checked);
                   setSpecialsSave({ kind: 'idle' });
                 }}
-                className="h-4 w-4 accent-emerald-500"
+                className="h-4 w-4 accent-[var(--brand-primary)]"
               />
               Announce specials in the opening greeting
             </label>
@@ -318,7 +318,7 @@ export function SettingsIndexPage() {
                       setTone(opt.value);
                       setToneSave({ kind: 'idle' });
                     }}
-                    className="mt-0.5 h-4 w-4 accent-emerald-500"
+                    className="mt-0.5 h-4 w-4 accent-[var(--brand-primary)]"
                   />
                   <div className="space-y-0.5">
                     <p className="font-medium text-stone-100">{opt.label}</p>

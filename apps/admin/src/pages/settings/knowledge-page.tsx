@@ -202,7 +202,7 @@ export function KnowledgePage() {
           type="checkbox"
           checked={showInactive}
           onChange={(e) => setShowInactive(e.target.checked)}
-          className="accent-emerald-500"
+          className="accent-[var(--brand-primary)]"
         />
         Show inactive
       </label>
@@ -352,7 +352,7 @@ function SourceModal({ restaurantId, editing, onClose, onSaved }: SourceModalPro
           <select
             id="kb-cat"
             {...register('category')}
-            className="w-full rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            className="w-full rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
           >
             {KNOWLEDGE_CATEGORIES.map((c) => (
               <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>
@@ -371,7 +371,7 @@ function SourceModal({ restaurantId, editing, onClose, onSaved }: SourceModalPro
           <FieldError message={errors.body?.message} />
         </div>
         <label className="flex items-center gap-2 text-sm text-stone-300">
-          <input type="checkbox" {...register('is_active')} className="accent-emerald-500" />
+          <input type="checkbox" {...register('is_active')} className="accent-[var(--brand-primary)]" />
           Active
         </label>
         {submitError && <FieldError message={submitError} />}
@@ -449,7 +449,7 @@ function PreviewPanel({ restaurantId }: { restaurantId: string }) {
             id="kb-hint"
             value={categoryHint}
             onChange={(e) => setCategoryHint(e.target.value)}
-            className="rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            className="rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
           >
             <option value="">— Any —</option>
             {KNOWLEDGE_CATEGORIES.map((c) => (

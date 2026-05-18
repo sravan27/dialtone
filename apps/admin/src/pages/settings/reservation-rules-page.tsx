@@ -158,7 +158,7 @@ export function ReservationRulesPage() {
             <input
               type="checkbox"
               {...register('reservations_enabled')}
-              className="h-5 w-5 accent-emerald-500"
+              className="h-5 w-5 accent-[var(--brand-primary)]"
             />
           </label>
           {!enabled && (
@@ -248,7 +248,7 @@ export function ReservationRulesPage() {
             <input
               type="checkbox"
               {...register('max_covers_enabled')}
-              className="h-4 w-4 accent-emerald-500"
+              className="h-4 w-4 accent-[var(--brand-primary)]"
             />
             <span>
               <span className="block text-sm font-medium text-stone-100">Cap covers per slot</span>
