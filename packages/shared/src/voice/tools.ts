@@ -34,7 +34,7 @@ const getMenu: ToolSchema = {
 const addItemToOrder: ToolSchema = {
   name: 'add_item_to_order',
   description:
-    'Add one item to the order with the customer\'s selected modifiers. Call this only after the customer has confirmed the item AND all required modifiers. Do not call speculatively.',
+    "Add one item to the order with the customer's selected modifiers AND any per-item instructions. Call this only after the customer has confirmed the item AND all required modifiers. Do not call speculatively.",
   parameters: {
     type: 'object',
     properties: {
@@ -43,7 +43,7 @@ const addItemToOrder: ToolSchema = {
       modifiers: {
         type: 'array',
         description:
-          'Array of selected modifier options across all groups. Each entry is { modifier_option_id }.',
+          'Array of selected modifier options across all groups. Each entry is { modifier_option_id }. Use ONLY for choices that appear in this item\'s modifier_groups (rice type, size, listed sauces). Free-text instructions about HOW to prepare an item go in `notes`, not here.',
         items: {
           type: 'object',
           properties: { modifier_option_id: { type: 'string' } },
@@ -52,7 +52,8 @@ const addItemToOrder: ToolSchema = {
       },
       notes: {
         type: 'string',
-        description: "Optional free-text note for this item (e.g. 'no onions').",
+        description:
+          "Per-item preparation instruction in the caller's own words — \"on the side\", \"well done\", \"no wasabi\", \"cut in half\", \"extra crispy\", \"easy on the salt\". Populate this IN ADDITION TO `modifiers` when both apply: \"spicy mayo on the side\" → modifiers=[spicy mayo], notes=\"on the side\". Picking a modifier does NOT consume the instruction — they're independent fields and both must be passed. Instruction-phrase vocabulary to watch for: \"on the side\", \"well done\" / \"medium\" / \"rare\" (when not a real modifier group on the item), \"no <X>\", \"extra <X>\", \"light <X>\", \"hold the <X>\", \"cut in half\", \"crispy\", \"al dente\".",
       },
     },
     required: ['menu_item_id'],
