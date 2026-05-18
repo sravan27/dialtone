@@ -1,9 +1,25 @@
 @import "tailwindcss";
 
+/*
+ * Class-based dark mode (vs Tailwind v4's default `prefers-color-scheme`)
+ * — `<html class="dark">` activates every `dark:` utility. ThemeProvider
+ * toggles the class on/off based on `localStorage`. Light is the default
+ * theme for admin per #278.
+ */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Light theme (default) */
 :root {
-  color: #f5f5f4;
-  background-color: #0c0a09;
+  color: #1c1917; /* stone-900 — dark text on light bg */
+  background-color: #fafaf9; /* stone-50 — warm near-white shell */
   font-family: Inter, "Segoe UI", sans-serif;
+}
+
+/* Dark theme — applied via `<html class="dark">`. Preserves the
+ * pre-#278 visual identity for operators who opt in. */
+.dark {
+  color: #f5f5f4; /* stone-100 */
+  background-color: #0c0a09; /* stone-950 */
 }
 
 body {

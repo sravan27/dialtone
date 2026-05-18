@@ -20,11 +20,11 @@ const variantClasses: Record<Variant, string> = {
   primary:
     'bg-emerald-500 text-white hover:bg-emerald-400 focus-visible:ring-[var(--brand-primary)] disabled:bg-emerald-800 disabled:text-emerald-400',
   secondary:
-    'bg-white/10 text-stone-100 hover:bg-white/20 focus-visible:ring-white/30',
+    'bg-stone-200 text-stone-900 hover:bg-stone-300 focus-visible:ring-stone-400 dark:bg-white/10 dark:text-stone-100 dark:hover:bg-white/20 dark:focus-visible:ring-white/30',
   ghost:
-    'bg-transparent text-stone-300 hover:bg-white/5 hover:text-stone-100 focus-visible:ring-white/20',
+    'bg-transparent text-stone-700 hover:bg-stone-100 hover:text-stone-900 focus-visible:ring-stone-300 dark:text-stone-300 dark:hover:bg-white/5 dark:hover:text-stone-100 dark:focus-visible:ring-white/20',
   danger:
-    'bg-red-600 text-white hover:bg-red-500 focus-visible:ring-red-500 disabled:bg-red-900 disabled:text-red-400',
+    'bg-red-600 text-white hover:bg-red-500 focus-visible:ring-red-500 disabled:bg-red-300 disabled:text-red-100 dark:disabled:bg-red-900 dark:disabled:text-red-400',
 };
 
 const sizeClasses: Record<Size, string> = {
@@ -66,7 +66,7 @@ export function Button({
       style={{ ...brandStyle, ...callerStyle }}
       className={cn(
         'inline-flex items-center justify-center gap-2 rounded-lg font-medium',
-        'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-stone-950',
+        'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-stone-50 dark:focus-visible:ring-offset-stone-950',
         'disabled:cursor-not-allowed',
         variantClasses[variant],
         sizeClasses[size],

@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/auth-context';
+import { ThemeProvider } from './lib/theme-context';
 import { canManageMenu } from './lib/role';
 import { AppLayout } from './components/layout/app-layout';
 import { Spinner } from './components/ui/spinner';
@@ -27,7 +28,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-stone-950">
+      <div className="flex min-h-screen items-center justify-center bg-stone-50 dark:bg-stone-950">
         <Spinner size="lg" />
       </div>
     );
@@ -42,7 +43,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-stone-950">
+      <div className="flex min-h-screen items-center justify-center bg-stone-50 dark:bg-stone-950">
         <Spinner size="lg" />
       </div>
     );
@@ -188,9 +189,11 @@ function AppRoutes() {
  */
 export function App() {
   return (
-    <AuthProvider>
-      <AppRoutes />
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </ThemeProvider>
   );
 }
 

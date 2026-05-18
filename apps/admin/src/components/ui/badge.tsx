@@ -3,14 +3,18 @@ import type { Database } from '@dialtone/shared';
 
 type OrderStatus = Database['public']['Enums']['order_status'];
 
+// Light variants use the standard `bg-X-100 text-X-700 ring-X-300` weight
+// that reads as a soft pill on a near-white shell; dark variants keep the
+// pre-#278 dark-tinted look. Both are tuned for legibility on their
+// respective shells without going neon.
 const statusStyles: Record<OrderStatus, string> = {
-  pending_payment: 'bg-amber-950 text-amber-300 ring-1 ring-amber-900/60',
-  paid: 'bg-emerald-950 text-emerald-300 ring-1 ring-emerald-900/60',
-  preparing: 'bg-blue-950 text-blue-300 ring-1 ring-blue-900/60',
-  ready: 'bg-purple-950 text-purple-300 ring-1 ring-purple-900/60',
-  completed: 'bg-stone-800 text-stone-300 ring-1 ring-stone-700',
-  cancelled: 'bg-stone-800 text-stone-400 ring-1 ring-stone-700',
-  failed: 'bg-red-950 text-red-300 ring-1 ring-red-900/60',
+  pending_payment: 'bg-amber-100 text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:ring-amber-900/60',
+  paid:            'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:ring-emerald-900/60',
+  preparing:       'bg-blue-100 text-blue-800 ring-1 ring-blue-200 dark:bg-blue-950 dark:text-blue-300 dark:ring-blue-900/60',
+  ready:           'bg-purple-100 text-purple-800 ring-1 ring-purple-200 dark:bg-purple-950 dark:text-purple-300 dark:ring-purple-900/60',
+  completed:       'bg-stone-100 text-stone-700 ring-1 ring-stone-200 dark:bg-stone-800 dark:text-stone-300 dark:ring-stone-700',
+  cancelled:       'bg-stone-100 text-stone-500 ring-1 ring-stone-200 dark:bg-stone-800 dark:text-stone-400 dark:ring-stone-700',
+  failed:          'bg-red-100 text-red-800 ring-1 ring-red-200 dark:bg-red-950 dark:text-red-300 dark:ring-red-900/60',
 };
 
 const statusLabels: Record<OrderStatus, string> = {
@@ -81,7 +85,7 @@ export function Badge({ children, className }: BadgeProps) {
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-stone-300',
+        'inline-flex items-center rounded-full bg-stone-200 px-2.5 py-0.5 text-xs font-medium text-stone-700 dark:bg-white/10 dark:text-stone-300',
         className,
       )}
     >

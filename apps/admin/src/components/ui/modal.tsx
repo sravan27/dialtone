@@ -35,7 +35,7 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Scrim */}
       <div
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+        className="absolute inset-0 bg-stone-900/50 backdrop-blur-sm dark:bg-black/70"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -48,7 +48,7 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
         aria-modal="true"
         aria-labelledby="modal-title"
         className={cn(
-          'relative w-full overflow-y-auto rounded-2xl border border-white/10 bg-stone-900 p-4 shadow-xl md:p-6',
+          'relative w-full overflow-y-auto rounded-2xl border border-stone-200 bg-white p-4 shadow-xl md:p-6 dark:border-white/10 dark:bg-stone-900',
           'max-h-[calc(100dvh-2rem)]',
           maxWidth,
         )}
@@ -56,13 +56,13 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
         <div className="mb-4 flex items-center justify-between">
           <h2
             id="modal-title"
-            className="text-lg font-semibold text-stone-100"
+            className="text-lg font-semibold text-stone-900 dark:text-stone-100"
           >
             {title}
           </h2>
           <button
             onClick={onClose}
-            className="-mr-1 inline-flex h-9 w-9 items-center justify-center rounded-md text-stone-400 hover:text-stone-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+            className="-mr-1 inline-flex h-9 w-9 items-center justify-center rounded-md text-stone-500 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] dark:text-stone-400 dark:hover:text-stone-200"
             aria-label="Close"
           >
             ✕

@@ -28,6 +28,7 @@ function useIsMobile(): boolean {
 }
 import { cn } from '@dialtone/shared';
 import { useAuth } from '../../lib/auth-context';
+import { useTheme } from '../../lib/theme-context';
 import { canManageHours, canManageMenu } from '../../lib/role';
 import { FALLBACK_PRIMARY, googleFontHref, hexToRgba, safeFontFamily, safeLogoUrl } from '../../lib/branding';
 import { Button } from '../ui/button';
@@ -66,13 +67,16 @@ interface NavSection {
  */
 export function AppLayout() {
   const { restaurant, staffRole, signOut, loading } = useAuth();
+  const { theme, toggle: toggleTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
   const isMobile = useIsMobile();
   const [navOpen, setNavOpen] = useState(false);
 
   const primary = restaurant?.primary_color ?? FALLBACK_PRIMARY;
+  const secondary = restaurant?.secondary_color ?? null;
   const displayName = restaurant?.display_name ?? restaurant?.name ?? 'DialTone';
+  const tagline = restaurant?.tagline ?? null;
   const fontFamily = safeFontFamily(restaurant?.font);
   const googleHref = googleFontHref(restaurant?.font);
   const logoSrc = safeLogoUrl(restaurant?.logo_url);
@@ -126,7 +130,7 @@ export function AppLayout() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-stone-950">
+      <div className="flex min-h-screen items-center justify-center bg-stone-50 dark:bg-stone-950">
         <Spinner size="lg" />
       </div>
     );
@@ -172,26 +176,37 @@ export function AppLayout() {
   // means pages can use `var(--brand-primary-tint-15)` etc. without
   // recomputing `hexToRgba(primary, 0.15)` per render. Mirrors the
   // tint pattern in apps/kitchen/src/app.tsx.
+  //
+  // Light theme needs higher alpha than dark to stay visible on a
+  // near-white surface — `tint-10` on stone-50 reads weaker than the
+  // same on stone-950. The light values are tuned ~1.5× the dark
+  // values; tracked in #278 and refined as surfaces land.
+  const isDark = theme === 'dark';
+  const tint10 = hexToRgba(primary, isDark ? 0.1 : 0.12);
+  const tint15 = hexToRgba(primary, isDark ? 0.15 : 0.18);
+  const tint20 = hexToRgba(primary, isDark ? 0.2 : 0.25);
+  const tint30 = hexToRgba(primary, isDark ? 0.3 : 0.4);
   return (
     <div
-      className="flex min-h-screen bg-stone-950 text-stone-100"
+      className="flex min-h-screen bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100"
       style={{
         '--brand-primary': primary,
-        '--brand-primary-tint-10': hexToRgba(primary, 0.1),
-        '--brand-primary-tint-15': hexToRgba(primary, 0.15),
-        '--brand-primary-tint-20': hexToRgba(primary, 0.2),
-        '--brand-primary-tint-30': hexToRgba(primary, 0.3),
+        '--brand-secondary': secondary ?? primary,
+        '--brand-primary-tint-10': tint10,
+        '--brand-primary-tint-15': tint15,
+        '--brand-primary-tint-20': tint20,
+        '--brand-primary-tint-30': tint30,
       } as React.CSSProperties}
     >
       {/* Mobile-only top app-bar */}
-      <header className="fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-3 border-b border-white/10 bg-stone-900/95 px-3 backdrop-blur md:hidden">
+      <header className="fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-3 border-b border-stone-200 bg-stone-50/95 px-3 backdrop-blur md:hidden dark:border-white/10 dark:bg-stone-900/95">
         <button
           type="button"
           onClick={() => setNavOpen(true)}
           aria-label="Open navigation"
           aria-expanded={navOpen}
           aria-controls="admin-sidebar"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-stone-300 hover:bg-white/5 hover:text-stone-100"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-white/5 dark:hover:text-stone-100"
         >
           {/* Hamburger icon (3 lines) */}
           <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -208,7 +223,7 @@ export function AppLayout() {
             className="h-8 w-8 flex-shrink-0 rounded-sm object-cover"
           />
         )}
-        <p className="min-w-0 truncate text-sm font-semibold text-stone-100">
+        <p className="min-w-0 truncate text-sm font-semibold text-stone-900 dark:text-stone-100">
           {displayName}
         </p>
       </header>
@@ -219,7 +234,7 @@ export function AppLayout() {
           type="button"
           aria-label="Close navigation"
           onClick={() => setNavOpen(false)}
-          className="fixed inset-0 z-40 bg-black/50 md:hidden"
+          className="fixed inset-0 z-40 bg-stone-900/40 md:hidden dark:bg-black/50"
         />
       )}
 
@@ -233,31 +248,47 @@ export function AppLayout() {
         inert={isMobile && !navOpen}
         aria-hidden={isMobile && !navOpen}
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-56 flex-col border-r border-white/10 bg-stone-900 transition-transform duration-200 ease-out md:relative md:translate-x-0',
+          'fixed inset-y-0 left-0 z-50 flex w-60 flex-col border-r border-stone-200 bg-white transition-transform duration-200 ease-out md:relative md:w-60 md:translate-x-0 dark:border-white/10 dark:bg-stone-900',
           navOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        {/* Logo / restaurant name */}
-        <div className="flex items-center gap-3 border-b border-white/10 px-5 py-5">
-          {logoSrc && (
+        {/* Brand block — bigger logo on top, wordmark in serif (matches the
+            customer-facing post-payment page), tagline as italic subtitle.
+            Lifted from the original tight inline row per #278 acceptance. */}
+        <div className="flex flex-col items-center gap-2 border-b border-stone-200 px-4 py-5 text-center dark:border-white/10">
+          {logoSrc ? (
             <img
               src={logoSrc}
               alt=""
               aria-hidden="true"
-              className="h-9 w-9 flex-shrink-0 rounded-sm object-cover"
+              className="h-12 w-12 flex-shrink-0 rounded-md object-cover"
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              className="h-12 w-12 flex-shrink-0 rounded-md"
+              style={{ backgroundColor: 'var(--brand-primary)' }}
             />
           )}
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-stone-100">
+          <div className="min-w-0 w-full">
+            <p
+              className="truncate text-base font-semibold text-stone-900 dark:text-stone-100"
+              style={{ fontFamily }}
+            >
               {displayName}
             </p>
+            {tagline && (
+              <p className="mt-0.5 truncate text-[11px] italic text-stone-500 dark:text-stone-400">
+                {tagline}
+              </p>
+            )}
           </div>
           {/* Mobile-only close button inside the drawer for accessibility */}
           <button
             type="button"
             onClick={() => setNavOpen(false)}
             aria-label="Close navigation"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 hover:bg-white/5 hover:text-stone-100 md:hidden"
+            className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-900 md:hidden dark:text-stone-400 dark:hover:bg-white/5 dark:hover:text-stone-100"
           >
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <line x1="6" y1="6" x2="18" y2="18" />
@@ -279,19 +310,19 @@ export function AppLayout() {
                   className={({ isActive }) =>
                     cn(
                       'flex items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
-                      !isActive && 'text-stone-400 hover:bg-white/5 hover:text-stone-100',
+                      !isActive && 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-white/5 dark:hover:text-stone-100',
                     )
                   }
                   style={({ isActive }) =>
                     isActive
-                      ? { backgroundColor: hexToRgba(primary, 0.15), color: primary }
+                      ? { backgroundColor: tint15, color: primary }
                       : undefined
                   }
                 >
                   {section.heading}
                 </NavLink>
               ) : section.heading ? (
-                <p className="flex items-center rounded-lg px-3 py-2.5 text-sm font-medium text-stone-400">
+                <p className="flex items-center rounded-lg px-3 py-2.5 text-sm font-medium text-stone-600 dark:text-stone-400">
                   {section.heading}
                 </p>
               ) : null}
@@ -304,12 +335,12 @@ export function AppLayout() {
                       // py-2.5 (~44px tap target with text-sm + icon-less row) — meets the
                       // iOS 44px guideline on mobile while staying tight on desktop.
                       'flex items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
-                      !isActive && 'text-stone-400 hover:bg-white/5 hover:text-stone-100',
+                      !isActive && 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-white/5 dark:hover:text-stone-100',
                     )
                   }
                   style={({ isActive }) =>
                     isActive
-                      ? { backgroundColor: hexToRgba(primary, 0.15), color: primary }
+                      ? { backgroundColor: tint15, color: primary }
                       : undefined
                   }
                 >
@@ -320,16 +351,36 @@ export function AppLayout() {
           ))}
         </nav>
 
-        {/* Sign out */}
-        <div className="border-t border-white/10 p-3">
+        {/* Sign out + theme toggle */}
+        <div className="flex items-center gap-2 border-t border-stone-200 p-3 dark:border-white/10">
           <Button
             variant="ghost"
             size="sm"
-            className="w-full justify-start"
+            className="flex-1 justify-start"
             onClick={handleSignOut}
           >
             Sign out
           </Button>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-white/5 dark:hover:text-stone-100"
+          >
+            {theme === 'dark' ? (
+              /* Sun icon — currently dark, click to go light */
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+              </svg>
+            ) : (
+              /* Moon icon — currently light, click to go dark */
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            )}
+          </button>
         </div>
       </aside>
 
