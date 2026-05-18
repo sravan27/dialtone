@@ -178,4 +178,55 @@ describe('readbackText', () => {
     const totals = computeTotals(cart, 'pickup', 0, 0);
     expect(readbackText(cart, 'pickup', totals)).not.toContain('none');
   });
+
+  describe('per-item notes (#251)', () => {
+    // Surfaced on PR #250 staging Call 2 (the dual case from #249):
+    // notes landed on the kitchen card + DB correctly but were dropped
+    // from the spoken finalize readback, so the caller had no audible
+    // confirmation that "sauce on the side" registered.
+
+    it('appends the note after modifiers when both are present', () => {
+      const cart = {
+        items: [buildCartItem(ROLL, [RICE_BROWN], 1, 'sauce on the side')],
+      };
+      const totals = computeTotals(cart, 'pickup', 0, 0);
+      const text = readbackText(cart, 'pickup', totals);
+      expect(text).toContain('a California Roll with brown rice, sauce on the side');
+    });
+
+    it('appends the note when there are no modifiers', () => {
+      const cart = { items: [buildCartItem(ROLL, [], 1, 'no wasabi')] };
+      const totals = computeTotals(cart, 'pickup', 0, 0);
+      const text = readbackText(cart, 'pickup', totals);
+      expect(text).toContain('a California Roll, no wasabi');
+    });
+
+    it('omits the note clause when notes is null (unchanged shape)', () => {
+      const cart = { items: [buildCartItem(ROLL, [RICE_BROWN], 1, null)] };
+      const totals = computeTotals(cart, 'pickup', 0, 0);
+      const text = readbackText(cart, 'pickup', totals);
+      // No trailing comma + no extra clause — pre-#251 shape preserved.
+      expect(text).toContain('a California Roll with brown rice for pickup');
+    });
+
+    it('omits the note clause when notes is whitespace-only', () => {
+      const cart = { items: [buildCartItem(ROLL, [RICE_BROWN], 1, '   ')] };
+      const totals = computeTotals(cart, 'pickup', 0, 0);
+      const text = readbackText(cart, 'pickup', totals);
+      expect(text).toContain('a California Roll with brown rice for pickup');
+    });
+
+    it('reads notes verbatim across multiple items', () => {
+      const cart = {
+        items: [
+          buildCartItem(ROLL, [RICE_BROWN], 1, 'sauce on the side'),
+          buildCartItem(TEA, [], 1, 'no ice'),
+        ],
+      };
+      const totals = computeTotals(cart, 'pickup', 0, 0);
+      const text = readbackText(cart, 'pickup', totals);
+      expect(text).toContain('a California Roll with brown rice, sauce on the side');
+      expect(text).toContain('a Green Tea, no ice');
+    });
+  });
 });

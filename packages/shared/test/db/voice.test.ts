@@ -928,6 +928,64 @@ describe('vapi_add_item + vapi_remove_last_item', () => {
     expect(json.status).toBe('ok');
     expect(json.empty).toBe(true);
   });
+
+  it('get_cart_state surfaces per-item notes alongside modifiers_summary (#251)', async () => {
+    // Pre-fix get_cart_state only returned modifiers_summary, so the
+    // agent had no way to include per-item notes in the step-3
+    // cart-verify readback. New `notes` field carries the value
+    // through; finalize readback handles it server-side via
+    // readbackText (also in this PR), so this just covers the
+    // intermediate cart-state turn.
+    await startCall(callId);
+    const { data: options } = await serviceClient
+      .from('modifier_options')
+      .select('id, name')
+      .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+    const whiteRiceId = options!.find((o) => o.name === 'White rice')!.id;
+
+    await callFn('vapi_add_item', {
+      call_id: callId,
+      arguments: {
+        menu_item_id: CALIFORNIA_ROLL_ID,
+        quantity: 1,
+        modifiers: [{ modifier_option_id: whiteRiceId }],
+        notes: 'sauce on the side',
+      },
+    });
+
+    const { json } = await callFn<{
+      status: string;
+      items: Array<{ name: string; modifiers_summary: string; notes: string }>;
+    }>('vapi_get_cart_state', { call_id: callId });
+    expect(json.status).toBe('ok');
+    expect(json.items).toHaveLength(1);
+    expect(json.items[0]?.modifiers_summary).toContain('White rice');
+    expect(json.items[0]?.notes).toBe('sauce on the side');
+  });
+
+  it('get_cart_state returns empty-string notes when none set (stable shape)', async () => {
+    await startCall(callId);
+    const { data: options } = await serviceClient
+      .from('modifier_options')
+      .select('id, name')
+      .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+    const whiteRiceId = options!.find((o) => o.name === 'White rice')!.id;
+
+    await callFn('vapi_add_item', {
+      call_id: callId,
+      arguments: {
+        menu_item_id: CALIFORNIA_ROLL_ID,
+        quantity: 1,
+        modifiers: [{ modifier_option_id: whiteRiceId }],
+      },
+    });
+
+    const { json } = await callFn<{
+      status: string;
+      items: Array<{ notes: string }>;
+    }>('vapi_get_cart_state', { call_id: callId });
+    expect(json.items[0]?.notes).toBe('');
+  });
 });
 
 describe('vapi_finalize_order', () => {
