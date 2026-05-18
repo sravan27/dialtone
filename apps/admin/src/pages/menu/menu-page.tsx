@@ -666,7 +666,7 @@ export function MenuPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           onClick={() => toggle86(item)}
-                          className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                          className={`inline-flex min-h-9 items-center rounded-full px-3 py-1 text-xs font-medium ${
                             item.is_available
                               ? 'bg-emerald-500/20 text-emerald-300'
                               : 'bg-red-500/20 text-red-400'

@@ -1154,7 +1154,10 @@ function OrderCard({
         )}
       </div>
 
-      {/* Advance */}
+      {/* Advance — `min-h-11` is the kitchen-tap target (44px iOS / 48dp
+          Material). This button fires the kitchen workflow (advance to
+          Preparing / Ready / Completed) so missing-tap risk is real
+          even though the kitchen-tablet form factor is roomy. */}
       <button
         type="button"
         disabled={isUpdating}
@@ -1162,7 +1165,7 @@ function OrderCard({
           event.stopPropagation();
           void onAdvance(order);
         }}
-        className={`block w-full border-t border-line px-3.5 py-2.5 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition focus:outline-none ${
+        className={`flex min-h-11 w-full items-center justify-center border-t border-line px-3.5 py-3 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition focus:outline-none ${
           isUpdating
             ? 'cursor-wait text-fg-faint'
             : order.status === 'ready'
@@ -1185,7 +1188,7 @@ function FlatButton({
   children: React.ReactNode;
   onClick: () => void;
 }) {
-  const base = 'rounded border px-2.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider transition';
+  const base = 'inline-flex min-h-9 items-center rounded border px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider transition';
   const tone = active
     ? 'border-accent-green/40 bg-accent-green/10 text-accent-green'
     : 'border-line bg-rail text-fg-muted hover:border-accent-cyan/30 hover:bg-accent-cyan/5 hover:text-accent-cyan';

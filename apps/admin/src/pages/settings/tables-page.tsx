@@ -252,13 +252,13 @@ function TableModal({ restaurantId, locationId, editing, onClose, onSaved }: Tab
             {tags.map((t) => (
               <span
                 key={t}
-                className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-xs text-stone-200"
+                className="inline-flex items-center gap-1 rounded-full bg-white/10 py-1 pl-3 pr-1 text-xs text-stone-200"
               >
                 {t}
                 <button
                   type="button"
                   onClick={() => removeTag(t)}
-                  className="text-stone-500 hover:text-stone-200"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-stone-500 hover:bg-white/10 hover:text-stone-200"
                   aria-label={`Remove ${t}`}
                 >
                   ✕
@@ -285,7 +285,7 @@ function TableModal({ restaurantId, locationId, editing, onClose, onSaved }: Tab
                 key={t}
                 type="button"
                 onClick={() => addTag(t)}
-                className="rounded-full border border-white/10 px-2 py-0.5 text-xs text-stone-400 hover:bg-white/5 hover:text-stone-200"
+                className="inline-flex min-h-9 items-center rounded-full border border-white/10 px-3 py-1 text-xs text-stone-400 hover:bg-white/5 hover:text-stone-200"
               >
                 + {t}
               </button>
