@@ -295,9 +295,16 @@ export function OrdersPage() {
 
   return (
     <div className="flex h-full">
-      {/* Left: header + pills + table */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <div className="flex flex-col gap-4 border-b border-white/10 px-6 py-5">
+      {/* Left: header + pills + table. Hidden on mobile when an order is
+          selected — the detail aside takes the viewport. md+ always shows
+          both side-by-side. */}
+      <div
+        className={
+          (selected ? 'hidden md:flex' : 'flex') +
+          ' flex-1 flex-col overflow-hidden'
+        }
+      >
+        <div className="flex flex-col gap-4 border-b border-white/10 px-4 py-4 md:px-6 md:py-5">
           <div className="flex items-center justify-between gap-4">
             <div>
               <h1 className="text-2xl font-medium tracking-tight text-stone-100">Orders</h1>
@@ -328,8 +335,8 @@ export function OrdersPage() {
                   onClick={() => setStatusFilter(key)}
                   className={
                     active
-                      ? 'inline-flex items-center gap-1.5 rounded-md bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-900 transition-colors'
-                      : 'inline-flex items-center gap-1.5 rounded-md bg-stone-900 px-2.5 py-1 text-xs font-medium text-stone-400 ring-1 ring-stone-800 transition-colors hover:bg-stone-800 hover:text-stone-200'
+                      ? 'inline-flex items-center gap-1.5 rounded-md bg-stone-100 px-3 py-2 text-xs font-medium text-stone-900 transition-colors md:px-2.5 md:py-1'
+                      : 'inline-flex items-center gap-1.5 rounded-md bg-stone-900 px-3 py-2 text-xs font-medium text-stone-400 ring-1 ring-stone-800 transition-colors hover:bg-stone-800 hover:text-stone-200 md:px-2.5 md:py-1'
                   }
                 >
                   {label}
@@ -342,7 +349,7 @@ export function OrdersPage() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto px-6 py-5">
+        <div className="flex-1 overflow-auto px-4 py-4 md:px-6 md:py-5">
           {loading ? (
             <div className="flex h-full items-center justify-center">
               <Spinner size="lg" />
@@ -353,8 +360,9 @@ export function OrdersPage() {
             </div>
           ) : (
             <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-900">
+              {/* Column headers — desktop only; mobile rows are self-labeling. */}
               <div
-                className="grid items-center gap-3 border-b border-stone-800 bg-stone-900/80 px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-stone-500"
+                className="hidden items-center gap-3 border-b border-stone-800 bg-stone-900/80 px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-stone-500 md:grid"
                 style={{ gridTemplateColumns: GRID_TEMPLATE }}
               >
                 <div>Order</div>
@@ -373,34 +381,44 @@ export function OrdersPage() {
                     <div
                       key={order.id}
                       onClick={() => setSelected(order)}
+                      // Mobile: flex column, three stacked sub-rows. Desktop:
+                      // single grid row with the original six columns. Inner
+                      // wrappers use `md:contents` to disappear into the grid
+                      // on desktop so DOM order = column order.
                       className={
-                        'grid cursor-pointer items-center gap-3 px-4 py-3 text-sm transition-colors ' +
+                        'flex cursor-pointer flex-col gap-1.5 px-4 py-3 text-sm transition-colors ' +
+                        'md:grid md:items-center md:gap-3 md:grid-cols-[70px_1fr_50px_90px_140px_110px] ' +
                         (!isLast ? 'border-b border-stone-800/60 ' : '') +
                         (isSelected
                           ? 'bg-stone-800/60 border-l-2 border-l-amber-500 pl-[14px]'
                           : 'hover:bg-stone-800/30')
                       }
-                      style={{ gridTemplateColumns: GRID_TEMPLATE }}
                     >
-                      <div className="font-mono text-sm font-medium text-stone-300 tabular-nums">
-                        #{String(order.order_number).padStart(3, '0')}
+                      <div className="flex items-center gap-3 md:contents">
+                        <div className="font-mono text-sm font-medium text-stone-300 tabular-nums">
+                          #{String(order.order_number).padStart(3, '0')}
+                        </div>
+                        <div className="min-w-0 flex-1 truncate text-stone-100">
+                          {order.customer_name ?? order.customer_phone}
+                        </div>
                       </div>
-                      <div className="truncate text-stone-100">
-                        {order.customer_name ?? order.customer_phone}
+
+                      <div className="flex items-center gap-3 md:contents">
+                        <div
+                          className="text-stone-500 md:text-center"
+                          title={order.fulfillment}
+                          aria-label={order.fulfillment}
+                        >
+                          <span className="text-base">{FULFILLMENT_ICON[order.fulfillment]}</span>
+                        </div>
+                        <div className="font-medium tabular-nums text-stone-100 md:text-right">
+                          {formatCents(order.total_cents)}
+                        </div>
+                        <div className="ml-auto md:ml-0">
+                          <OrderStatusBadge status={order.status} />
+                        </div>
                       </div>
-                      <div
-                        className="text-center text-stone-500"
-                        title={order.fulfillment}
-                        aria-label={order.fulfillment}
-                      >
-                        <span className="text-base">{FULFILLMENT_ICON[order.fulfillment]}</span>
-                      </div>
-                      <div className="text-right font-medium tabular-nums text-stone-100">
-                        {formatCents(order.total_cents)}
-                      </div>
-                      <div>
-                        <OrderStatusBadge status={order.status} />
-                      </div>
+
                       <div className="text-xs text-stone-500">
                         {ROW_FORMATTER.format(new Date(order.created_at))}
                       </div>
@@ -413,8 +431,26 @@ export function OrdersPage() {
         </div>
       </div>
 
-      {/* Right: detail panel — always rendered, shows empty state when no row selected */}
-      <aside className="w-[360px] shrink-0 overflow-auto border-l border-white/10 bg-stone-950 p-5">
+      {/* Right: detail panel. On mobile, only rendered when an order is
+          selected — takes the full viewport with a back button. On desktop,
+          always present as a 360px side rail (shows empty state when nothing
+          is selected). */}
+      <aside
+        className={
+          (selected ? 'flex' : 'hidden md:flex') +
+          ' w-full shrink-0 flex-col overflow-auto border-l border-white/10 bg-stone-950 p-4 md:w-[360px] md:p-5'
+        }
+      >
+        {selected && (
+          <button
+            type="button"
+            onClick={() => setSelected(null)}
+            className="mb-3 inline-flex items-center gap-1 self-start rounded-md px-2 py-2 text-sm text-stone-400 transition-colors hover:text-stone-200 md:hidden"
+          >
+            <span aria-hidden="true">←</span>
+            Back to orders
+          </button>
+        )}
         <OrderDetailPanel
           order={selected}
           items={items}
@@ -698,7 +734,7 @@ function OrderDetailPanel({
           <button
             onClick={() => void runAction(onResendPaymentLink)}
             disabled={busy}
-            className="flex-1 rounded-md bg-amber-500 px-3 py-2 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60"
+            className="min-h-11 flex-1 rounded-md bg-amber-500 px-3 py-2 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60 md:min-h-0"
           >
             Resend payment link
           </button>
@@ -706,7 +742,7 @@ function OrderDetailPanel({
           <button
             onClick={() => void runAction(onResendSms)}
             disabled={busy}
-            className="flex-1 rounded-md bg-stone-800 px-3 py-2 text-xs font-medium text-stone-200 ring-1 ring-stone-700 transition-colors hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="min-h-11 flex-1 rounded-md bg-stone-800 px-3 py-2 text-xs font-medium text-stone-200 ring-1 ring-stone-700 transition-colors hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-60 md:min-h-0"
           >
             Resend SMS
           </button>
@@ -715,7 +751,7 @@ function OrderDetailPanel({
           <button
             onClick={() => void runAction(onCancel)}
             disabled={busy}
-            className="flex-1 rounded-md px-3 py-2 text-xs font-medium text-red-400 ring-1 ring-red-950 transition-colors hover:bg-red-950/40 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-60"
+            className="min-h-11 flex-1 rounded-md px-3 py-2 text-xs font-medium text-red-400 ring-1 ring-red-950 transition-colors hover:bg-red-950/40 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-60 md:min-h-0"
           >
             Cancel order
           </button>

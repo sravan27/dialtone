@@ -281,7 +281,7 @@ export function NewOrderPage() {
 
   if (loadError) {
     return (
-      <div className="mx-auto max-w-2xl p-8">
+      <div className="mx-auto max-w-2xl p-4 md:p-8">
         <div className="mb-6">
           <button
             onClick={() => navigate('/orders')}
@@ -302,7 +302,7 @@ export function NewOrderPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl p-8">
+    <div className="mx-auto max-w-5xl p-4 md:p-8">
       <div className="mb-6 flex items-center gap-4">
         <button
           onClick={() => navigate('/orders')}
@@ -314,7 +314,7 @@ export function NewOrderPage() {
       </div>
 
       <form onSubmit={handleSubmit(onSubmit)} noValidate>
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 md:gap-8 lg:grid-cols-2">
           {/* Left: customer info + menu */}
           <div className="space-y-6">
             {/* Customer */}
@@ -482,7 +482,7 @@ export function NewOrderPage() {
                               <p className="text-xs text-stone-500">{formatCents(item.base_price_cents)}</p>
                             </div>
                           </div>
-                          <Button size="sm" variant="secondary" type="button" onClick={() => setPickerItem(item)}>
+                          <Button size="md" variant="secondary" type="button" onClick={() => setPickerItem(item)}>
                             + Add
                           </Button>
                         </div>
@@ -514,7 +514,7 @@ export function NewOrderPage() {
                           <button
                             type="button"
                             onClick={() => syncLineItems((prev) => decrementOrRemove(prev, l.line_key))}
-                            className="h-6 w-6 rounded-full bg-white/10 text-xs text-stone-300 hover:bg-white/20"
+                            className="h-9 w-9 rounded-full bg-white/10 text-sm text-stone-300 hover:bg-white/20"
                             aria-label="Decrease quantity"
                           >
                             −
@@ -523,7 +523,7 @@ export function NewOrderPage() {
                           <button
                             type="button"
                             onClick={() => syncLineItems((prev) => bumpQuantity(prev, l.line_key))}
-                            className="h-6 w-6 rounded-full bg-white/10 text-xs text-stone-300 hover:bg-white/20"
+                            className="h-9 w-9 rounded-full bg-white/10 text-sm text-stone-300 hover:bg-white/20"
                             aria-label="Increase quantity"
                           >
                             +
@@ -533,12 +533,12 @@ export function NewOrderPage() {
                         <span className="text-sm text-stone-400">{formatCents(l.line_total_cents)}</span>
                       </div>
                       {l.modifiers.length > 0 && (
-                        <p className="ml-[60px] text-xs text-stone-500">
+                        <p className="ml-[112px] text-xs text-stone-500">
                           {l.modifiers.map((m) => m.option_name).join(', ')}
                         </p>
                       )}
                       {l.notes && (
-                        <p className="ml-[60px] text-xs italic text-stone-400">
+                        <p className="ml-[112px] text-xs italic text-stone-400">
                           {l.notes}
                         </p>
                       )}
@@ -731,7 +731,7 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
 
   return (
     <Modal open={true} onClose={onCancel} title={item.name}>
-      <div className="space-y-4 max-h-[70vh] overflow-y-auto">
+      <div className="space-y-4 max-h-[55vh] overflow-y-auto md:max-h-[70vh]">
         {groups.length === 0 && (
           <p className="text-xs text-stone-500">No options to configure for this item.</p>
         )}

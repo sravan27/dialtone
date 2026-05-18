@@ -39,13 +39,17 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
         onClick={onClose}
         aria-hidden="true"
       />
-      {/* Panel */}
+      {/* Panel. `max-h-[calc(100dvh-2rem)]` plus `overflow-y-auto` is a
+          safety net — most modal bodies fit naturally and never trigger
+          the panel scroll. The ItemPicker on /orders/new has its own
+          inner `max-h-[55vh] overflow-y-auto` that wins for that case. */}
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
         className={cn(
-          'relative w-full rounded-2xl border border-white/10 bg-stone-900 p-6 shadow-xl',
+          'relative w-full overflow-y-auto rounded-2xl border border-white/10 bg-stone-900 p-4 shadow-xl md:p-6',
+          'max-h-[calc(100dvh-2rem)]',
           maxWidth,
         )}
       >
@@ -58,7 +62,7 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }:
           </h2>
           <button
             onClick={onClose}
-            className="rounded-md p-1 text-stone-400 hover:text-stone-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="-mr-1 inline-flex h-9 w-9 items-center justify-center rounded-md text-stone-400 hover:text-stone-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             aria-label="Close"
           >
             ✕
