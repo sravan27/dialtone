@@ -1,5 +1,31 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+
+/**
+ * Track whether we're below the `md` Tailwind breakpoint (768px).
+ * Used by AppLayout to gate the `inert` attribute on the off-canvas
+ * sidebar: when the drawer is closed on mobile, the entire <aside>
+ * is off-screen via `-translate-x-full` but CSS transforms do NOT
+ * remove the subtree from the tab order — keyboard users would Tab
+ * through invisible nav links and could activate routes they
+ * cannot see. `inert` removes the subtree from focus + pointer +
+ * AT entirely; gating on `isMobile` avoids accidentally inerting
+ * the always-visible desktop sidebar.
+ *
+ * Greptile P1 on PR #267.
+ */
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const handler = (e: MediaQueryListEvent): void => setIsMobile(e.matches);
+    mq.addEventListener('change', handler);
+    return (): void => mq.removeEventListener('change', handler);
+  }, []);
+  return isMobile;
+}
 import { cn } from '@dialtone/shared';
 import { useAuth } from '../../lib/auth-context';
 import { canManageHours, canManageMenu } from '../../lib/role';
@@ -42,6 +68,7 @@ export function AppLayout() {
   const { restaurant, staffRole, signOut, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const isMobile = useIsMobile();
   const [navOpen, setNavOpen] = useState(false);
 
   const primary = restaurant?.primary_color ?? FALLBACK_PRIMARY;
@@ -80,6 +107,22 @@ export function AppLayout() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [navOpen]);
+
+  // Lock body scroll while the mobile drawer is open. Without this,
+  // two-finger scroll on mobile Safari (and trackpad scroll on any
+  // browser narrow enough to be in mobile layout) reaches through
+  // the translucent backdrop and scrolls the underlying content —
+  // jarring during use, and causes a layout jump when the drawer
+  // closes. Gated on isMobile so we never touch body overflow on
+  // desktop where the sidebar is always visible. Captures the prior
+  // overflow value so we restore exactly what was there (defends
+  // against another component setting it). Greptile P2 on PR #267.
+  useEffect(() => {
+    if (!isMobile || !navOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return (): void => { document.body.style.overflow = prev; };
+  }, [isMobile, navOpen]);
 
   if (loading) {
     return (
@@ -169,9 +212,15 @@ export function AppLayout() {
         />
       )}
 
-      {/* Sidebar — drawer on mobile, fixed on desktop */}
+      {/* Sidebar — drawer on mobile, fixed on desktop.
+          `inert` when off-screen on mobile keeps keyboard users from
+          tabbing through invisible nav links (Greptile P1 on PR #267).
+          Gated on isMobile so the always-visible desktop sidebar is
+          NEVER inerted. */}
       <aside
         id="admin-sidebar"
+        inert={isMobile && !navOpen}
+        aria-hidden={isMobile && !navOpen}
         className={cn(
           'fixed inset-y-0 left-0 z-50 flex w-56 flex-col border-r border-white/10 bg-stone-900 transition-transform duration-200 ease-out md:relative md:translate-x-0',
           navOpen ? 'translate-x-0' : '-translate-x-full',
