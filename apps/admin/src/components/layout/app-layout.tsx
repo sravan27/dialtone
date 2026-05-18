@@ -73,6 +73,7 @@ export function AppLayout() {
       items: [
         { to: '/orders', label: 'Orders' },
         { to: '/reservations', label: 'Reservations' },
+        { to: '/calls', label: 'Calls' },
         ...(canManage ? [{ to: '/menu', label: 'Menu' }] : []),
         ...(canHours ? [{ to: '/hours', label: 'Hours' }] : []),
       ],

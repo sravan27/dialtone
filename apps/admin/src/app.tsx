@@ -17,6 +17,7 @@ import { ReservationRulesPage } from './pages/settings/reservation-rules-page';
 import { KnowledgePage } from './pages/settings/knowledge-page';
 import { AlcoholSettingsPage } from './pages/settings/alcohol-page';
 import { ReservationsPage } from './pages/reservations/reservations-page';
+import { CallsPage } from './pages/calls/calls-page';
 
 /**
  * Redirects unauthenticated users to /sign-in.
@@ -126,6 +127,7 @@ function AppRoutes() {
         <Route path="/orders" element={<OrdersPage />} />
         <Route path="/orders/new" element={<NewOrderPage />} />
         <Route path="/reservations" element={<ReservationsPage />} />
+        <Route path="/calls" element={<CallsPage />} />
         <Route
           path="/settings"
           element={

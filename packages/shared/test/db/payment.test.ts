@@ -1908,3 +1908,156 @@ describe('get_paid_order_totals', () => {
     expect((rivalTotals as Record<string, unknown>)['subtotal_cents']).toBe(1599);
   });
 });
+
+// ---------------------------------------------------------------------------
+// admin_resolve_callback (issue #228 — Admin Calls page)
+// ---------------------------------------------------------------------------
+
+describe('admin_resolve_callback', () => {
+  const createdCallbackIds: string[] = [];
+
+  afterEach(async () => {
+    if (createdCallbackIds.length > 0) {
+      await serviceClient.from('callback_requests').delete().in('id', createdCallbackIds);
+      createdCallbackIds.length = 0;
+    }
+  });
+
+  /** Seed a callback_requests row directly (faster + more focused than
+   *  running it through vapi_request_callback). */
+  async function seedCallback(restaurantId: string): Promise<string> {
+    const { data, error } = await serviceClient
+      .from('callback_requests')
+      .insert({
+        restaurant_id: restaurantId,
+        customer_phone: '+14155550199',
+        customer_name: 'Callback Test',
+        reason: 'caller_requested_human',
+        sla_minutes: 15,
+      })
+      .select('id')
+      .single();
+    if (error || !data) throw new Error(`seedCallback failed: ${error?.message}`);
+    createdCallbackIds.push(data.id);
+    return data.id;
+  }
+
+  it('rejects without an Authorization header (auth-first; no schema leak)', async () => {
+    // Pre-fix-pattern (schema-first) would return 400 with Zod's
+    // flattened error revealing the expected field shape. Auth-first
+    // returns a clean 401.
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_resolve_callback',
+      { callback_id: '00000000-0000-0000-0000-000000000000' },
+    );
+    expect(status).toBe(401);
+    expect(json.status).toBe('unauthorized');
+  });
+
+  it('returns 400 when callback_id is missing / malformed (after auth passes)', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_resolve_callback',
+      { callback_id: 'not-a-uuid' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(400);
+    expect(json.status).toBe('bad_request');
+  });
+
+  it('returns 404 for a callback that does not exist', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_resolve_callback',
+      { callback_id: '00000000-0000-0000-0000-000000000000' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+  });
+
+  it("rejects 403 when staff is from a different restaurant (Sui's staff can't resolve Rival's callbacks)", async () => {
+    // Load-bearing cross-tenant guard — explicitly called out in #228
+    // acceptance criteria.
+    const rivalCallbackId = await seedCallback(RIVAL_RAMEN_ID);
+    const suisToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_resolve_callback',
+      { callback_id: rivalCallbackId },
+      `Bearer ${suisToken}`,
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+
+    // And the row stays unresolved.
+    const { data: row } = await serviceClient
+      .from('callback_requests')
+      .select('resolved_at, resolved_by')
+      .eq('id', rivalCallbackId)
+      .single();
+    expect(row?.resolved_at).toBeNull();
+    expect(row?.resolved_by).toBeNull();
+  });
+
+  it('marks resolved with resolved_at + resolved_by set to the calling staff', async () => {
+    const callbackId = await seedCallback(SUIS_SUSHI_ID);
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{
+      status: string;
+      callback_id: string;
+      already_resolved: boolean;
+      resolved_at: string;
+      resolved_by: string;
+    }>('admin_resolve_callback', { callback_id: callbackId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.callback_id).toBe(callbackId);
+    expect(json.already_resolved).toBe(false);
+    expect(json.resolved_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(json.resolved_by).toMatch(/^[0-9a-f-]{36}$/);
+
+    const { data: row } = await serviceClient
+      .from('callback_requests')
+      .select('resolved_at, resolved_by')
+      .eq('id', callbackId)
+      .single();
+    expect(row?.resolved_at).not.toBeNull();
+    expect(row?.resolved_by).toBe(json.resolved_by);
+  });
+
+  it('is idempotent on a second call — returns already_resolved=true and does not clobber timestamps', async () => {
+    const callbackId = await seedCallback(SUIS_SUSHI_ID);
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const first = await callFn<{ resolved_at: string; resolved_by: string }>(
+      'admin_resolve_callback',
+      { callback_id: callbackId },
+      `Bearer ${accessToken}`,
+    );
+
+    // 1-second wait so a clobbered resolved_at would show a different value.
+    await new Promise((r) => setTimeout(r, 1100));
+
+    const { status, json: second } = await callFn<{
+      status: string;
+      already_resolved: boolean;
+      resolved_at: string;
+      resolved_by: string;
+    }>('admin_resolve_callback', { callback_id: callbackId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(second.status).toBe('ok');
+    expect(second.already_resolved).toBe(true);
+    // Original resolved_at + resolved_by preserved — not overwritten.
+    // Compare as Date instants: the first response carries
+    // new Date().toISOString() (always "...Z"), the second comes from
+    // Postgres which emits "...+00:00" — same instant, different
+    // string. Equality on the Date side proves the value didn't drift
+    // forward by the 1.1s sleep.
+    expect(new Date(second.resolved_at).getTime()).toBe(
+      new Date(first.json.resolved_at).getTime(),
+    );
+    expect(second.resolved_by).toBe(first.json.resolved_by);
+  });
+});
