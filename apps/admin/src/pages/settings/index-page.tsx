@@ -234,28 +234,28 @@ export function SettingsIndexPage() {
   return (
     <div className="mx-auto max-w-3xl p-4 md:p-8 space-y-6">
       <header className="space-y-1">
-        <h1 className="text-xl font-semibold text-stone-100">Settings</h1>
-        <p className="text-sm text-stone-400">
+        <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">Settings</h1>
+        <p className="text-sm text-stone-600 dark:text-stone-400">
           Restaurant-level options for the voice agent and customer-facing surfaces. Some
           settings have dedicated pages — see the cards below.
         </p>
       </header>
 
       {loading ? (
-        <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6">
+        <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6">
           <p className="text-sm text-stone-500">Loading…</p>
         </section>
       ) : loadError ? (
-        <section className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 md:p-6">
-          <p className="text-sm font-semibold text-red-300">Couldn't load settings</p>
-          <p className="mt-1 text-xs text-red-200/80">{loadError}</p>
+        <section className="rounded-xl border border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-red-500/10 p-4 md:p-6">
+          <p className="text-sm font-semibold text-red-700 dark:text-red-300">Couldn't load settings</p>
+          <p className="mt-1 text-xs text-red-700 dark:text-red-200/80">{loadError}</p>
         </section>
       ) : (
         <>
           {/* Specials in opening greeting (#137 / #245) */}
-          <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-3">
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-stone-200">Specials in opening greeting</h2>
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Specials in opening greeting</h2>
               <p className="text-xs text-stone-500">
                 When on, the agent announces today's specials in the opening line even
                 when reservations are enabled. When off (default), specials only appear
@@ -263,7 +263,7 @@ export function SettingsIndexPage() {
                 pre-framing the call as an order before the reservations question.
               </p>
             </div>
-            <label className="flex items-center gap-3 text-sm text-stone-300">
+            <label className="flex items-center gap-3 text-sm text-stone-700 dark:text-stone-300">
               <input
                 type="checkbox"
                 checked={announceSpecials}
@@ -286,7 +286,7 @@ export function SettingsIndexPage() {
                 Save
               </Button>
               {specialsSave.kind === 'saved' && (
-                <span className="text-xs text-emerald-400">Saved.</span>
+                <span className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</span>
               )}
               {specialsSave.kind === 'error' && (
                 <FieldError message={specialsSave.message} />
@@ -295,9 +295,9 @@ export function SettingsIndexPage() {
           </section>
 
           {/* Voice agent tone */}
-          <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-3">
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-stone-200">Voice agent tone</h2>
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Voice agent tone</h2>
               <p className="text-xs text-stone-500">
                 Drives the agent's spoken style across every call — greeting,
                 modifier reads, cart confirmation, goodbye. Pick one.
@@ -307,7 +307,7 @@ export function SettingsIndexPage() {
               {TONE_OPTIONS.map((opt) => (
                 <label
                   key={opt.value}
-                  className="flex items-start gap-3 rounded-lg border border-white/5 bg-stone-900 p-3 text-sm text-stone-300 cursor-pointer hover:bg-white/5"
+                  className="flex items-start gap-3 rounded-lg border border-stone-200 dark:border-white/5 bg-white dark:bg-stone-900 p-3 text-sm text-stone-700 dark:text-stone-300 cursor-pointer hover:bg-stone-100 dark:hover:bg-white/5"
                 >
                   <input
                     type="radio"
@@ -321,7 +321,7 @@ export function SettingsIndexPage() {
                     className="mt-0.5 h-4 w-4 accent-[var(--brand-primary)]"
                   />
                   <div className="space-y-0.5">
-                    <p className="font-medium text-stone-100">{opt.label}</p>
+                    <p className="font-medium text-stone-900 dark:text-stone-100">{opt.label}</p>
                     <p className="text-xs text-stone-500">{opt.helper}</p>
                   </div>
                 </label>
@@ -338,16 +338,16 @@ export function SettingsIndexPage() {
                 Save
               </Button>
               {toneSave.kind === 'saved' && (
-                <span className="text-xs text-emerald-400">Saved.</span>
+                <span className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</span>
               )}
               {toneSave.kind === 'error' && <FieldError message={toneSave.message} />}
             </div>
           </section>
 
           {/* Voice agent name */}
-          <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-3">
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-stone-200">Voice agent name</h2>
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Voice agent name</h2>
               <p className="text-xs text-stone-500">
                 Optional. When set, the agent answers "What's your name?" with this name.
                 Use a phonetic respelling (e.g. <span className="font-mono">My-tay</span> for
@@ -367,7 +367,7 @@ export function SettingsIndexPage() {
                   placeholder="Leave blank for no name"
                 />
                 {agentNameSave.kind === 'saved' && (
-                  <p className="text-xs text-emerald-400">Saved.</p>
+                  <p className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
                 )}
                 {agentNameSave.kind === 'error' && (
                   <FieldError message={agentNameSave.message} />
@@ -386,9 +386,9 @@ export function SettingsIndexPage() {
           </section>
 
           {/* Voice ID */}
-          <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-3">
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-stone-200">Voice ID (ElevenLabs)</h2>
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Voice ID (ElevenLabs)</h2>
               <p className="text-xs text-stone-500">
                 Optional override of the default voice. Paste an ElevenLabs voice ID.
                 The Vapi assistant must have your ElevenLabs API key wired for custom
@@ -409,7 +409,7 @@ export function SettingsIndexPage() {
                   className="font-mono"
                 />
                 {voiceIdSave.kind === 'saved' && (
-                  <p className="text-xs text-emerald-400">Saved.</p>
+                  <p className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
                 )}
                 {voiceIdSave.kind === 'error' && (
                   <FieldError message={voiceIdSave.message} />
@@ -428,9 +428,9 @@ export function SettingsIndexPage() {
           </section>
 
           {/* Tagline */}
-          <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-3">
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-stone-200">Tagline</h2>
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Tagline</h2>
               <p className="text-xs text-stone-500">
                 Optional short marketing line (up to 120 characters). Used on the
                 customer-facing post-payment pages and reserved for SMS signatures
@@ -452,7 +452,7 @@ export function SettingsIndexPage() {
                 {taglineLength}/120
               </p>
               {taglineSave.kind === 'saved' && (
-                <p className="text-xs text-emerald-400">Saved.</p>
+                <p className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
               )}
               {taglineSave.kind === 'error' && (
                 <FieldError message={taglineSave.message} />
@@ -483,9 +483,9 @@ export function SettingsIndexPage() {
             <NavLink
               key={card.to}
               to={card.to}
-              className="rounded-xl border border-white/10 bg-white/5 p-4 transition-colors hover:bg-white/10"
+              className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 transition-colors hover:bg-stone-200 dark:hover:bg-white/10"
             >
-              <p className="text-sm font-semibold text-stone-100">{card.title}</p>
+              <p className="text-sm font-semibold text-stone-900 dark:text-stone-100">{card.title}</p>
               <p className="mt-1 text-xs text-stone-500">{card.description}</p>
             </NavLink>
           ))}

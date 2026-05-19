@@ -18,11 +18,12 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 const STORAGE_KEY = 'dialtone.admin.theme';
-// Default stays `'dark'` for the shell + UI-primitive PR so existing
-// operators see no change. Pages are still styled for dark; the default
-// flips to `'light'` in the final #278 PR once every page renders cleanly
-// in both themes. Until then, light is opt-in via the sun/moon toggle.
-const DEFAULT_THEME: Theme = 'dark';
+// Default is `'light'` — the customer-facing post-payment pages are
+// light-themed and admin now matches, addressing pre-launch customer
+// pushback on the dark-only operator surface (#278). Operators who
+// prefer the original dark theme toggle via the sun/moon button in
+// the sidebar.
+const DEFAULT_THEME: Theme = 'light';
 
 function readStored(): Theme {
   if (typeof window === 'undefined') return DEFAULT_THEME;

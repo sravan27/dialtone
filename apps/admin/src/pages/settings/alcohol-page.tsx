@@ -125,18 +125,18 @@ export function AlcoholSettingsPage() {
   return (
     <div className="mx-auto max-w-3xl p-4 md:p-8 space-y-6">
       <header className="space-y-1">
-        <h1 className="text-xl font-semibold text-stone-100">Alcohol</h1>
-        <p className="text-sm text-stone-400">
+        <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">Alcohol</h1>
+        <p className="text-sm text-stone-600 dark:text-stone-400">
           When enabled, the voice agent will offer alcoholic items, customers see an
           ID-required note in their confirmation SMS, and the kitchen tablet flags the
           order for ID verification at handoff.
         </p>
       </header>
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-4 md:p-6 space-y-4">
+      <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div className="space-y-0.5">
-            <h2 className="text-sm font-semibold text-stone-200">Alcohol service</h2>
+            <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Alcohol service</h2>
             <p className="text-xs text-stone-500">
               Master gate. Individual items are flagged on the Menu page.
             </p>
@@ -154,18 +154,18 @@ export function AlcoholSettingsPage() {
               disabled={saving || !canEnable}
               className="h-5 w-5 accent-amber-500"
             />
-            <span className="text-sm text-stone-300">
+            <span className="text-sm text-stone-700 dark:text-stone-300">
               {alcoholEnabled ? 'Enabled' : 'Disabled'}
             </span>
           </label>
         </div>
 
         {autoDisabledFor && (
-          <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-200">
+          <div className="rounded-lg border border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-red-500/10 p-3 text-xs text-red-800 dark:text-red-200">
             <p className="font-semibold">
               Auto-disabled: location state changed to {autoDisabledFor}
             </p>
-            <p className="mt-1 text-red-300/80">
+            <p className="mt-1 text-red-600 dark:text-red-300/80">
               Alcohol service was previously enabled, but your location state ({autoDisabledFor})
               is on the deny list. The setting was automatically turned off so the voice agent,
               kitchen, and customer SMS stop offering alcohol items. To re-enable, change your
@@ -175,11 +175,11 @@ export function AlcoholSettingsPage() {
         )}
 
         {!stateAllows && !autoDisabledFor && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+          <div className="rounded-lg border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
             <p className="font-semibold">
               State law gate: {stateCode}
             </p>
-            <p className="mt-1 text-amber-300/80">
+            <p className="mt-1 text-amber-600 dark:text-amber-300/80">
               Off-premise alcohol service is not currently permitted in {stateCode}.
               The toggle is disabled here. If your jurisdiction has changed, talk to
               support — the deny list ships with the app and updates with releases.
@@ -188,21 +188,21 @@ export function AlcoholSettingsPage() {
         )}
 
         {error && (
-          <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>
+          <p className="rounded-lg bg-red-50 dark:bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">{error}</p>
         )}
 
         {savedAt !== null && (
-          <p className="text-xs text-emerald-400">Saved.</p>
+          <p className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
         )}
 
-        <div className="border-t border-white/10 pt-3 text-xs text-stone-500">
-          <p className="mb-1 font-semibold text-stone-400">Deny-list states ({policy.alcoholDenyListedStates().length})</p>
+        <div className="border-t border-stone-200 dark:border-white/10 pt-3 text-xs text-stone-500">
+          <p className="mb-1 font-semibold text-stone-600 dark:text-stone-400">Deny-list states ({policy.alcoholDenyListedStates().length})</p>
           <p>{policy.alcoholDenyListedStates().join(', ')}</p>
         </div>
       </section>
 
-      <section className="rounded-xl border border-amber-500/20 bg-amber-500/[0.04] p-5 text-xs text-amber-200/80 space-y-2">
-        <p className="font-semibold text-amber-300">Operator responsibility</p>
+      <section className="rounded-xl border border-amber-200 dark:border-amber-500/20 bg-amber-500/[0.04] p-5 text-xs text-amber-700 dark:text-amber-200/80 space-y-2">
+        <p className="font-semibold text-amber-700 dark:text-amber-300">Operator responsibility</p>
         <p>
           You are responsible for verifying that your restaurant is licensed to sell
           alcohol via the fulfillment paths offered (pickup, delivery). The deny list
