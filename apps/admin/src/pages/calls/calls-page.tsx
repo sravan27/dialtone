@@ -94,10 +94,10 @@ const TAB_LABEL: Record<TabKey, string> = {
 };
 
 const CALL_TYPE_BADGE: Record<CallType, string> = {
-  pickup: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
-  reservation: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
-  callback: 'bg-amber-500/15 text-amber-300 ring-amber-500/30',
-  other: 'bg-stone-500/15 text-stone-300 ring-stone-500/30',
+  pickup: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 ring-emerald-500/30',
+  reservation: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 ring-sky-500/30',
+  callback: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 ring-amber-500/30',
+  other: 'bg-stone-500/15 text-stone-700 dark:text-stone-300 ring-stone-500/30',
 };
 
 export function CallsPage() {
@@ -312,8 +312,8 @@ export function CallsPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-8">
       <header className="space-y-1">
-        <h1 className="text-xl font-semibold text-stone-100">Calls</h1>
-        <p className="text-sm text-stone-400">
+        <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">Calls</h1>
+        <p className="text-sm text-stone-600 dark:text-stone-400">
           Every voice call, with pending callbacks called out so staff can follow up.
         </p>
       </header>
@@ -332,8 +332,8 @@ export function CallsPage() {
                 // chrome-ish desktop sizing.
                 'rounded-lg px-3 py-3.5 text-xs font-medium transition-colors md:py-1.5 ' +
                 (range === opt.key
-                  ? 'bg-white/10 text-stone-100'
-                  : 'text-stone-400 hover:bg-white/5 hover:text-stone-200')
+                  ? 'bg-stone-900 text-stone-50 dark:bg-white/10 dark:text-stone-100'
+                  : 'text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/5 hover:text-stone-900 dark:hover:text-stone-200')
               }
             >
               {opt.label}
@@ -341,13 +341,13 @@ export function CallsPage() {
           ))}
         </div>
         {openCallbackCount > 0 && activeTab !== 'callback' && (
-          <span className="rounded-full bg-amber-500/15 px-3 py-1 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30 md:ml-auto">
+          <span className="rounded-full bg-amber-100 dark:bg-amber-500/15 px-3 py-1 text-xs font-medium text-amber-700 dark:text-amber-300 ring-1 ring-amber-300 dark:ring-amber-500/30 md:ml-auto">
             {openCallbackCount} pending callback{openCallbackCount === 1 ? '' : 's'}
           </span>
         )}
       </div>
 
-      <div className="flex flex-wrap gap-1 border-b border-white/10">
+      <div className="flex flex-wrap gap-1 border-b border-stone-200 dark:border-white/10">
         {(Object.keys(TAB_LABEL) as TabKey[]).map((k) => (
           <button
             key={k}
@@ -357,8 +357,8 @@ export function CallsPage() {
               // py-3 + text-sm (20px line-height) = 44px on mobile.
               '-mb-px rounded-t-lg border-b-2 px-3 py-3 text-sm font-medium transition-colors md:py-2 ' +
               (activeTab === k
-                ? 'border-[var(--brand-primary)] text-stone-100'
-                : 'border-transparent text-stone-400 hover:text-stone-200')
+                ? 'border-[var(--brand-primary)] text-stone-900 dark:text-stone-100'
+                : 'border-transparent text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200')
             }
           >
             {TAB_LABEL[k]}{' '}
@@ -368,15 +368,15 @@ export function CallsPage() {
       </div>
 
       {loading ? (
-        <section className="rounded-xl border border-white/10 bg-white/5 p-6">
+        <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-6">
           <p className="text-sm text-stone-500">Loading…</p>
         </section>
       ) : filtered.length === 0 ? (
-        <section className="rounded-xl border border-white/10 bg-white/5 p-6 text-center">
+        <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-6 text-center">
           <p className="text-sm text-stone-500">No calls in this view.</p>
         </section>
       ) : (
-        <ul className="divide-y divide-white/10 overflow-hidden rounded-xl border border-white/10 bg-white/5">
+        <ul className="divide-y divide-white/10 overflow-hidden rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5">
           {filtered.map((row) => (
             <CallRowItem
               key={row.id}
@@ -430,7 +430,7 @@ function CallRowItem({
       <button
         type="button"
         onClick={onToggle}
-        className="flex w-full flex-col gap-1.5 px-4 py-3 text-left transition-colors hover:bg-white/5 md:flex-row md:items-center md:gap-3"
+        className="flex w-full flex-col gap-1.5 px-4 py-3 text-left transition-colors hover:bg-stone-100 dark:hover:bg-white/5 md:flex-row md:items-center md:gap-3"
       >
         {/* Row 1 on mobile: timestamp + chevron split. On desktop: timestamp is the first cell. */}
         <div className="flex items-center justify-between md:contents">
@@ -443,7 +443,7 @@ function CallRowItem({
 
         {/* Row 2 on mobile: phone left, badge + duration right. On desktop: each is its own cell. */}
         <div className="flex items-center justify-between gap-2 md:contents">
-          <span className="text-sm text-stone-200 md:w-40 md:shrink-0">
+          <span className="text-sm text-stone-800 dark:text-stone-200 md:w-40 md:shrink-0">
             {formatPhoneE164(row.customer_phone) || <span className="text-stone-600">unknown</span>}
           </span>
           <div className="flex items-center gap-2 md:contents">
@@ -462,7 +462,7 @@ function CallRowItem({
         </div>
 
         {/* Outcome — own line on mobile (wraps freely), flex-1 + truncate on desktop. */}
-        <span className="text-sm text-stone-300 md:flex-1 md:truncate">{outcome}</span>
+        <span className="text-sm text-stone-700 dark:text-stone-300 md:flex-1 md:truncate">{outcome}</span>
 
         {isOpenCallback && (
           <span
@@ -483,7 +483,7 @@ function CallRowItem({
               // self-end + min-h-11 (~44px) so the button sits flush right
               // on the mobile stack with a comfortable tap target. md:
               // overrides restore the inline desktop appearance.
-              'inline-flex shrink-0 items-center self-end rounded-lg bg-amber-500/20 px-3 py-2 text-xs font-medium text-amber-200 ring-1 ring-amber-500/30 transition-colors min-h-11 md:min-h-0 md:self-auto md:py-1 ' +
+              'inline-flex shrink-0 items-center self-end rounded-lg bg-amber-100 dark:bg-amber-500/20 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-200 ring-1 ring-amber-300 dark:ring-amber-500/30 transition-colors min-h-11 md:min-h-0 md:self-auto md:py-1 ' +
               (resolveBusy
                 ? 'cursor-wait opacity-50'
                 : 'cursor-pointer hover:bg-amber-500/30')
@@ -505,7 +505,7 @@ function CallRowItem({
 
 function CallDetail({ row, resolveError }: { row: CallRow; resolveError: string | null }) {
   return (
-    <div className="space-y-3 border-t border-white/5 bg-stone-950/40 px-4 py-3 text-xs">
+    <div className="space-y-3 border-t border-stone-200 dark:border-white/5 bg-stone-50 dark:bg-stone-950/40 px-4 py-3 text-xs">
       <div className="grid grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-4">
         <Field label="Ended">
           {row.ended_at ? formatDateTime(row.ended_at) : <Muted>—</Muted>}
@@ -520,8 +520,8 @@ function CallDetail({ row, resolveError }: { row: CallRow; resolveError: string 
       </div>
 
       {row.callback && (
-        <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 space-y-1.5">
-          <p className="text-xs font-semibold text-amber-300">Callback request</p>
+        <div className="rounded-lg border border-amber-200 dark:border-amber-500/20 bg-amber-50 dark:bg-amber-500/5 p-3 space-y-1.5">
+          <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">Callback request</p>
           <Field label="Reason">{humanizedCallbackReason(row.callback.reason)}</Field>
           <Field label="Name">
             {row.callback.customer_name ?? <Muted>not captured</Muted>}
@@ -536,7 +536,7 @@ function CallDetail({ row, resolveError }: { row: CallRow; resolveError: string 
             <Field label="Resolved">{formatDateTime(row.callback.resolved_at)}</Field>
           )}
           {resolveError && (
-            <p className="rounded-md bg-red-500/10 px-2 py-1 text-red-300">{resolveError}</p>
+            <p className="rounded-md bg-red-100 dark:bg-red-500/10 px-2 py-1 text-red-700 dark:text-red-300">{resolveError}</p>
           )}
         </div>
       )}
@@ -561,10 +561,10 @@ function CallDetail({ row, resolveError }: { row: CallRow; resolveError: string 
         </div>
       )}
 
-      <details className="rounded-lg border border-white/5 bg-stone-900/50 p-2">
-        <summary className="cursor-pointer text-stone-400">Transcript</summary>
+      <details className="rounded-lg border border-stone-200 dark:border-white/5 bg-stone-100 dark:bg-stone-900/50 p-2">
+        <summary className="cursor-pointer text-stone-600 dark:text-stone-400">Transcript</summary>
         {row.transcript ? (
-          <pre className="mt-2 whitespace-pre-wrap break-words text-stone-300">
+          <pre className="mt-2 whitespace-pre-wrap break-words text-stone-700 dark:text-stone-300">
             {row.transcript}
           </pre>
         ) : (
@@ -579,7 +579,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return (
     <div className="space-y-0.5">
       <p className="text-[10px] uppercase tracking-wider text-stone-500">{label}</p>
-      <p className="text-stone-200">{children}</p>
+      <p className="text-stone-800 dark:text-stone-200">{children}</p>
     </div>
   );
 }

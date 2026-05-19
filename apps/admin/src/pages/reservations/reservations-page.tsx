@@ -231,7 +231,7 @@ export function ReservationsPage() {
 
   if (!location) {
     return (
-      <div className="p-8 text-sm text-stone-400">No primary location configured.</div>
+      <div className="p-8 text-sm text-stone-600 dark:text-stone-400">No primary location configured.</div>
     );
   }
 
@@ -247,18 +247,18 @@ export function ReservationsPage() {
         }
       >
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-4 md:px-6">
-          <h1 className="mr-auto text-xl font-semibold text-stone-100">Reservations</h1>
+        <div className="flex flex-wrap items-center gap-3 border-b border-stone-200 dark:border-white/10 px-4 py-4 md:px-6">
+          <h1 className="mr-auto text-xl font-semibold text-stone-900 dark:text-stone-100">Reservations</h1>
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value as ReservationStatus | 'all')}
-            className="rounded-lg border border-white/10 bg-stone-900 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)] md:py-1.5"
+            className="rounded-lg border border-stone-200 dark:border-white/10 bg-white dark:bg-stone-900 px-3 py-2 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)] md:py-1.5"
           >
             {FILTERS.map((f) => (
               <option key={f.value} value={f.value}>{f.label}</option>
             ))}
           </select>
-          <label className="flex items-center gap-2 text-xs text-stone-400">
+          <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
             <input
               type="checkbox"
               checked={todayOnly}
@@ -270,7 +270,7 @@ export function ReservationsPage() {
         </div>
 
         {error && (
-          <div className="border-b border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-300 md:px-6">
+          <div className="border-b border-red-200 dark:border-red-500/30 bg-red-100 dark:bg-red-500/10 px-4 py-2 text-xs text-red-700 dark:text-red-300 md:px-6">
             {error.message}
           </div>
         )}
@@ -288,27 +288,27 @@ export function ReservationsPage() {
                 : 'No reservations match the current filter.'}
             </p>
           ) : (
-            <div className="divide-y divide-white/5">
+            <div className="divide-y divide-stone-200 dark:divide-white/5">
               {grouped.map((g) => (
                 <div key={g.label}>
-                  <div className="sticky top-0 z-10 bg-stone-950/95 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-stone-500 md:px-6">
+                  <div className="sticky top-0 z-10 bg-stone-50/95 dark:bg-stone-950/95 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-stone-500 md:px-6">
                     {g.label}
                   </div>
                   {g.rows.map((r) => (
                     <button
                       key={r.id}
                       onClick={() => setSelected(r)}
-                      className={`flex w-full items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-white/5 md:gap-4 md:px-6 ${
+                      className={`flex w-full items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-stone-100 dark:hover:bg-white/5 md:gap-4 md:px-6 ${
                         selected?.id === r.id ? 'bg-white/5' : ''
                       }`}
                     >
-                      <span className="shrink-0 text-sm font-medium text-stone-100 md:w-20">
+                      <span className="shrink-0 text-sm font-medium text-stone-900 dark:text-stone-100 md:w-20">
                         {formatTimeInTz(r.requested_for, tz)}
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-sm text-stone-200">
+                      <span className="min-w-0 flex-1 truncate text-sm text-stone-800 dark:text-stone-200">
                         {r.customer_name ?? r.customer_phone}
                       </span>
-                      <span className="shrink-0 text-right text-sm text-stone-300 md:w-16">
+                      <span className="shrink-0 text-right text-sm text-stone-700 dark:text-stone-300 md:w-16">
                         {r.party_size}
                         <span className="hidden md:inline">
                           {' '}
@@ -336,11 +336,11 @@ export function ReservationsPage() {
           picker on mobile (iOS wheel / Android dropdown), so no custom
           bottom-sheet component is needed. */}
       {selected && (
-        <aside className="flex w-full shrink-0 flex-col gap-5 overflow-auto border-l border-white/10 bg-stone-900 p-4 md:w-96 md:p-6">
+        <aside className="flex w-full shrink-0 flex-col gap-5 overflow-auto border-l border-stone-200 dark:border-white/10 bg-white dark:bg-stone-900 p-4 md:w-96 md:p-6">
           <button
             type="button"
             onClick={() => setSelected(null)}
-            className="-ml-2 inline-flex items-center gap-1 self-start rounded-md px-2 py-2 text-sm text-stone-400 transition-colors hover:text-stone-200 md:hidden"
+            className="-ml-2 inline-flex items-center gap-1 self-start rounded-md px-2 py-2 text-sm text-stone-600 dark:text-stone-400 transition-colors hover:text-stone-800 dark:hover:text-stone-200 md:hidden"
           >
             <span aria-hidden="true">←</span>
             Back to reservations
@@ -348,11 +348,11 @@ export function ReservationsPage() {
           <div className="flex items-start justify-between">
             <div>
               <p className="text-xs uppercase tracking-wide text-stone-500">Reservation</p>
-              <p className="font-mono text-xs text-stone-400">{selected.id.slice(0, 8)}…</p>
+              <p className="font-mono text-xs text-stone-600 dark:text-stone-400">{selected.id.slice(0, 8)}…</p>
             </div>
             <button
               onClick={() => setSelected(null)}
-              className="-mr-1 inline-flex h-9 w-9 items-center justify-center rounded-md text-stone-500 hover:text-stone-300"
+              className="-mr-1 inline-flex h-9 w-9 items-center justify-center rounded-md text-stone-500 hover:text-stone-700 dark:hover:text-stone-300"
               aria-label="Close"
             >✕</button>
           </div>
@@ -380,7 +380,7 @@ export function ReservationsPage() {
                 value={selected.table_id ?? ''}
                 onChange={(e) => void assignTable(selected, e.target.value || null)}
                 disabled={busyId === selected.id}
-                className="w-full rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+                className="w-full rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-stone-950 px-3 py-2 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
               >
                 <option value="">— Unassigned —</option>
                 {tables
@@ -423,7 +423,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   return (
     <div className="flex justify-between gap-4">
       <span className="text-stone-500">{label}</span>
-      <span className="text-right text-stone-200">{children}</span>
+      <span className="text-right text-stone-800 dark:text-stone-200">{children}</span>
     </div>
   );
 }

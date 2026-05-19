@@ -304,11 +304,11 @@ export function OrdersPage() {
           ' flex-1 flex-col overflow-hidden'
         }
       >
-        <div className="flex flex-col gap-4 border-b border-white/10 px-4 py-4 md:px-6 md:py-5">
+        <div className="flex flex-col gap-4 border-b border-stone-200 px-4 py-4 md:px-6 md:py-5 dark:border-white/10">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-medium tracking-tight text-stone-100">Orders</h1>
-              <p className="mt-0.5 text-sm text-stone-500">
+              <h1 className="text-2xl font-medium tracking-tight text-stone-900 dark:text-stone-100">Orders</h1>
+              <p className="mt-0.5 text-sm text-stone-500 dark:text-stone-500">
                 {orders.length} {orders.length === 1 ? 'order' : 'orders'} today
               </p>
             </div>
@@ -335,12 +335,12 @@ export function OrdersPage() {
                   onClick={() => setStatusFilter(key)}
                   className={
                     active
-                      ? 'inline-flex items-center gap-1.5 rounded-md bg-stone-100 px-3 py-2 text-xs font-medium text-stone-900 transition-colors md:px-2.5 md:py-1'
-                      : 'inline-flex items-center gap-1.5 rounded-md bg-stone-900 px-3 py-2 text-xs font-medium text-stone-400 ring-1 ring-stone-800 transition-colors hover:bg-stone-800 hover:text-stone-200 md:px-2.5 md:py-1'
+                      ? 'inline-flex items-center gap-1.5 rounded-md bg-stone-900 px-3 py-2 text-xs font-medium text-stone-50 transition-colors md:px-2.5 md:py-1 dark:bg-stone-100 dark:text-stone-900'
+                      : 'inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-2 text-xs font-medium text-stone-600 ring-1 ring-stone-300 transition-colors hover:bg-stone-100 hover:text-stone-900 md:px-2.5 md:py-1 dark:bg-stone-900 dark:text-stone-400 dark:ring-stone-800 dark:hover:bg-stone-800 dark:hover:text-stone-200'
                   }
                 >
                   {label}
-                  <span className={active ? 'tabular-nums text-stone-500' : 'tabular-nums text-stone-600'}>
+                  <span className={active ? 'tabular-nums text-stone-400 dark:text-stone-500' : 'tabular-nums text-stone-500 dark:text-stone-600'}>
                     {count}
                   </span>
                 </button>
@@ -355,14 +355,14 @@ export function OrdersPage() {
               <Spinner size="lg" />
             </div>
           ) : filteredOrders.length === 0 ? (
-            <div className="rounded-xl border border-stone-800 bg-stone-900/50 p-12 text-center">
+            <div className="rounded-xl border border-stone-200 bg-white p-12 text-center dark:border-stone-800 dark:bg-stone-900/50">
               <p className="text-sm text-stone-500">No orders match this filter.</p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-900">
+            <div className="overflow-hidden rounded-xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
               {/* Column headers — desktop only; mobile rows are self-labeling. */}
               <div
-                className="hidden items-center gap-3 border-b border-stone-800 bg-stone-900/80 px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-stone-500 md:grid"
+                className="hidden items-center gap-3 border-b border-stone-200 bg-stone-50 px-4 py-2.5 text-[11px] font-medium uppercase tracking-wider text-stone-500 md:grid dark:border-stone-800 dark:bg-stone-900/80"
                 style={{ gridTemplateColumns: GRID_TEMPLATE }}
               >
                 <div>Order</div>
@@ -388,17 +388,17 @@ export function OrdersPage() {
                       className={
                         'flex cursor-pointer flex-col gap-1.5 px-4 py-3 text-sm transition-colors ' +
                         'md:grid md:items-center md:gap-3 md:grid-cols-[70px_1fr_50px_90px_140px_110px] ' +
-                        (!isLast ? 'border-b border-stone-800/60 ' : '') +
+                        (!isLast ? 'border-b border-stone-200/70 dark:border-stone-800/60 ' : '') +
                         (isSelected
-                          ? 'bg-stone-800/60 border-l-2 border-l-[var(--brand-primary)] pl-[14px]'
-                          : 'hover:bg-stone-800/30')
+                          ? 'bg-stone-100 border-l-2 border-l-[var(--brand-primary)] pl-[14px] dark:bg-stone-800/60'
+                          : 'hover:bg-stone-50 dark:hover:bg-stone-800/30')
                       }
                     >
                       <div className="flex items-center gap-3 md:contents">
-                        <div className="font-mono text-sm font-medium text-stone-300 tabular-nums">
+                        <div className="font-mono text-sm font-medium text-stone-700 tabular-nums dark:text-stone-300">
                           #{String(order.order_number).padStart(3, '0')}
                         </div>
-                        <div className="min-w-0 flex-1 truncate text-stone-100">
+                        <div className="min-w-0 flex-1 truncate text-stone-900 dark:text-stone-100">
                           {order.customer_name ?? order.customer_phone}
                         </div>
                       </div>
@@ -411,7 +411,7 @@ export function OrdersPage() {
                         >
                           <span className="text-base">{FULFILLMENT_ICON[order.fulfillment]}</span>
                         </div>
-                        <div className="font-medium tabular-nums text-stone-100 md:text-right">
+                        <div className="font-medium tabular-nums text-stone-900 md:text-right dark:text-stone-100">
                           {formatCents(order.total_cents)}
                         </div>
                         <div className="ml-auto md:ml-0">
@@ -438,14 +438,14 @@ export function OrdersPage() {
       <aside
         className={
           (selected ? 'flex' : 'hidden md:flex') +
-          ' w-full shrink-0 flex-col overflow-auto border-l border-white/10 bg-stone-950 p-4 md:w-[360px] md:p-5'
+          ' w-full shrink-0 flex-col overflow-auto border-l border-stone-200 bg-stone-100 p-4 md:w-[360px] md:p-5 dark:border-white/10 dark:bg-stone-950'
         }
       >
         {selected && (
           <button
             type="button"
             onClick={() => setSelected(null)}
-            className="mb-3 inline-flex items-center gap-1 self-start rounded-md px-2 py-2 text-sm text-stone-400 transition-colors hover:text-stone-200 md:hidden"
+            className="mb-3 inline-flex items-center gap-1 self-start rounded-md px-2 py-2 text-sm text-stone-600 transition-colors hover:text-stone-900 md:hidden dark:text-stone-400 dark:hover:text-stone-200"
           >
             <span aria-hidden="true">←</span>
             Back to orders
@@ -512,8 +512,8 @@ function OrderDetailPanel({
 
   if (!order) {
     return (
-      <div className="rounded-xl border border-dashed border-stone-800 p-12 text-center">
-        <div className="mb-3 flex justify-center text-stone-700">
+      <div className="rounded-xl border border-dashed border-stone-300 p-12 text-center dark:border-stone-800">
+        <div className="mb-3 flex justify-center text-stone-400 dark:text-stone-700">
           <svg
             width="32"
             height="32"
@@ -548,26 +548,26 @@ function OrderDetailPanel({
   const showCancel = canCancel && CANCELLABLE_STATUSES.includes(order.status);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-900">
+    <div className="overflow-hidden rounded-xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
       {/* Header */}
-      <div className="flex items-start justify-between gap-3 border-b border-stone-800 px-5 py-4">
+      <div className="flex items-start justify-between gap-3 border-b border-stone-200 px-5 py-4 dark:border-stone-800">
         <div className="min-w-0">
           <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-stone-500">
             Order
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-medium tabular-nums text-stone-50">
+            <span className="font-mono text-2xl font-medium tabular-nums text-stone-900 dark:text-stone-50">
               #{String(order.order_number).padStart(3, '0')}
             </span>
           </div>
           <button
             onClick={copyOrderId}
-            className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-stone-600 transition-colors hover:text-stone-400"
+            className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-stone-500 transition-colors hover:text-stone-800 dark:text-stone-600 dark:hover:text-stone-400"
             title={`Copy full ID: ${order.id}`}
           >
             <span>{order.id.slice(0, 8)}…</span>
             {copied ? (
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-400">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-600 dark:text-emerald-400">
                 <polyline points="20 6 9 17 4 12" />
               </svg>
             ) : (
@@ -599,9 +599,9 @@ function OrderDetailPanel({
                   <div className="flex items-baseline justify-between gap-3 text-sm">
                     <div className="min-w-0 flex-1">
                       <span className="mr-2 tabular-nums text-stone-500">{item.quantity}×</span>
-                      <span className="text-stone-100">{item.name}</span>
+                      <span className="text-stone-900 dark:text-stone-100">{item.name}</span>
                     </div>
-                    <span className="tabular-nums text-stone-300">{formatCents(item.line_total_cents)}</span>
+                    <span className="tabular-nums text-stone-700 dark:text-stone-300">{formatCents(item.line_total_cents)}</span>
                   </div>
                   {modifierLabels.length > 0 && (
                     <div className="ml-6 mt-0.5 text-xs text-stone-500">
@@ -609,7 +609,7 @@ function OrderDetailPanel({
                     </div>
                   )}
                   {item.notes?.trim() && (
-                    <div className="ml-6 mt-0.5 text-xs italic text-stone-400">
+                    <div className="ml-6 mt-0.5 text-xs italic text-stone-600 dark:text-stone-400">
                       {item.notes}
                     </div>
                   )}
@@ -621,59 +621,59 @@ function OrderDetailPanel({
       </div>
 
       {/* Totals */}
-      <div className="space-y-1 border-t border-stone-800 bg-stone-950/40 px-5 py-3">
-        <div className="flex justify-between text-xs text-stone-400">
+      <div className="space-y-1 border-t border-stone-200 bg-stone-50 px-5 py-3 dark:border-stone-800 dark:bg-stone-950/40">
+        <div className="flex justify-between text-xs text-stone-600 dark:text-stone-400">
           <span>Subtotal</span>
           <span className="tabular-nums">{formatCents(order.subtotal_cents)}</span>
         </div>
         {order.tax_cents > 0 && (
-          <div className="flex justify-between text-xs text-stone-400">
+          <div className="flex justify-between text-xs text-stone-600 dark:text-stone-400">
             <span>Tax</span>
             <span className="tabular-nums">{formatCents(order.tax_cents)}</span>
           </div>
         )}
         {order.delivery_fee_cents > 0 && (
-          <div className="flex justify-between text-xs text-stone-400">
+          <div className="flex justify-between text-xs text-stone-600 dark:text-stone-400">
             <span>Delivery fee</span>
             <span className="tabular-nums">{formatCents(order.delivery_fee_cents)}</span>
           </div>
         )}
         {order.tip_cents > 0 && (
-          <div className="flex justify-between text-xs text-stone-400">
+          <div className="flex justify-between text-xs text-stone-600 dark:text-stone-400">
             <span>Tip</span>
             <span className="tabular-nums">{formatCents(order.tip_cents)}</span>
           </div>
         )}
-        <div className="flex justify-between border-t border-stone-800 pt-2 text-sm font-medium text-stone-100">
+        <div className="flex justify-between border-t border-stone-200 pt-2 text-sm font-medium text-stone-900 dark:border-stone-800 dark:text-stone-100">
           <span>Total</span>
           <span className="tabular-nums">{formatCents(order.total_cents)}</span>
         </div>
       </div>
 
       {/* Metadata */}
-      <div className="border-t border-stone-800 px-5 py-4">
+      <div className="border-t border-stone-200 px-5 py-4 dark:border-stone-800">
         <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-stone-500">
           Details
         </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
           <dt className="text-stone-500">Customer</dt>
-          <dd className="text-right text-stone-200">{order.customer_name ?? '—'}</dd>
+          <dd className="text-right text-stone-800 dark:text-stone-200">{order.customer_name ?? '—'}</dd>
 
           <dt className="text-stone-500">Phone</dt>
-          <dd className="text-right tabular-nums text-stone-200">
+          <dd className="text-right tabular-nums text-stone-800 dark:text-stone-200">
             <a href={`tel:${order.customer_phone}`} className="hover:text-[var(--brand-primary)]">
               {formatPhoneE164(order.customer_phone)}
             </a>
           </dd>
 
           <dt className="text-stone-500">Type</dt>
-          <dd className="text-right capitalize text-stone-200">{order.fulfillment}</dd>
+          <dd className="text-right capitalize text-stone-800 dark:text-stone-200">{order.fulfillment}</dd>
 
           <dt className="text-stone-500">Source</dt>
-          <dd className="text-right capitalize text-stone-200">{order.source}</dd>
+          <dd className="text-right capitalize text-stone-800 dark:text-stone-200">{order.source}</dd>
 
           <dt className="text-stone-500">Created</dt>
-          <dd className="text-right text-xs text-stone-400">
+          <dd className="text-right text-xs text-stone-600 dark:text-stone-400">
             {ROW_FORMATTER.format(new Date(order.created_at))}
           </dd>
 
@@ -684,7 +684,7 @@ function OrderDetailPanel({
           {order.target_serve_time && (
             <>
               <dt className="text-stone-500">Serve at</dt>
-              <dd className="text-right text-xs text-stone-300">
+              <dd className="text-right text-xs text-stone-700 dark:text-stone-300">
                 {ROW_FORMATTER.format(new Date(order.target_serve_time))}
               </dd>
             </>
@@ -692,13 +692,13 @@ function OrderDetailPanel({
           {order.table_number && (
             <>
               <dt className="text-stone-500">Table</dt>
-              <dd className="text-right text-stone-200">{order.table_number}</dd>
+              <dd className="text-right text-stone-800 dark:text-stone-200">{order.table_number}</dd>
             </>
           )}
           {order.dine_in_arrive_at && (
             <>
               <dt className="text-stone-500">Arrived</dt>
-              <dd className="text-right text-xs text-stone-400">
+              <dd className="text-right text-xs text-stone-600 dark:text-stone-400">
                 {ROW_FORMATTER.format(new Date(order.dine_in_arrive_at))}
               </dd>
             </>
@@ -707,7 +707,7 @@ function OrderDetailPanel({
           {order.notes?.trim() && (
             <>
               <dt className="text-stone-500">Notes</dt>
-              <dd className="text-right whitespace-pre-wrap text-stone-200">{order.notes}</dd>
+              <dd className="text-right whitespace-pre-wrap text-stone-800 dark:text-stone-200">{order.notes}</dd>
             </>
           )}
         </dl>
@@ -719,8 +719,8 @@ function OrderDetailPanel({
           className={
             'border-t px-5 py-2 text-xs ' +
             (feedback.ok
-              ? 'border-emerald-900/60 bg-emerald-950/40 text-emerald-300'
-              : 'border-red-900/60 bg-red-950/40 text-red-300')
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+              : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300')
           }
           role="status"
         >
@@ -729,7 +729,7 @@ function OrderDetailPanel({
       )}
 
       {/* Actions */}
-      <div className="flex gap-2 border-t border-stone-800 px-5 py-3">
+      <div className="flex gap-2 border-t border-stone-200 px-5 py-3 dark:border-stone-800">
         {isPending ? (
           <button
             onClick={() => void runAction(onResendPaymentLink)}
@@ -742,7 +742,7 @@ function OrderDetailPanel({
           <button
             onClick={() => void runAction(onResendSms)}
             disabled={busy}
-            className="min-h-11 flex-1 rounded-md bg-stone-800 px-3 py-2 text-xs font-medium text-stone-200 ring-1 ring-stone-700 transition-colors hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-60 md:min-h-0"
+            className="min-h-11 flex-1 rounded-md bg-stone-200 px-3 py-2 text-xs font-medium text-stone-800 ring-1 ring-stone-300 transition-colors hover:bg-stone-300 disabled:cursor-not-allowed disabled:opacity-60 md:min-h-0 dark:bg-stone-800 dark:text-stone-200 dark:ring-stone-700 dark:hover:bg-stone-700"
           >
             Resend SMS
           </button>
@@ -751,7 +751,7 @@ function OrderDetailPanel({
           <button
             onClick={() => void runAction(onCancel)}
             disabled={busy}
-            className="min-h-11 flex-1 rounded-md px-3 py-2 text-xs font-medium text-red-400 ring-1 ring-red-950 transition-colors hover:bg-red-950/40 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-60 md:min-h-0"
+            className="min-h-11 flex-1 rounded-md px-3 py-2 text-xs font-medium text-red-700 ring-1 ring-red-200 transition-colors hover:bg-red-50 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-60 md:min-h-0 dark:text-red-400 dark:ring-red-950 dark:hover:bg-red-950/40 dark:hover:text-red-300"
           >
             Cancel order
           </button>
