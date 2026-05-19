@@ -43,7 +43,7 @@ async function callFn<T = unknown>(
   name: string,
   body: unknown,
   authHeader?: string,
-): Promise<{ status: number; json: T }> {
+): Promise<{ status: number; json: T; headers: Headers }> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (authHeader) headers['authorization'] = authHeader;
   const res = await fetch(`${FUNCTIONS_BASE}/${name}`, {
@@ -52,7 +52,7 @@ async function callFn<T = unknown>(
     body: JSON.stringify(body),
   });
   const json = (await res.json()) as T;
-  return { status: res.status, json };
+  return { status: res.status, json, headers: res.headers };
 }
 
 beforeAll(async () => {
@@ -1282,7 +1282,7 @@ describe('admin_resend_sms', () => {
     expect(first.status).toBe(200);
 
     // Immediate second resend trips the 60s soft guard.
-    const { status, json } = await callFn<{
+    const { status, json, headers } = await callFn<{
       status: string;
       retry_after_seconds: number;
     }>('admin_resend_sms', { order_id: orderId }, `Bearer ${accessToken}`);
@@ -1290,6 +1290,10 @@ describe('admin_resend_sms', () => {
     expect(json.status).toBe('too_soon');
     expect(json.retry_after_seconds).toBeGreaterThan(0);
     expect(json.retry_after_seconds).toBeLessThanOrEqual(60);
+    // RFC 6585 Retry-After header carries the same value as the JSON body
+    // so HTTP clients / proxies that honour the header for automatic
+    // back-off pick it up without parsing the body (#136 Part B).
+    expect(headers.get('retry-after')).toBe(String(json.retry_after_seconds));
   });
 });
 

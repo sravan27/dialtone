@@ -60,10 +60,9 @@ Deno.serve(async (req) => {
   if (preflight) return preflight;
 
   try {
-    const parsed = RequestSchema.safeParse(await readJson(req));
-    if (!parsed.success) return badRequest('Invalid payload', parsed.error.flatten());
-    const body = parsed.data;
-
+    // Auth-first / schema-second (#136): an unauthenticated caller with
+    // a malformed body gets 401, not a 400 that leaks the expected schema
+    // shape via Zod's flattened error.
     const authHeader = req.headers.get('authorization');
     if (!authHeader) return jsonResponse({ status: 'unauthorized' }, 401);
 
@@ -78,6 +77,12 @@ Deno.serve(async (req) => {
 
     const { data: userRes, error: userErr } = await authedClient.auth.getUser();
     if (userErr || !userRes.user) return jsonResponse({ status: 'unauthorized' }, 401);
+
+    // Now (and only now) parse the body — schema details only flow to
+    // authenticated principals.
+    const parsed = RequestSchema.safeParse(await readJson(req));
+    if (!parsed.success) return badRequest('Invalid payload', parsed.error.flatten());
+    const body = parsed.data;
 
     const service = serviceClient();
 
