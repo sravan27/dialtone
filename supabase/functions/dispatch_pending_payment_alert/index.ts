@@ -46,6 +46,18 @@ function intEnv(name: string, fallback: number): number {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
+/**
+ * Show only the last 4 digits of the E.164 phone number when surfaced
+ * in third-party logging (Slack). Operators can resolve the full phone
+ * by clicking through to the admin /orders detail panel via the order
+ * id slice that accompanies the masked phone — Slack itself never sees
+ * the full PII. #295 review P2.
+ */
+function maskPhone(e164: string): string {
+  if (e164.length <= 4) return `••••${e164}`;
+  return `••••${e164.slice(-4)}`;
+}
+
 function oldestMinutes(rows: StalePendingPayment[]): number {
   if (rows.length === 0) return 0;
   const oldest = rows.reduce<string>((acc, r) =>
@@ -70,7 +82,13 @@ Deno.serve(async (req) => {
   try {
     const client = serviceClient();
 
-    const staleMinutes = intEnv('PAYMENT_ALERT_STALE_MINUTES', 30);
+    // Shared "stale" window. Read from `PAYMENT_STALE_MINUTES` so the
+    // sweeper sees the same universe — see the migration 0033 docstring
+    // on find_stale_pending_payments(). Splitting this into per-function
+    // env vars was a P1 from #295 review: an operator widening only the
+    // alert window could leave the sweeper cancelling rows the alert
+    // never flagged.
+    const staleMinutes = intEnv('PAYMENT_STALE_MINUTES', 30);
     const countThreshold = intEnv('PAYMENT_ALERT_COUNT_THRESHOLD', 3);
     const oldestThreshold = intEnv('PAYMENT_ALERT_OLDEST_MIN_THRESHOLD', 60);
     const repostIntervalMin = intEnv('PAYMENT_ALERT_REPOST_INTERVAL_MIN', 60);
@@ -147,8 +165,11 @@ Deno.serve(async (req) => {
       },
     ];
     if (count > 0) {
+      // Phone is masked to last 4 to keep customer PII out of Slack's
+      // third-party logs. The 8-char order-id slice is enough to deep-
+      // link operators into admin /orders for the full record (#295 P2).
       const sample = rows.slice(0, 5).map((r) =>
-        `• \`${r.id.slice(0, 8)}\` ${r.customer_phone} · $${(r.total_cents / 100).toFixed(2)} · created ${new Date(r.created_at).toISOString()}`,
+        `• \`${r.id.slice(0, 8)}\` ${maskPhone(r.customer_phone)} · $${(r.total_cents / 100).toFixed(2)} · created ${new Date(r.created_at).toISOString()}`,
       );
       blocks.push({
         type: 'section',
@@ -158,7 +179,30 @@ Deno.serve(async (req) => {
 
     const slack = await postToSlack({ text, blocks });
 
-    // Update cron_state so we throttle the next tick.
+    // Only advance the silence state when the post actually delivered.
+    // A Slack 4xx/5xx or transient network failure must NOT silence us
+    // for repostIntervalMin — that would leave ops without notification
+    // while the breach continues and the next 5 cron ticks are all
+    // muted. See #295 review (P1 from Greptile).
+    if (!slack.ok) {
+      console.error(
+        `[dispatch_pending_payment_alert] slack delivery failed (status=${slack.status}, error=${slack.error ?? ''}); ` +
+        `NOT advancing cron_state so the next tick retries`,
+      );
+      return jsonResponse({
+        status: 'ok',
+        breach: true,
+        count,
+        oldest_minutes: oldest,
+        slack: slack.mode,
+        slack_ok: false,
+        slack_status: slack.status,
+        alerted_at: null,
+      });
+    }
+
+    // Slack accepted the post (or we're in mock mode) — write the
+    // silence-state row so we throttle repeat alerts at the next tick.
     const nowIso = new Date().toISOString();
     const { error: upsertErr } = await client
       .from('cron_state')
@@ -175,6 +219,7 @@ Deno.serve(async (req) => {
       count,
       oldest_minutes: oldest,
       slack: slack.mode,
+      slack_ok: true,
       alerted_at: nowIso,
     });
   } catch (e) {

@@ -57,12 +57,40 @@ Deno.serve(async (req) => {
       return jsonResponse({ status: 'ok', disabled: true, cancelled: 0 });
     }
 
-    const staleMinutes = intEnv('PAYMENT_SWEEPER_STALE_MINUTES', 30);
-    const cutoffIso = new Date(Date.now() - staleMinutes * 60_000).toISOString();
+    // Shared "stale" window. PAYMENT_STALE_MINUTES is read by the alert
+    // function too — splitting it into per-function env vars was a P1
+    // from #295 review: an operator widening only the alert window
+    // could leave the sweeper cancelling rows the alert never flagged,
+    // defeating the phased-activation safety promise.
+    const staleMinutes = intEnv('PAYMENT_STALE_MINUTES', 30);
 
     const client = serviceClient();
 
+    // Route through find_stale_pending_payments() RPC to honor the
+    // migration 0033 "single source of truth" claim — same predicate
+    // the alert sees, so the sweeper can never cancel a row the alert
+    // didn't have a chance to surface first.
+    const { data: staleRows, error: rpcErr } = await client.rpc(
+      'find_stale_pending_payments',
+      { stale_minutes: staleMinutes },
+    );
+    if (rpcErr) throw rpcErr;
+    const staleIds = (staleRows ?? []).map((r) => r.id);
+
+    if (staleIds.length === 0) {
+      return jsonResponse({
+        status: 'ok',
+        disabled: false,
+        cancelled: 0,
+        stale_minutes: staleMinutes,
+        orders: [],
+      });
+    }
+
     const nowIso = new Date().toISOString();
+    // The `.eq('status', 'pending_payment')` belt-and-suspenders covers
+    // the gap between the SELECT and UPDATE — if a customer paid in
+    // that window, status flipped to 'paid' and the UPDATE skips it.
     const { data: cancelled, error: cancelErr } = await client
       .from('orders')
       .update({
@@ -70,8 +98,8 @@ Deno.serve(async (req) => {
         cancelled_at: nowIso,
         cancellation_reason: 'payment_timeout',
       })
+      .in('id', staleIds)
       .eq('status', 'pending_payment')
-      .lt('created_at', cutoffIso)
       .select('id, restaurant_id, customer_phone, total_cents, created_at');
     if (cancelErr) throw cancelErr;
 
