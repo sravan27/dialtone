@@ -22,6 +22,7 @@ import {
 } from './lib/board';
 import { useElapsedTimer } from './hooks/useElapsedTimer';
 import { supabase } from './lib/supabase';
+import { useTheme } from './lib/theme-context';
 
 // Kitchen-context fallbacks for restaurants without explicit brand colors.
 // These match the kitchen's existing accent tokens (apps/kitchen/src/index.css
@@ -209,13 +210,13 @@ export function App() {
   if (!restaurantId || !staffRole) {
     return (
       <FullScreenMessage title="Kitchen access unavailable" tone="danger">
-        <p className="max-w-md text-sm leading-6 text-red-100/90">
+        <p className="max-w-md text-sm leading-6 text-red-800/90 dark:text-red-100/90">
           {accessError ?? 'This account is signed in, but no active kitchen staff record was found.'}
         </p>
         <button
           type="button"
           onClick={() => { void signOut(); }}
-          className="rounded-full border border-white/20 bg-white/10 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-white/15"
+          className="rounded-full border border-stone-300 bg-white px-5 py-2.5 text-sm font-medium text-stone-900 transition hover:bg-stone-100 dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
         >
           Sign out
         </button>
@@ -242,6 +243,7 @@ function KitchenBoard({
   branding: RestaurantBranding;
 }) {
   const [boardError, setBoardError] = useState<string | null>(null);
+  const { theme, toggle: toggleTheme } = useTheme();
   const [clock, setClock] = useState('');
   const [connectionState, setConnectionState] = useState<KitchenConnectionState>('connecting');
   const [itemsByOrder, setItemsByOrder] = useState<Record<string, OrderItem[]>>({});
@@ -267,11 +269,16 @@ function KitchenBoard({
   // as null in this context — also falls through cleanly.
   const brandPrimary = branding.primary_color || KITCHEN_FALLBACK_PRIMARY;
   const brandSecondary = branding.secondary_color || KITCHEN_FALLBACK_SECONDARY;
-  const brandPrimaryTint20 = hexToRgba(brandPrimary, 0.2);
-  const brandPrimaryTint10 = hexToRgba(brandPrimary, 0.1);
-  const brandPrimaryTint08 = hexToRgba(brandPrimary, 0.08);
-  const brandPrimaryTint07 = hexToRgba(brandPrimary, 0.07);
-  const brandPrimaryTint14 = hexToRgba(brandPrimary, 0.14);
+  // Light theme needs higher alpha than dark to stay visible on a
+  // near-white surface — a 10% tint on white reads weaker than the
+  // same on near-black. Light values are tuned ~1.5–2× the dark
+  // values; mirrors admin's per-theme tint pattern from #278.
+  const isDark = theme === 'dark';
+  const brandPrimaryTint20 = hexToRgba(brandPrimary, isDark ? 0.2 : 0.25);
+  const brandPrimaryTint10 = hexToRgba(brandPrimary, isDark ? 0.1 : 0.14);
+  const brandPrimaryTint08 = hexToRgba(brandPrimary, isDark ? 0.08 : 0.12);
+  const brandPrimaryTint07 = hexToRgba(brandPrimary, isDark ? 0.07 : 0.1);
+  const brandPrimaryTint14 = hexToRgba(brandPrimary, isDark ? 0.14 : 0.2);
   const fontFamily = safeFontFamily(branding.font);
   const fontHref = googleFontHref(branding.font);
   const displayName = branding.display_name || branding.name;
@@ -655,7 +662,9 @@ function KitchenBoard({
           '--brand-primary': brandPrimary,
           '--brand-secondary': brandSecondary,
           '--brand-primary-tint-7': brandPrimaryTint07,
+          '--brand-primary-tint-10': brandPrimaryTint10,
           '--brand-primary-tint-14': brandPrimaryTint14,
+          '--brand-primary-tint-30': hexToRgba(brandPrimary, isDark ? 0.3 : 0.4),
         } as React.CSSProperties
       }
     >
@@ -703,6 +712,24 @@ function KitchenBoard({
             </FlatButton>
             <FlatButton onClick={() => { void testSound(); }}>Test sound</FlatButton>
             <FlatButton onClick={() => { void onSignOut(); }}>Sign out</FlatButton>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              className="inline-flex min-h-9 w-9 items-center justify-center rounded border border-line bg-rail text-fg-muted transition hover:border-[var(--brand-primary-tint-30)] hover:bg-[var(--brand-primary-tint-10)] hover:text-[var(--brand-primary)]"
+            >
+              {theme === 'dark' ? (
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+                </svg>
+              ) : (
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                </svg>
+              )}
+            </button>
             <span className="ml-2 flex items-center gap-2">
               <ConnectionBadge state={connectionState} />
               <span className="font-mono text-xs tracking-wider text-fg-dim tabular-nums">{clock}</span>
@@ -898,8 +925,8 @@ function FullScreenMessage({
   tone: 'danger' | 'neutral';
 }) {
   return (
-    <main className={`flex min-h-screen items-center justify-center px-4 ${tone === 'danger' ? 'bg-red-950' : 'bg-stone-950'} text-stone-50`}>
-      <div className="flex max-w-lg flex-col items-center gap-4 rounded-[2rem] border border-white/10 bg-white/5 p-8 text-center shadow-2xl shadow-black/40">
+    <main className={`flex min-h-screen items-center justify-center px-4 text-stone-900 dark:text-stone-50 ${tone === 'danger' ? 'bg-red-50 dark:bg-red-950' : 'bg-stone-50 dark:bg-stone-950'}`}>
+      <div className="flex max-w-lg flex-col items-center gap-4 rounded-[2rem] border border-stone-200 bg-white p-8 text-center shadow-2xl shadow-stone-900/10 dark:border-white/10 dark:bg-white/5 dark:shadow-black/40">
         <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
         {children}
       </div>
@@ -990,7 +1017,7 @@ function OrderCard({
         onSelect(order);
       }}
       aria-label={`Order ${orderNumberDisplay} for ${order.customer_name ?? order.customer_phone}`}
-      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${isPaid ? "before:bg-[var(--brand-primary)]" : ''} ${accentBarClasses}`}
+      className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${isPaid ? "before:bg-[var(--brand-primary)]" : ''} ${accentBarClasses}`}
       style={accentBarStyle}
     >
       {/* Header */}
@@ -999,7 +1026,10 @@ function OrderCard({
           <div className="flex items-center gap-2 font-mono text-[28px] font-extrabold leading-none tracking-tight text-fg md:text-[32px]">
             {orderNumberDisplay}
             {unseen && (
-              <span className="animate-badge-pop rounded-sm bg-accent-cyan px-1.5 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-shell">
+              <span
+                className="animate-badge-pop rounded-sm px-1.5 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-shell"
+                style={{ backgroundColor: brandPrimary }}
+              >
                 NEW
               </span>
             )}
@@ -1154,7 +1184,10 @@ function OrderCard({
         )}
       </div>
 
-      {/* Advance */}
+      {/* Advance — `min-h-11` is the kitchen-tap target (44px iOS / 48dp
+          Material). This button fires the kitchen workflow (advance to
+          Preparing / Ready / Completed) so missing-tap risk is real
+          even though the kitchen-tablet form factor is roomy. */}
       <button
         type="button"
         disabled={isUpdating}
@@ -1162,7 +1195,7 @@ function OrderCard({
           event.stopPropagation();
           void onAdvance(order);
         }}
-        className={`block w-full border-t border-line px-3.5 py-2.5 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition focus:outline-none ${
+        className={`flex min-h-11 w-full items-center justify-center border-t border-line px-3.5 py-3 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition focus:outline-none ${
           isUpdating
             ? 'cursor-wait text-fg-faint'
             : order.status === 'ready'
@@ -1185,10 +1218,12 @@ function FlatButton({
   children: React.ReactNode;
   onClick: () => void;
 }) {
-  const base = 'rounded border px-2.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider transition';
+  const base = 'inline-flex min-h-9 items-center rounded border px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider transition';
+  // `active` stays on accent-green — semantic "sound armed" / on-state
+  // signal. Hover follows the restaurant brand.
   const tone = active
     ? 'border-accent-green/40 bg-accent-green/10 text-accent-green'
-    : 'border-line bg-rail text-fg-muted hover:border-accent-cyan/30 hover:bg-accent-cyan/5 hover:text-accent-cyan';
+    : 'border-line bg-rail text-fg-muted hover:border-[var(--brand-primary-tint-30)] hover:bg-[var(--brand-primary-tint-10)] hover:text-[var(--brand-primary)]';
   return (
     <button type="button" onClick={onClick} className={`${base} ${tone}`}>
       {children}
@@ -1216,7 +1251,7 @@ function ConnectionBadge({ state }: { state: KitchenConnectionState }) {
 
 function Spinner() {
   return (
-    <svg className="h-8 w-8 animate-spin text-amber-300" fill="none" viewBox="0 0 24 24" aria-label="Loading">
+    <svg className="h-8 w-8 animate-spin text-amber-600 dark:text-amber-300" fill="none" viewBox="0 0 24 24" aria-label="Loading">
       <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
       <path className="opacity-80" fill="currentColor" d="M4 12a8 8 0 0 1 8-8v8H4Z" />
     </svg>

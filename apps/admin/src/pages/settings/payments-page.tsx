@@ -123,18 +123,18 @@ export function PaymentsSettingsPage() {
         : ({ label: 'Not connected', tone: 'stone' } as const);
 
   return (
-    <div className="mx-auto max-w-3xl p-8 space-y-6">
+    <div className="mx-auto max-w-3xl p-4 md:p-8 space-y-6">
       <header className="space-y-1">
-        <h1 className="text-xl font-semibold text-stone-100">Payments</h1>
-        <p className="text-sm text-stone-400">
+        <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">Payments</h1>
+        <p className="text-sm text-stone-600 dark:text-stone-400">
           Connect your restaurant's Stripe account to accept card payments from voice and admin
           orders.
         </p>
       </header>
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-4">
+      <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-stone-200">Stripe Connect</h2>
+          <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Stripe Connect</h2>
           <span
             className={`rounded-full px-2.5 py-1 text-xs ${
               status.tone === 'green'
@@ -151,7 +151,7 @@ export function PaymentsSettingsPage() {
         {loading ? (
           <p className="text-sm text-stone-500">Loading…</p>
         ) : (
-          <div className="space-y-3 text-sm text-stone-400">
+          <div className="space-y-3 text-sm text-stone-600 dark:text-stone-400">
             <p>
               {status.tone === 'green' && 'Card orders (voice + admin-SMS) route through your Connect account.'}
               {status.tone === 'amber' &&
@@ -167,9 +167,9 @@ export function PaymentsSettingsPage() {
         )}
       </section>
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-4">
+      <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-4">
         <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-stone-200">SMS sender number</h2>
+          <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">SMS sender number</h2>
           <p className="text-xs text-stone-500">
             The phone number customers see on the payment link, order confirmation,
             status updates, and reservation texts. Must be your restaurant's own
@@ -195,7 +195,7 @@ export function PaymentsSettingsPage() {
                 <FieldError message="Use E.164 format starting with +" />
               )}
               {smsSaveState.kind === 'saved' && (
-                <p className="text-xs text-emerald-400">Saved.</p>
+                <p className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
               )}
               {smsSaveState.kind === 'error' && (
                 <FieldError message={smsSaveState.message} />
@@ -213,9 +213,9 @@ export function PaymentsSettingsPage() {
         </div>
       </section>
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-6 space-y-4">
+      <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-4">
         <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-stone-200">Callback SLA</h2>
+          <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Callback SLA</h2>
           <p className="text-xs text-stone-500">
             When the voice agent can't answer a question or the caller asks for a
             person, it promises a callback within this many minutes. Range 1-120,
@@ -243,7 +243,7 @@ export function PaymentsSettingsPage() {
                 <FieldError message="Enter a number between 1 and 120" />
               )}
               {callbackSlaSaveState.kind === 'saved' && (
-                <p className="text-xs text-emerald-400">Saved.</p>
+                <p className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
               )}
               {callbackSlaSaveState.kind === 'error' && (
                 <FieldError message={callbackSlaSaveState.message} />

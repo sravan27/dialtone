@@ -122,18 +122,18 @@ function CategoryModal({ restaurantId, editing, onClose, onSaved }: CategoryModa
           <Input id="cat-order" type="number" min={0} {...register('sort_order', { valueAsNumber: true })} />
         </div>
         <div className="space-y-1.5 border-t pt-3">
-          <Label>Serving hours <span className="text-xs font-normal text-gray-500">(optional)</span></Label>
-          <p className="text-xs text-gray-500">
+          <Label>Serving hours <span className="text-xs font-normal text-stone-500 dark:text-gray-500">(optional)</span></Label>
+          <p className="text-xs text-stone-500 dark:text-gray-500">
             Restrict this category to a daily time window (e.g. brunch 8 AM – 1 PM). Leave both blank for always-available.
           </p>
           <div className="flex items-center gap-2">
             <div className="flex-1 space-y-1">
-              <Label htmlFor="cat-serve-start" className="text-xs font-normal text-gray-600">Start</Label>
+              <Label htmlFor="cat-serve-start" className="text-xs font-normal text-stone-500 dark:text-gray-600">Start</Label>
               <Input id="cat-serve-start" type="time" step={60} {...register('serving_start_time')} />
               <FieldError message={errors.serving_start_time?.message} />
             </div>
             <div className="flex-1 space-y-1">
-              <Label htmlFor="cat-serve-end" className="text-xs font-normal text-gray-600">End</Label>
+              <Label htmlFor="cat-serve-end" className="text-xs font-normal text-stone-500 dark:text-gray-600">End</Label>
               <Input id="cat-serve-end" type="time" step={60} {...register('serving_end_time')} />
               <FieldError message={errors.serving_end_time?.message} />
             </div>
@@ -180,6 +180,7 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           sort_order: editing.sort_order,
           is_available: editing.is_available,
           is_alcohol: editing.is_alcohol,
+          special_price_cents: editing.special_price_cents ?? null,
         }
       : {
           name: '',
@@ -188,13 +189,24 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           sort_order: 0,
           is_available: true,
           is_alcohol: false,
+          special_price_cents: null,
         },
   });
 
   const onSubmit = async (values: MenuItemValues) => {
     setSubmitError(null);
+    // #245 — RHF surfaces an empty number input as NaN; coerce to
+    // null so the DB column stores no override rather than choking
+    // on NaN at the JSON serialization layer.
+    const payload = {
+      ...values,
+      special_price_cents:
+        typeof values.special_price_cents === 'number' && Number.isFinite(values.special_price_cents)
+          ? values.special_price_cents
+          : null,
+    };
     if (editing) {
-      const { error } = await supabase.from('menu_items').update(values).eq('id', editing.id);
+      const { error } = await supabase.from('menu_items').update(payload).eq('id', editing.id);
       if (error) {
         setSubmitError(error.message);
         return;
@@ -202,7 +214,7 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
     } else {
       const { error } = await supabase
         .from('menu_items')
-        .insert({ ...values, restaurant_id: restaurantId, category_id: categoryId });
+        .insert({ ...payload, restaurant_id: restaurantId, category_id: categoryId });
       if (error) {
         setSubmitError(error.message);
         return;
@@ -230,14 +242,29 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           <FieldError message={errors.base_price_cents?.message} />
         </div>
         <div className="space-y-1.5">
+          <Label htmlFor="item-special">Special price (cents) <span className="text-xs font-normal text-stone-500 dark:text-gray-500">(optional)</span></Label>
+          <Input
+            id="item-special"
+            type="number"
+            min={1}
+            placeholder="Leave blank for no special"
+            {...register('special_price_cents', { setValueAs: (v) => (v === '' || v === null ? null : Number(v)) })}
+          />
+          <p className="text-xs text-stone-500">
+            When set, the agent quotes this discounted price and announces the item in
+            the opening greeting. Must be lower than the regular price.
+          </p>
+          <FieldError message={errors.special_price_cents?.message} />
+        </div>
+        <div className="space-y-1.5">
           <Label htmlFor="item-order">Sort order</Label>
           <Input id="item-order" type="number" min={0} {...register('sort_order', { valueAsNumber: true })} />
         </div>
-        <label className="flex items-center gap-2 text-sm text-stone-300">
-          <input type="checkbox" {...register('is_available')} className="accent-emerald-500" />
+        <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+          <input type="checkbox" {...register('is_available')} className="accent-[var(--brand-primary)]" />
           Available (not 86'd)
         </label>
-        <label className="flex items-center gap-2 text-sm text-stone-300">
+        <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
           <input type="checkbox" {...register('is_alcohol')} className="accent-amber-500" />
           Contains alcohol (triggers ID-verification flow)
         </label>
@@ -315,8 +342,8 @@ function ModGroupModal({ restaurantId, menuItemId, editing, onClose, onSaved }: 
           <Input {...register('name')} placeholder='e.g. "Size", "Toppings"' />
           <FieldError message={errors.name?.message} />
         </div>
-        <label className="flex items-center gap-2 text-sm text-stone-300">
-          <input type="checkbox" {...register('is_required')} className="accent-emerald-500" />
+        <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+          <input type="checkbox" {...register('is_required')} className="accent-[var(--brand-primary)]" />
           Required
         </label>
         <div className="grid grid-cols-2 gap-3">
@@ -404,8 +431,8 @@ function ModOptionModal({ restaurantId, groupId, editing, onClose, onSaved }: Mo
           <Input type="number" {...register('price_delta_cents', { valueAsNumber: true })} />
           <FieldError message={errors.price_delta_cents?.message} />
         </div>
-        <label className="flex items-center gap-2 text-sm text-stone-300">
-          <input type="checkbox" {...register('is_default')} className="accent-emerald-500" />
+        <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+          <input type="checkbox" {...register('is_default')} className="accent-[var(--brand-primary)]" />
           Default selection
         </label>
         {submitError && <FieldError message={submitError} />}
@@ -532,10 +559,10 @@ export function MenuPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-8">
+    <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-8">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold text-stone-100">Menu</h1>
+        <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">Menu</h1>
         <Button onClick={() => setModal({ type: 'category', editing: null })}>
           + Category
         </Button>
@@ -550,13 +577,13 @@ export function MenuPage() {
         {categories.map((cat) => (
           <section
             key={cat.id}
-            className="rounded-xl border border-white/10 bg-white/5 overflow-hidden"
+            className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 overflow-hidden"
           >
             {/* Category header */}
             <div className="flex items-center gap-3 px-4 py-3">
               <button
                 onClick={() => toggleCategory(cat.id)}
-                className="flex-1 text-left text-sm font-medium text-stone-100"
+                className="flex-1 text-left text-sm font-medium text-stone-900 dark:text-stone-100"
               >
                 {expanded[cat.id] ? '▾' : '▸'} {cat.name}
                 <span className="ml-2 text-xs text-stone-500">
@@ -575,9 +602,9 @@ export function MenuPage() {
                   );
                   return (
                     <>
-                      <span className="ml-2 text-xs text-stone-400">{label}</span>
+                      <span className="ml-2 text-xs text-stone-600 dark:text-stone-400">{label}</span>
                       {!serving && (
-                        <span className="ml-2 rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-300">
+                        <span className="ml-2 rounded-full bg-amber-100 dark:bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
                           Closed now
                         </span>
                       )}
@@ -591,7 +618,7 @@ export function MenuPage() {
               <Button
                 size="sm"
                 variant="ghost"
-                className="text-red-400 hover:text-red-300"
+                className="text-red-700 dark:text-red-400 hover:text-red-300"
                 onClick={() => softDelete('menu_categories', cat.id)}
               >
                 Delete
@@ -600,7 +627,7 @@ export function MenuPage() {
 
             {/* Items */}
             {expanded[cat.id] && (
-              <div className="border-t border-white/10 px-4 py-3 space-y-4">
+              <div className="border-t border-stone-200 dark:border-white/10 px-4 py-3 space-y-4">
                 <div className="flex justify-end">
                   <Button
                     size="sm"
@@ -616,20 +643,30 @@ export function MenuPage() {
                 )}
 
                 {(itemsByCategory[cat.id] ?? []).map((item) => (
-                  <div key={item.id} className="rounded-lg border border-white/10 bg-stone-950 p-4 space-y-3">
-                    {/* Item row */}
-                    <div className="flex items-start gap-3">
-                      <div className="flex-1">
-                        <p className="text-sm font-medium text-stone-100">{item.name}</p>
+                  <div key={item.id} className="rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-stone-950 p-4 space-y-3">
+                    {/* Item row — info above actions on mobile, side-by-side on md+ */}
+                    <div className="flex flex-col gap-3 md:flex-row md:items-start">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-stone-900 dark:text-stone-100">{item.name}</p>
                         {item.description && (
                           <p className="mt-0.5 text-xs text-stone-500">{item.description}</p>
                         )}
-                        <p className="mt-1 text-xs text-stone-400">{formatCents(item.base_price_cents)}</p>
+                        {item.special_price_cents != null ? (
+                          <p className="mt-1 text-xs">
+                            <span className="text-amber-700 dark:text-amber-300">{formatCents(item.special_price_cents)}</span>
+                            <span className="ml-2 text-stone-500 line-through">{formatCents(item.base_price_cents)}</span>
+                            <span className="ml-2 rounded-full bg-amber-100 dark:bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                              On special
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-xs text-stone-600 dark:text-stone-400">{formatCents(item.base_price_cents)}</p>
+                        )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           onClick={() => toggle86(item)}
-                          className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                          className={`inline-flex min-h-9 items-center rounded-full px-3 py-1 text-xs font-medium ${
                             item.is_available
                               ? 'bg-emerald-500/20 text-emerald-300'
                               : 'bg-red-500/20 text-red-400'
@@ -643,7 +680,7 @@ export function MenuPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="text-red-400 hover:text-red-300"
+                          className="text-red-700 dark:text-red-400 hover:text-red-300"
                           onClick={() => softDelete('menu_items', item.id)}
                         >
                           Delete
@@ -652,7 +689,7 @@ export function MenuPage() {
                     </div>
 
                     {/* Modifier groups */}
-                    <div className="space-y-2 pl-3 border-l border-white/10">
+                    <div className="space-y-2 pl-3 border-l border-stone-200 dark:border-white/10">
                       <div className="flex items-center justify-between">
                         <p className="text-xs uppercase tracking-wide text-stone-500">Modifier Groups</p>
                         <Button
@@ -665,38 +702,40 @@ export function MenuPage() {
                       </div>
 
                       {(groupsByItem[item.id] ?? []).map((group) => (
-                        <div key={group.id} className="rounded-lg bg-white/5 p-3 space-y-2">
-                          <div className="flex items-center gap-2">
-                            <p className="flex-1 text-xs font-medium text-stone-200">
+                        <div key={group.id} className="rounded-lg bg-stone-100 dark:bg-white/5 p-3 space-y-2">
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                            <p className="flex-1 min-w-0 text-xs font-medium text-stone-800 dark:text-stone-200">
                               {group.name}
                               {group.is_required && (
-                                <span className="ml-1 text-xs text-amber-400">required</span>
+                                <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">required</span>
                               )}
                               <span className="ml-1 text-xs text-stone-500">
                                 ({group.min_selections}–{group.max_selections})
                               </span>
                             </p>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setModal({ type: 'mod-group', itemId: item.id, editing: group })}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="text-red-400 hover:text-red-300"
-                              onClick={() => softDelete('modifier_groups', group.id)}
-                            >
-                              Delete
-                            </Button>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setModal({ type: 'mod-group', itemId: item.id, editing: group })}
+                              >
+                                Edit
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-red-700 dark:text-red-400 hover:text-red-300"
+                                onClick={() => softDelete('modifier_groups', group.id)}
+                              >
+                                Delete
+                              </Button>
+                            </div>
                           </div>
 
                           {/* Options */}
-                          <div className="pl-3 border-l border-white/10 space-y-1">
+                          <div className="pl-3 border-l border-stone-200 dark:border-white/10 space-y-1">
                             {(optionsByGroup[group.id] ?? []).map((opt) => (
-                              <div key={opt.id} className="flex items-center gap-2 text-xs text-stone-400">
+                              <div key={opt.id} className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
                                 <span className="flex-1">
                                   {opt.name}
                                   {opt.price_delta_cents !== 0 && (
@@ -704,7 +743,7 @@ export function MenuPage() {
                                       ({opt.price_delta_cents > 0 ? '+' : ''}{formatCents(opt.price_delta_cents)})
                                     </span>
                                   )}
-                                  {opt.is_default && <span className="ml-1 text-emerald-500">default</span>}
+                                  {opt.is_default && <span className="ml-1 text-emerald-600 dark:text-emerald-500">default</span>}
                                 </span>
                                 <Button
                                   size="sm"
@@ -716,7 +755,7 @@ export function MenuPage() {
                                 <Button
                                   size="sm"
                                   variant="ghost"
-                                  className="text-red-400 hover:text-red-300"
+                                  className="text-red-700 dark:text-red-400 hover:text-red-300"
                                   onClick={() => softDelete('modifier_options', opt.id)}
                                 >
                                   Del

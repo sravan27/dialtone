@@ -185,11 +185,11 @@ export function KnowledgePage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-8">
+    <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-8">
       <header className="flex items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-stone-100">Knowledge base</h1>
-          <p className="text-sm text-stone-400">
+          <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">Knowledge base</h1>
+          <p className="text-sm text-stone-600 dark:text-stone-400">
             Owner-curated content the voice agent retrieves when callers ask general questions
             (dietary, parking, catering, FAQ, etc).
           </p>
@@ -197,31 +197,32 @@ export function KnowledgePage() {
         <Button onClick={() => setCreating(true)}>+ New source</Button>
       </header>
 
-      <label className="flex items-center gap-2 text-xs text-stone-400">
+      <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
         <input
           type="checkbox"
           checked={showInactive}
           onChange={(e) => setShowInactive(e.target.checked)}
-          className="accent-emerald-500"
+          className="accent-[var(--brand-primary)]"
         />
         Show inactive
       </label>
 
       {error && (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-300">
+        <div className="rounded-lg border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 px-4 py-2 text-sm text-red-700 dark:text-red-300">
           {error}
         </div>
       )}
 
       {visible.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/10 bg-white/5 px-6 py-12 text-center text-sm text-stone-400">
+        <div className="rounded-xl border border-dashed border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 px-6 py-12 text-center text-sm text-stone-600 dark:text-stone-400">
           No knowledge sources yet. Add a dietary policy, parking notes, or FAQ entry to enable the
           voice agent's knowledge lookup tool.
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-white/10 bg-white/5">
-          <table className="w-full text-sm">
-            <thead className="bg-stone-950/60 text-left text-xs uppercase tracking-wide text-stone-500">
+        <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-sm">
+            <thead className="bg-stone-50 dark:bg-stone-950/60 text-left text-xs uppercase tracking-wide text-stone-500">
               <tr>
                 <th className="px-5 py-3">Title</th>
                 <th className="px-5 py-3">Category</th>
@@ -231,11 +232,11 @@ export function KnowledgePage() {
                 <th className="px-5 py-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5">
+            <tbody className="divide-y divide-stone-200 dark:divide-white/5">
               {visible.map((s) => (
                 <tr key={s.id} className={s.is_active ? '' : 'opacity-50'}>
-                  <td className="px-5 py-3 font-medium text-stone-100">{s.title}</td>
-                  <td className="px-5 py-3 text-stone-300">
+                  <td className="px-5 py-3 font-medium text-stone-900 dark:text-stone-100">{s.title}</td>
+                  <td className="px-5 py-3 text-stone-700 dark:text-stone-300">
                     {CATEGORY_LABEL[s.category as keyof typeof CATEGORY_LABEL]}
                   </td>
                   <td className="px-5 py-3">
@@ -243,10 +244,10 @@ export function KnowledgePage() {
                       {s.index_status}
                     </span>
                     {s.index_status === 'error' && s.index_error && (
-                      <span className="ml-2 text-xs text-red-300">{s.index_error}</span>
+                      <span className="ml-2 text-xs text-red-700 dark:text-red-300">{s.index_error}</span>
                     )}
                   </td>
-                  <td className="px-5 py-3 text-stone-300">{s.chunk_count}</td>
+                  <td className="px-5 py-3 text-stone-700 dark:text-stone-300">{s.chunk_count}</td>
                   <td className="px-5 py-3 text-xs text-stone-500">
                     {s.indexed_at ? formatDateTime(s.indexed_at) : '—'}
                   </td>
@@ -264,7 +265,8 @@ export function KnowledgePage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         </div>
       )}
 
@@ -350,7 +352,7 @@ function SourceModal({ restaurantId, editing, onClose, onSaved }: SourceModalPro
           <select
             id="kb-cat"
             {...register('category')}
-            className="w-full rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            className="w-full rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-stone-950 px-3 py-2 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
           >
             {KNOWLEDGE_CATEGORIES.map((c) => (
               <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>
@@ -368,8 +370,8 @@ function SourceModal({ restaurantId, editing, onClose, onSaved }: SourceModalPro
           />
           <FieldError message={errors.body?.message} />
         </div>
-        <label className="flex items-center gap-2 text-sm text-stone-300">
-          <input type="checkbox" {...register('is_active')} className="accent-emerald-500" />
+        <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+          <input type="checkbox" {...register('is_active')} className="accent-[var(--brand-primary)]" />
           Active
         </label>
         {submitError && <FieldError message={submitError} />}
@@ -426,9 +428,9 @@ function PreviewPanel({ restaurantId }: { restaurantId: string }) {
   };
 
   return (
-    <section className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-5">
-      <h2 className="text-sm font-semibold text-stone-200">Test a question</h2>
-      <p className="text-xs text-stone-400">
+    <section className="space-y-3 rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-5">
+      <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Test a question</h2>
+      <p className="text-xs text-stone-600 dark:text-stone-400">
         Runs the same retrieval the voice agent uses. Type how a caller might phrase it.
       </p>
       <div className="flex flex-wrap items-end gap-2">
@@ -447,7 +449,7 @@ function PreviewPanel({ restaurantId }: { restaurantId: string }) {
             id="kb-hint"
             value={categoryHint}
             onChange={(e) => setCategoryHint(e.target.value)}
-            className="rounded-lg border border-white/10 bg-stone-950 px-3 py-2 text-sm text-stone-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            className="rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-stone-950 px-3 py-2 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
           >
             <option value="">— Any —</option>
             {KNOWLEDGE_CATEGORIES.map((c) => (
@@ -461,7 +463,7 @@ function PreviewPanel({ restaurantId }: { restaurantId: string }) {
       </div>
 
       {error && (
-        <div className="rounded-md bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</div>
+        <div className="rounded-md bg-red-50 dark:bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">{error}</div>
       )}
       {result && (
         <div className="space-y-2">
@@ -470,18 +472,18 @@ function PreviewPanel({ restaurantId }: { restaurantId: string }) {
             category={result.debug.category_used} · mode={result.debug.embedding_mode}
           </div>
           {result.results.length === 0 ? (
-            <div className="rounded-md bg-stone-500/10 px-3 py-2 text-xs text-stone-300">
+            <div className="rounded-md bg-stone-200 dark:bg-stone-500/10 px-3 py-2 text-xs text-stone-700 dark:text-stone-300">
               No chunks cleared the threshold — the agent will say it doesn't have that information.
             </div>
           ) : (
             <ul className="space-y-2">
               {result.results.map((r, i) => (
-                <li key={i} className="rounded-lg border border-white/10 bg-stone-950/60 p-3 text-sm">
-                  <div className="flex items-center justify-between gap-2 text-xs text-stone-400">
-                    <span className="font-medium text-stone-200">{r.source_title}</span>
+                <li key={i} className="rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-stone-950/60 p-3 text-sm">
+                  <div className="flex items-center justify-between gap-2 text-xs text-stone-600 dark:text-stone-400">
+                    <span className="font-medium text-stone-800 dark:text-stone-200">{r.source_title}</span>
                     <span>{r.source_category} · {r.similarity.toFixed(3)}</span>
                   </div>
-                  <p className="mt-1 text-stone-300">{r.content}</p>
+                  <p className="mt-1 text-stone-700 dark:text-stone-300">{r.content}</p>
                 </li>
               ))}
             </ul>

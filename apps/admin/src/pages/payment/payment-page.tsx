@@ -350,12 +350,20 @@ export function PaymentPage() {
             }}
           >
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div>
+              <div style={{ overflowWrap: 'break-word' }}>
                 <span style={{ color: '#6B7280', marginRight: '0.5em' }}>{item.quantity}×</span>
                 {item.name}
               </div>
               {item.modifiers_text && (
-                <div style={{ fontSize: '0.8rem', color: '#6B7280', marginLeft: '1.5em', marginTop: '0.15rem' }}>
+                <div
+                  style={{
+                    fontSize: '0.8rem',
+                    color: '#6B7280',
+                    marginLeft: '1.5em',
+                    marginTop: '0.15rem',
+                    overflowWrap: 'break-word',
+                  }}
+                >
                   {item.modifiers_text}
                 </div>
               )}
@@ -421,10 +429,15 @@ export function PaymentPage() {
               aria-label="Custom tip amount in dollars"
               style={{
                 flex: 1,
-                padding: '0.55rem 0.75rem',
+                // 16px font-size on iOS prevents the auto-zoom-on-focus
+                // behavior that throws the layout off when the keyboard
+                // opens. Combined with the larger vertical padding to
+                // clear the 44px tap-target floor.
+                minHeight: 44,
+                padding: '0.85rem 0.75rem',
                 borderRadius: 8,
                 border: '1px solid #D1D5DB',
-                fontSize: '0.95rem',
+                fontSize: '1rem',
                 fontFamily: 'inherit',
               }}
             />
@@ -473,6 +486,7 @@ export function PaymentPage() {
         style={{
           marginTop: '1.5rem',
           width: '100%',
+          minHeight: 52,
           padding: '0.85rem 1.25rem',
           borderRadius: 12,
           border: 'none',
@@ -516,7 +530,11 @@ function PageShell({
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          padding: '2rem 1.25rem 3rem',
+          // Trailing 3rem covers most cases; the env() addition is for
+          // iPhone home-indicator clearance when the page eventually
+          // adopts viewport-fit=cover. Today it's a no-op (env resolves
+          // to 0) but it's the right shape so we don't have to revisit.
+          padding: '2rem 1.25rem max(3rem, calc(env(safe-area-inset-bottom, 0px) + 2rem))',
           background: '#FAF7F2',
           color: '#1A1A2E',
           fontFamily,
@@ -589,6 +607,10 @@ function TipButton({
       type="button"
       onClick={onClick}
       style={{
+        // 48px min-height clears iOS's 44px guideline with margin —
+        // tap targets in a tip grid must be unambiguously hit-able
+        // on a 375px phone where they're already laid out 3-up.
+        minHeight: 48,
         padding: '0.65rem 0.5rem',
         borderRadius: 10,
         border: active ? `2px solid ${primary}` : '1px solid #D1D5DB',

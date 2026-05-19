@@ -166,7 +166,10 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: '2rem 1.5rem',
+          // Symmetric padding with the iPhone home-indicator fallback —
+          // matches the PageShell pattern in payment-page.tsx. env() is
+          // a no-op until the page adopts viewport-fit=cover.
+          padding: '2rem 1.25rem max(2rem, calc(env(safe-area-inset-bottom, 0px) + 1rem))',
           background: '#FAF7F2',
           color: '#1A1A2E',
           fontFamily,
@@ -199,8 +202,14 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
             style={{
               fontSize: '0.9rem',
               color: '#6B7280',
-              margin: '-1.5rem 0 2rem',
+              // No negative margin — on narrow phones with a tall logo
+              // the previous -1.5rem could overlap the logo image.
+              // 0.5rem of breathing room under the logo + the existing
+              // 2rem before the card is the right rhythm.
+              margin: '0 0 2rem',
+              textAlign: 'center',
               fontStyle: 'italic',
+              maxWidth: '90%',
             }}
           >
             {tagline}

@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/auth-context';
+import { ThemeProvider } from './lib/theme-context';
 import { canManageMenu } from './lib/role';
 import { AppLayout } from './components/layout/app-layout';
 import { Spinner } from './components/ui/spinner';
@@ -11,11 +12,13 @@ import { NewOrderPage } from './pages/orders/new-order-page';
 import { OrderResultPage } from './pages/orders/order-result-page';
 import { PaymentPage } from './pages/payment/payment-page';
 import { PaymentsSettingsPage } from './pages/settings/payments-page';
+import { SettingsIndexPage } from './pages/settings/index-page';
 import { TablesPage } from './pages/settings/tables-page';
 import { ReservationRulesPage } from './pages/settings/reservation-rules-page';
 import { KnowledgePage } from './pages/settings/knowledge-page';
 import { AlcoholSettingsPage } from './pages/settings/alcohol-page';
 import { ReservationsPage } from './pages/reservations/reservations-page';
+import { CallsPage } from './pages/calls/calls-page';
 
 /**
  * Redirects unauthenticated users to /sign-in.
@@ -25,7 +28,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-stone-950">
+      <div className="flex min-h-screen items-center justify-center bg-stone-50 dark:bg-stone-950">
         <Spinner size="lg" />
       </div>
     );
@@ -40,7 +43,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-stone-950">
+      <div className="flex min-h-screen items-center justify-center bg-stone-50 dark:bg-stone-950">
         <Spinner size="lg" />
       </div>
     );
@@ -125,6 +128,15 @@ function AppRoutes() {
         <Route path="/orders" element={<OrdersPage />} />
         <Route path="/orders/new" element={<NewOrderPage />} />
         <Route path="/reservations" element={<ReservationsPage />} />
+        <Route path="/calls" element={<CallsPage />} />
+        <Route
+          path="/settings"
+          element={
+            <ManagerRoute>
+              <SettingsIndexPage />
+            </ManagerRoute>
+          }
+        />
         <Route
           path="/settings/payments"
           element={
@@ -177,9 +189,11 @@ function AppRoutes() {
  */
 export function App() {
   return (
-    <AuthProvider>
-      <AppRoutes />
-    </AuthProvider>
+    <ThemeProvider>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </ThemeProvider>
   );
 }
 

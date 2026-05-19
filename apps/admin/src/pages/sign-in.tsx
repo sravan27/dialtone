@@ -45,12 +45,12 @@ export function SignInPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-stone-950 px-4">
+    <div className="flex min-h-screen items-center justify-center bg-stone-50 px-4 dark:bg-stone-950">
       <div className="w-full max-w-sm space-y-8">
         {/* Header */}
         <div className="space-y-1">
-          <p className="text-xs uppercase tracking-widest text-emerald-400">DialTone</p>
-          <h1 className="text-2xl font-semibold text-stone-100">Admin sign in</h1>
+          <p className="text-xs uppercase tracking-widest text-emerald-600 dark:text-emerald-400">DialTone</p>
+          <h1 className="text-2xl font-semibold text-stone-900 dark:text-stone-100">Admin sign in</h1>
         </div>
 
         {/* Form */}
@@ -80,7 +80,7 @@ export function SignInPage() {
           </div>
 
           {serverError && (
-            <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-400">
+            <p className="rounded-lg bg-red-100 px-3 py-2 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400">
               {serverError}
             </p>
           )}

@@ -281,18 +281,18 @@ export function NewOrderPage() {
 
   if (loadError) {
     return (
-      <div className="mx-auto max-w-2xl p-8">
+      <div className="mx-auto max-w-2xl p-4 md:p-8">
         <div className="mb-6">
           <button
             onClick={() => navigate('/orders')}
-            className="text-sm text-stone-400 hover:text-stone-200"
+            className="text-sm text-stone-600 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200"
           >
             ← Orders
           </button>
         </div>
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-red-300">Couldn't load menu</h2>
-          <p className="text-sm text-red-200">{loadError}</p>
+        <div className="rounded-xl border border-red-200 dark:border-red-500/30 bg-red-100 dark:bg-red-500/10 p-5 space-y-3">
+          <h2 className="text-sm font-semibold text-red-700 dark:text-red-300">Couldn't load menu</h2>
+          <p className="text-sm text-red-800 dark:text-red-200">{loadError}</p>
           <Button type="button" variant="secondary" onClick={() => void loadMenu()}>
             Retry
           </Button>
@@ -302,30 +302,30 @@ export function NewOrderPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl p-8">
+    <div className="mx-auto max-w-5xl p-4 md:p-8">
       <div className="mb-6 flex items-center gap-4">
         <button
           onClick={() => navigate('/orders')}
-          className="text-sm text-stone-400 hover:text-stone-200"
+          className="text-sm text-stone-600 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200"
         >
           ← Orders
         </button>
-        <h1 className="text-xl font-semibold text-stone-100">New Manual Order</h1>
+        <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">New Manual Order</h1>
       </div>
 
       <form onSubmit={handleSubmit(onSubmit)} noValidate>
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 md:gap-8 lg:grid-cols-2">
           {/* Left: customer info + menu */}
           <div className="space-y-6">
             {/* Customer */}
-            <section className="rounded-xl border border-white/10 bg-white/5 p-5 space-y-4">
-              <h2 className="text-sm font-semibold text-stone-200">Customer</h2>
+            <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-5 space-y-4">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Customer</h2>
               <div className="space-y-1.5">
                 <Label htmlFor="phone">Phone</Label>
                 <div className="flex items-stretch gap-2">
                   <span
                     aria-hidden="true"
-                    className="inline-flex select-none items-center rounded-lg border border-white/10 bg-white/5 px-3 text-sm font-medium text-stone-400"
+                    className="inline-flex select-none items-center rounded-lg border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 px-3 text-sm font-medium text-stone-600 dark:text-stone-400"
                   >
                     +1
                   </span>
@@ -355,7 +355,7 @@ export function NewOrderPage() {
               <div className="space-y-1.5">
                 <Label>Payment method</Label>
                 <div className="flex flex-col gap-2">
-                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-white/10 bg-white/5 p-3 hover:border-white/20">
+                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-3 hover:border-white/20">
                     <input
                       type="radio"
                       value="cash"
@@ -363,13 +363,13 @@ export function NewOrderPage() {
                       {...register('payment_method')}
                     />
                     <div>
-                      <p className="text-sm text-stone-200">Cash (paid at counter)</p>
+                      <p className="text-sm text-stone-800 dark:text-stone-200">Cash (paid at counter)</p>
                       <p className="text-xs text-stone-500">
                         Order saves as paid. A cash audit row is logged.
                       </p>
                     </div>
                   </label>
-                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-white/10 bg-white/5 p-3 hover:border-white/20">
+                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-3 hover:border-white/20">
                     <input
                       type="radio"
                       value="card"
@@ -377,7 +377,7 @@ export function NewOrderPage() {
                       {...register('payment_method')}
                     />
                     <div>
-                      <p className="text-sm text-stone-200">Card (send SMS link)</p>
+                      <p className="text-sm text-stone-800 dark:text-stone-200">Card (send SMS link)</p>
                       <p className="text-xs text-stone-500">
                         Texts the customer a tip + pay link.
                       </p>
@@ -425,8 +425,8 @@ export function NewOrderPage() {
             </section>
 
             {/* Menu picker */}
-            <section className="rounded-xl border border-white/10 bg-white/5 p-5 space-y-4">
-              <h2 className="text-sm font-semibold text-stone-200">Menu</h2>
+            <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-5 space-y-4">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Menu</h2>
               {categories.map((cat) => {
                 const window = formatServingHoursWindow(cat.serving_start_time, cat.serving_end_time);
                 const outsideWindow =
@@ -449,7 +449,7 @@ export function NewOrderPage() {
                       </span>
                     )}
                     {outsideWindow && (
-                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-amber-300">
+                      <span className="rounded-full bg-amber-100 dark:bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-amber-700 dark:text-amber-300">
                         Outside serving hours
                       </span>
                     )}
@@ -464,25 +464,26 @@ export function NewOrderPage() {
                           className={
                             'flex items-center justify-between rounded-lg px-3 py-2 transition-colors ' +
                             (inCart
-                              ? 'bg-emerald-500/10 ring-1 ring-emerald-500/30'
-                              : 'hover:bg-white/5')
+                              ? 'bg-[var(--brand-primary-tint-10)] ring-1 ring-[var(--brand-primary-tint-30)]'
+                              : 'hover:bg-stone-100 dark:hover:bg-white/5')
                           }
                         >
                           <div className="flex items-center gap-2">
                             {inCart && (
                               <span
-                                className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-emerald-500 px-1.5 text-[11px] font-semibold tabular-nums text-stone-950"
+                                className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums text-stone-950"
+                                style={{ backgroundColor: 'var(--brand-primary)' }}
                                 aria-label={`${qty} in cart`}
                               >
                                 {qty}
                               </span>
                             )}
                             <div>
-                              <p className="text-sm text-stone-200">{item.name}</p>
+                              <p className="text-sm text-stone-800 dark:text-stone-200">{item.name}</p>
                               <p className="text-xs text-stone-500">{formatCents(item.base_price_cents)}</p>
                             </div>
                           </div>
-                          <Button size="sm" variant="secondary" type="button" onClick={() => setPickerItem(item)}>
+                          <Button size="md" variant="secondary" type="button" onClick={() => setPickerItem(item)}>
                             + Add
                           </Button>
                         </div>
@@ -500,8 +501,8 @@ export function NewOrderPage() {
 
           {/* Right: order summary + submit */}
           <div className="space-y-4">
-            <section className="rounded-xl border border-white/10 bg-white/5 p-5 space-y-4">
-              <h2 className="text-sm font-semibold text-stone-200">Order Summary</h2>
+            <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-5 space-y-4">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Order Summary</h2>
 
               {lineItems.length === 0 ? (
                 <p className="text-sm text-stone-500">No items added yet.</p>
@@ -514,49 +515,49 @@ export function NewOrderPage() {
                           <button
                             type="button"
                             onClick={() => syncLineItems((prev) => decrementOrRemove(prev, l.line_key))}
-                            className="h-6 w-6 rounded-full bg-white/10 text-xs text-stone-300 hover:bg-white/20"
+                            className="h-9 w-9 rounded-full bg-stone-200 dark:bg-white/10 text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-300 dark:hover:bg-white/20"
                             aria-label="Decrease quantity"
                           >
                             −
                           </button>
-                          <span className="w-4 text-center text-sm text-stone-300">{l.quantity}</span>
+                          <span className="w-4 text-center text-sm text-stone-700 dark:text-stone-300">{l.quantity}</span>
                           <button
                             type="button"
                             onClick={() => syncLineItems((prev) => bumpQuantity(prev, l.line_key))}
-                            className="h-6 w-6 rounded-full bg-white/10 text-xs text-stone-300 hover:bg-white/20"
+                            className="h-9 w-9 rounded-full bg-stone-200 dark:bg-white/10 text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-300 dark:hover:bg-white/20"
                             aria-label="Increase quantity"
                           >
                             +
                           </button>
                         </div>
-                        <span className="flex-1 text-sm text-stone-200">{l.name}</span>
-                        <span className="text-sm text-stone-400">{formatCents(l.line_total_cents)}</span>
+                        <span className="flex-1 text-sm text-stone-800 dark:text-stone-200">{l.name}</span>
+                        <span className="text-sm text-stone-600 dark:text-stone-400">{formatCents(l.line_total_cents)}</span>
                       </div>
                       {l.modifiers.length > 0 && (
-                        <p className="ml-[60px] text-xs text-stone-500">
+                        <p className="ml-[112px] text-xs text-stone-500">
                           {l.modifiers.map((m) => m.option_name).join(', ')}
                         </p>
                       )}
                       {l.notes && (
-                        <p className="ml-[60px] text-xs italic text-stone-400">
+                        <p className="ml-[112px] text-xs italic text-stone-600 dark:text-stone-400">
                           {l.notes}
                         </p>
                       )}
                     </div>
                   ))}
 
-                  <div className="border-t border-white/10 pt-3 space-y-1">
-                    <div className="flex justify-between text-sm text-stone-400">
+                  <div className="border-t border-stone-200 dark:border-white/10 pt-3 space-y-1">
+                    <div className="flex justify-between text-sm text-stone-600 dark:text-stone-400">
                       <span>Subtotal</span>
                       <span>{formatCents(subtotal)}</span>
                     </div>
                     {taxRateBps > 0 && (
-                      <div className="flex justify-between text-sm text-stone-400">
+                      <div className="flex justify-between text-sm text-stone-600 dark:text-stone-400">
                         <span>Tax ({(taxRateBps / 100).toFixed(2)}%)</span>
                         <span>{formatCents(taxPreview)}</span>
                       </div>
                     )}
-                    <div className="flex justify-between pt-1 font-medium text-stone-100">
+                    <div className="flex justify-between pt-1 font-medium text-stone-900 dark:text-stone-100">
                       <span>Total</span>
                       <span>{formatCents(totalPreview)}</span>
                     </div>
@@ -571,11 +572,11 @@ export function NewOrderPage() {
             </section>
 
             {errors.items && (
-              <p className="text-sm text-red-400">{errors.items.message}</p>
+              <p className="text-sm text-red-700 dark:text-red-400">{errors.items.message}</p>
             )}
 
             {submitError && (
-              <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-400">
+              <p className="rounded-lg bg-red-100 dark:bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-400">
                 {submitError}
               </p>
             )}
@@ -731,7 +732,7 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
 
   return (
     <Modal open={true} onClose={onCancel} title={item.name}>
-      <div className="space-y-4 max-h-[70vh] overflow-y-auto">
+      <div className="space-y-4 max-h-[55vh] overflow-y-auto md:max-h-[70vh]">
         {groups.length === 0 && (
           <p className="text-xs text-stone-500">No options to configure for this item.</p>
         )}
@@ -752,7 +753,7 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
                 <Label>
                   {g.name}
                   {isFunctionallyRequired && (
-                    <span className="ml-1 text-xs font-normal text-amber-400">required</span>
+                    <span className="ml-1 text-xs font-normal text-amber-700 dark:text-amber-400">required</span>
                   )}
                 </Label>
                 {hint && (
@@ -769,8 +770,8 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
                       className={
                         'flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ' +
                         (isChecked
-                          ? 'border-emerald-500/40 bg-emerald-500/5'
-                          : 'border-white/10 hover:border-white/20')
+                          ? 'border-[var(--brand-primary-tint-30)] bg-[var(--brand-primary-tint-10)]'
+                          : 'border-stone-200 hover:border-stone-300 dark:border-white/10 dark:hover:border-white/20')
                       }
                     >
                       <div className="flex items-center gap-2">
@@ -779,12 +780,12 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
                           checked={isChecked}
                           onChange={() => toggleOption(g, o.id)}
                           name={`group-${g.id}`}
-                          className="accent-emerald-500"
+                          style={{ accentColor: 'var(--brand-primary)' }}
                         />
-                        <span className="text-stone-200">{o.name}</span>
+                        <span className="text-stone-800 dark:text-stone-200">{o.name}</span>
                       </div>
                       {o.price_delta_cents !== 0 && (
-                        <span className="tabular-nums text-stone-400">
+                        <span className="tabular-nums text-stone-600 dark:text-stone-400">
                           {o.price_delta_cents > 0 ? '+' : '−'}
                           {formatCents(Math.abs(o.price_delta_cents))}
                         </span>
@@ -797,7 +798,7 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
                 )}
               </div>
               {shortfall > 0 && (
-                <p className="text-[11px] text-amber-400">
+                <p className="text-[11px] text-amber-700 dark:text-amber-400">
                   {shortfall === 1
                     ? 'Pick 1 more to continue.'
                     : `Pick ${shortfall} more to continue.`}
@@ -820,8 +821,8 @@ function ItemPicker({ item, groups, optionsByGroup, onConfirm, onCancel }: ItemP
         </div>
       </div>
 
-      <div className="mt-5 flex items-center justify-between gap-3 border-t border-white/10 pt-4">
-        <span className="text-sm text-stone-300">
+      <div className="mt-5 flex items-center justify-between gap-3 border-t border-stone-200 dark:border-white/10 pt-4">
+        <span className="text-sm text-stone-700 dark:text-stone-300">
           {formatCents(item.base_price_cents + previewDelta)}
           {previewDelta !== 0 && (
             <span className="ml-2 text-xs text-stone-500">

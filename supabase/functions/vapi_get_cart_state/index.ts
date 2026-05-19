@@ -52,6 +52,13 @@ Deno.serve(async (req) => {
         .map((m) => m.option_name)
         .filter((n) => n.toLowerCase() !== 'none')
         .join(', '),
+      // #249 follow-up — surface per-item notes so the agent's
+      // step-3 cart-verify readback can include them. Without this,
+      // notes only resurface in the finalize_order readback (#251),
+      // and the caller hears no acknowledgment during the cart
+      // verification turn. Empty string when unset so the agent has
+      // a stable shape to check.
+      notes: i.notes?.trim() ?? '',
       line_total_cents: i.line_total_cents,
     }));
 

@@ -41,6 +41,15 @@ export interface CallState {
    * call rather than every alcohol add).
    */
   has_alcohol?: boolean;
+  /**
+   * #154 — order-level notes set by the agent via `set_order_notes`
+   * (whole-party allergies, "all to-go", "we're in a hurry").
+   * Idempotent: each `set_order_notes` call replaces the value.
+   * `vapi_finalize_order` reads this and writes it onto
+   * `orders.notes`. Stored as plain text — not duplicated into the
+   * per-item notes column.
+   */
+  order_notes?: string | null;
 }
 
 export function toJson(state: CallState): Json {
@@ -69,6 +78,10 @@ export function fromJson(raw: Json | null): CallState | null {
     sms_phone_override:
       typeof obj['sms_phone_override'] === 'string' ? obj['sms_phone_override'] : null,
     has_alcohol: typeof obj['has_alcohol'] === 'boolean' ? obj['has_alcohol'] : false,
+    order_notes:
+      typeof obj['order_notes'] === 'string' && obj['order_notes'].trim() !== ''
+        ? obj['order_notes']
+        : null,
   };
 }
 

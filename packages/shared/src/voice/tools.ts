@@ -34,7 +34,7 @@ const getMenu: ToolSchema = {
 const addItemToOrder: ToolSchema = {
   name: 'add_item_to_order',
   description:
-    'Add one item to the order with the customer\'s selected modifiers. Call this only after the customer has confirmed the item AND all required modifiers. Do not call speculatively.',
+    "Add one item to the order with the customer's selected modifiers AND any per-item instructions. Call this only after the customer has confirmed the item AND all required modifiers. Do not call speculatively.",
   parameters: {
     type: 'object',
     properties: {
@@ -43,7 +43,7 @@ const addItemToOrder: ToolSchema = {
       modifiers: {
         type: 'array',
         description:
-          'Array of selected modifier options across all groups. Each entry is { modifier_option_id }.',
+          'Array of selected modifier options across all groups. Each entry is { modifier_option_id }. Use ONLY for choices that appear in this item\'s modifier_groups (rice type, size, listed sauces). Free-text instructions about HOW to prepare an item go in `notes`, not here.',
         items: {
           type: 'object',
           properties: { modifier_option_id: { type: 'string' } },
@@ -52,7 +52,8 @@ const addItemToOrder: ToolSchema = {
       },
       notes: {
         type: 'string',
-        description: "Optional free-text note for this item (e.g. 'no onions').",
+        description:
+          "Per-item preparation instruction in the caller's own words — \"on the side\", \"well done\", \"no wasabi\", \"cut in half\", \"extra crispy\", \"easy on the salt\". Populate this IN ADDITION TO `modifiers` when both apply: \"spicy mayo on the side\" → modifiers=[spicy mayo], notes=\"on the side\". Picking a modifier does NOT consume the instruction — they're independent fields and both must be passed. Instruction-phrase vocabulary to watch for: \"on the side\", \"well done\" / \"medium\" / \"rare\" (when not a real modifier group on the item), \"no <X>\", \"extra <X>\", \"light <X>\", \"hold the <X>\", \"cut in half\", \"crispy\", \"al dente\".",
       },
     },
     required: ['menu_item_id'],
@@ -126,6 +127,30 @@ const updatePickupTime: ToolSchema = {
       },
     },
     required: ['target_serve_time'],
+  },
+};
+
+// #154 — order-level notes (whole-party allergies, "all to-go").
+// Per-item notes still go on add_item_to_order's `notes` field; this
+// tool is exclusively for constraints that apply to the entire order
+// and would lose meaning if pinned to a specific line item. The
+// agent calls this whenever the caller volunteers such a constraint
+// (any point in the call); the value is persisted on call state and
+// copied onto orders.notes at finalize_order time.
+const setOrderNotes: ToolSchema = {
+  name: 'set_order_notes',
+  description:
+    "Record a WHOLE-ORDER constraint — allergies, dietary restrictions, or any request that applies to the entire order (e.g. 'shellfish allergy across the party', 'all to-go please', 'we're in a hurry'). Do NOT use this for per-item instructions (sauce on side, no pickles) — those belong on add_item_to_order's `notes` field. Idempotent: calling again replaces the prior value (use this if the caller revises — 'actually it's tree nuts not shellfish').",
+  parameters: {
+    type: 'object',
+    properties: {
+      text: {
+        type: 'string',
+        description:
+          'The constraint as plain text, written the way the kitchen should read it. Keep it terse — one or two short sentences max.',
+      },
+    },
+    required: ['text'],
   },
 };
 
@@ -354,10 +379,16 @@ export interface ToolAvailabilityFlags {
 export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
   const tools: ToolSchema[] = [];
   if (!flags.closed) {
+    // setOrderNotes sits adjacent to add/remove rather than inside the
+    // cart_state → finalize → pay → cancel lifecycle chain — it's an
+    // any-time tool (caller can mention an allergy at any point) and
+    // putting it in the finalize chain would suggest a sequenced
+    // relationship that doesn't exist.
     tools.push(
       getMenu,
       addItemToOrder,
       removeLastItem,
+      setOrderNotes,
       getCartState,
       finalizeOrder,
       updatePickupTime,
@@ -383,6 +414,7 @@ export const ORDERING_TOOLS: readonly ToolSchema[] = [
   getMenu,
   addItemToOrder,
   removeLastItem,
+  setOrderNotes,
   getCartState,
   finalizeOrder,
   updatePickupTime,

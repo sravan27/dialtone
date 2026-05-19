@@ -4,6 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DialTone Kitchen</title>
+    <script>
+      // FOUC guard — apply the saved theme class before paint so the
+      // first frame matches the user's preference. Kitchen defaults to
+      // dark (mirrors ThemeProvider's DEFAULT_THEME); light is opt-in
+      // via the sun/moon toggle in the top bar. Keep this in sync with
+      // apps/kitchen/src/lib/theme-context.tsx.
+      (function () {
+        try {
+          var stored = window.localStorage.getItem('dialtone.kitchen.theme');
+          var theme = stored === 'light' || stored === 'dark' ? stored : 'dark';
+          if (theme === 'dark') document.documentElement.classList.add('dark');
+        } catch (_) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

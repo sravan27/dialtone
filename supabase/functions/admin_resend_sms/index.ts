@@ -103,10 +103,9 @@ Deno.serve(async (req) => {
   const preflight = handlePreflight(req);
   if (preflight) return preflight;
   try {
-    const parsed = RequestSchema.safeParse(await readJson(req));
-    if (!parsed.success) return badRequest('Invalid payload', parsed.error.flatten());
-    const { order_id } = parsed.data;
-
+    // Auth-first / schema-second (#136): an unauthenticated caller with
+    // a malformed body gets 401, not a 400 that leaks the expected schema
+    // shape via Zod's flattened error.
     const authHeader = req.headers.get('authorization');
     if (!authHeader) return jsonResponse({ status: 'unauthorized' }, 401);
 
@@ -121,6 +120,12 @@ Deno.serve(async (req) => {
 
     const { data: userRes, error: userErr } = await authedClient.auth.getUser();
     if (userErr || !userRes.user) return jsonResponse({ status: 'unauthorized' }, 401);
+
+    // Now (and only now) parse the body — schema details only flow to
+    // authenticated principals.
+    const parsed = RequestSchema.safeParse(await readJson(req));
+    if (!parsed.success) return badRequest('Invalid payload', parsed.error.flatten());
+    const { order_id } = parsed.data;
 
     const service = serviceClient();
 
@@ -195,9 +200,13 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Rate-limit: most recent matching-purpose outbound SMS for this order
+    // Rate-limit: most recent matching-purpose outbound SMS for this order.
+    // `recentErr` is surfaced as a clean 500 — if the sms_messages table is
+    // transiently unavailable, we must NOT silently skip the guard and
+    // re-send the SMS. Same pattern landed in #138 for the sibling
+    // admin_resend_payment_link function.
     const cutoff = new Date(Date.now() - RATE_LIMIT_WINDOW_MS).toISOString();
-    const { data: recent } = await service
+    const { data: recent, error: recentErr } = await service
       .from('sms_messages')
       .select('id, created_at')
       .eq('order_id', order_id)
@@ -207,9 +216,13 @@ Deno.serve(async (req) => {
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
+    if (recentErr) throw recentErr;
     if (recent) {
       const ageMs = Date.now() - new Date(recent.created_at).getTime();
       const retryAfter = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - ageMs) / 1000));
+      // RFC 6585 §4 Retry-After header so HTTP clients / proxies that
+      // honour it for automatic back-off pick up the value without
+      // parsing the JSON body.
       return jsonResponse(
         {
           status: 'too_soon',
@@ -217,6 +230,7 @@ Deno.serve(async (req) => {
           message: `Please wait ${retryAfter}s before resending.`,
         },
         429,
+        { 'retry-after': String(retryAfter) },
       );
     }
 

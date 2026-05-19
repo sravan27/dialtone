@@ -19,6 +19,7 @@ import {
   renderGreeting,
   renderPrompt,
 } from '../../../packages/shared/src/voice/prompt.ts';
+import { buildSilenceHooks } from '../../../packages/shared/src/voice/hooks.ts';
 import { selectTools } from '../../../packages/shared/src/voice/tools.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
@@ -635,6 +636,7 @@ async function handleAssistantRequest(
         context.restaurant_name,
         restaurant.voice_agent_greeting,
         context.specials_summary,
+        context.announce_specials_in_greeting,
       )
     : '';
 
@@ -739,10 +741,17 @@ async function handleAssistantRequest(
         maxDurationSeconds: 30,
       };
 
+  // #242 — silence handling. Open-state only; closed state's
+  // immediate end_call would race with a silence reprompt. See
+  // buildSilenceHooks for the policy + Vapi-compatibility caveat.
+  const silenceHooks = buildSilenceHooks(context.is_currently_open);
+  const hooksExtras = silenceHooks.length > 0 ? { hooks: silenceHooks } : {};
+
   return jsonResponse({
     assistant: {
       firstMessage,
       ...closedStateExtras,
+      ...hooksExtras,
       model: {
         provider: 'openai',
         model: 'gpt-4o-mini',
@@ -914,6 +923,8 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
               ? 'vapi_remove_last_item'
               : name === 'get_cart_state'
                 ? 'vapi_get_cart_state'
+                : name === 'set_order_notes'
+                  ? 'vapi_set_order_notes'
                 : name === 'finalize_order'
                   ? 'vapi_finalize_order'
                   : name === 'update_pickup_time'

@@ -101,6 +101,24 @@ export type Database = {
           },
         ]
       }
+      cron_state: {
+        Row: {
+          key: string
+          updated_at: string
+          value: Json
+        }
+        Insert: {
+          key: string
+          updated_at?: string
+          value: Json
+        }
+        Update: {
+          key?: string
+          updated_at?: string
+          value?: Json
+        }
+        Relationships: []
+      }
       customers: {
         Row: {
           created_at: string
@@ -447,6 +465,7 @@ export type Database = {
           name: string
           restaurant_id: string
           sort_order: number
+          special_price_cents: number | null
           updated_at: string
         }
         Insert: {
@@ -462,6 +481,7 @@ export type Database = {
           name: string
           restaurant_id: string
           sort_order?: number
+          special_price_cents?: number | null
           updated_at?: string
         }
         Update: {
@@ -477,6 +497,7 @@ export type Database = {
           name?: string
           restaurant_id?: string
           sort_order?: number
+          special_price_cents?: number | null
           updated_at?: string
         }
         Relationships: [
@@ -801,6 +822,7 @@ export type Database = {
       }
       orders: {
         Row: {
+          cancellation_reason: string | null
           cancelled_at: string | null
           completed_at: string | null
           created_at: string
@@ -844,6 +866,7 @@ export type Database = {
           vapi_call_id: string | null
         }
         Insert: {
+          cancellation_reason?: string | null
           cancelled_at?: string | null
           completed_at?: string | null
           created_at?: string
@@ -887,6 +910,7 @@ export type Database = {
           vapi_call_id?: string | null
         }
         Update: {
+          cancellation_reason?: string | null
           cancelled_at?: string | null
           completed_at?: string | null
           created_at?: string
@@ -1222,6 +1246,7 @@ export type Database = {
       restaurants: {
         Row: {
           alcohol_enabled: boolean
+          announce_specials_in_greeting: boolean
           callback_sla_minutes: number
           created_at: string
           display_name: string | null
@@ -1248,6 +1273,7 @@ export type Database = {
         }
         Insert: {
           alcohol_enabled?: boolean
+          announce_specials_in_greeting?: boolean
           callback_sla_minutes?: number
           created_at?: string
           display_name?: string | null
@@ -1274,6 +1300,7 @@ export type Database = {
         }
         Update: {
           alcohol_enabled?: boolean
+          announce_specials_in_greeting?: boolean
           callback_sla_minutes?: number
           created_at?: string
           display_name?: string | null
@@ -1562,6 +1589,16 @@ export type Database = {
           party_size: number
           requested_for: string
           restaurant_id: string
+        }[]
+      }
+      find_stale_pending_payments: {
+        Args: { stale_minutes: number }
+        Returns: {
+          created_at: string
+          customer_phone: string
+          id: string
+          restaurant_id: string
+          total_cents: number
         }[]
       }
       generate_payment_short_code: { Args: never; Returns: string }

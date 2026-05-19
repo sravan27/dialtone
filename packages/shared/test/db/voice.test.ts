@@ -166,6 +166,11 @@ describe('vapi_call_start', () => {
         serverMessages?: string[];
         endCallFunctionEnabled?: boolean;
         endCallPhrases?: string[];
+        hooks?: Array<{
+          on: string;
+          options: { timeoutSeconds: number; triggerMaxCount: number; triggerResetMode: string };
+          do: Array<unknown>;
+        }>;
       };
     }>('vapi_call_start', {
       message: {
@@ -194,6 +199,9 @@ describe('vapi_call_start', () => {
       'get_menu',
       'add_item_to_order',
       'remove_last_item',
+      // #154 — any-time order-level notes tool. Adjacent to add/remove
+      // (constraints can surface at any point), not in the finalize chain.
+      'set_order_notes',
       'get_cart_state',
       'finalize_order',
       'update_pickup_time',
@@ -221,6 +229,16 @@ describe('vapi_call_start', () => {
     // not via top-level assistant endCall* config.
     expect(json.assistant.endCallFunctionEnabled).toBeUndefined();
     expect(json.assistant.endCallPhrases).toBeUndefined();
+    // #242 — silence-handling hooks attached on open-state. Two
+    // hooks of type customer.speech.timeout — 12s reprompt, 20s
+    // polite hangup. See buildSilenceHooks for the policy. If this
+    // fails after a Vapi API change, fall back to the server-side
+    // path sketched in issue #242 section (C).
+    expect(json.assistant.hooks).toBeDefined();
+    expect(json.assistant.hooks).toHaveLength(2);
+    expect(json.assistant.hooks![0]?.options.timeoutSeconds).toBe(12);
+    expect(json.assistant.hooks![0]?.options.triggerResetMode).toBe('onUserSpeech');
+    expect(json.assistant.hooks![1]?.options.timeoutSeconds).toBe(20);
   });
 
   it('returns 404 for an unknown destination number', async () => {
@@ -311,6 +329,7 @@ describe('vapi_call_start', () => {
           firstMessage: string;
           firstMessageMode?: string;
           maxDurationSeconds?: number;
+          hooks?: Array<unknown>;
           model: {
             messages: Array<{ role: string; content: string }>;
             tools: Array<{ function: { name: string } }>;
@@ -372,15 +391,19 @@ describe('vapi_call_start', () => {
         expect(toolNames.indexOf('request_callback')).toBe(toolNames.indexOf('end_call') - 1);
         // end_call is always last.
         expect(toolNames[toolNames.length - 1]).toBe('end_call');
+        // #242 — closed-state must NOT ship silence hooks. The
+        // agent's first action is end_call; a 12s reprompt would
+        // race with the hangup and produce a doubled goodbye.
+        expect(json.assistant.hooks).toBeUndefined();
       } finally {
         await cleanupCall(closedCallId);
       }
     });
   });
 
-  describe("Today's Special announcement (#184)", () => {
+  describe("Today's Specials announcement (#184)", () => {
     // Specials live in a conventional menu category named "Today's
-    // Special" (case-insensitive). The voice agent surfaces them in
+    // Specials" (case-insensitive). The voice agent surfaces them in
     // the opening turn ONLY when reservations are disabled — when
     // reservations are enabled, mentioning specials before "order or
     // reserve?" pre-frames the call.
@@ -388,7 +411,7 @@ describe('vapi_call_start', () => {
     // Sui's seed has reservations_enabled=true, so the open-state
     // greeting won't include specials by default. To test the path,
     // we temporarily flip Sui's reservations_enabled=false AND seed
-    // a Today's Special category. Restored in afterEach.
+    // a Today's Specials category. Restored in afterEach.
     let categoryId: string | null = null;
     let originalReservationsEnabled: boolean | null = null;
 
@@ -426,7 +449,7 @@ describe('vapi_call_start', () => {
         .from('menu_categories')
         .insert({
           restaurant_id: SUIS_SUSHI_ID,
-          name: "Today's Special",
+          name: "Today's Specials",
           sort_order: 99,
           is_active: true,
         })
@@ -434,12 +457,22 @@ describe('vapi_call_start', () => {
         .single();
       if (catErr) throw catErr;
       categoryId = catRow!.id;
-      // Items in the category.
+      // Items in the category. Post-#245 the specials announcement
+      // is driven by per-item special_price_cents, NOT by the
+      // category name. The price the test cares about is what the
+      // agent QUOTES (the effective discounted price), so set:
+      //   base_price_cents:    price_cents + 500  (the marketing
+      //                        "regularly $X" anchor)
+      //   special_price_cents: price_cents        (the price the
+      //                        agent quotes + announces)
+      // The check constraint requires special < base; +500 cents is
+      // arbitrary headroom that satisfies it.
       const itemRows = items.map((it, idx) => ({
         restaurant_id: SUIS_SUSHI_ID,
         category_id: categoryId!,
         name: it.name,
-        base_price_cents: it.price_cents,
+        base_price_cents: it.price_cents + 500,
+        special_price_cents: it.price_cents,
         sort_order: idx,
         is_available: true,
         is_active: true,
@@ -673,6 +706,84 @@ describe('vapi_get_menu', () => {
     ]);
   });
 
+  describe('item-level special_price_cents (#245)', () => {
+    // California Roll is the canary. Toggle special_price_cents on
+    // and verify vapi_get_menu reports the discounted price as the
+    // effective base_price_cents (single source of truth — what the
+    // agent quotes and the cart records). afterEach restores null.
+    let originalBasePrice: number | null = null;
+
+    afterEach(async () => {
+      // Always clear special_price_cents so other suites are
+      // deterministic; restore base if a test stomped on it.
+      const updates: { special_price_cents: null; base_price_cents?: number } = {
+        special_price_cents: null,
+      };
+      if (originalBasePrice !== null) {
+        updates.base_price_cents = originalBasePrice;
+        originalBasePrice = null;
+      }
+      await serviceClient
+        .from('menu_items')
+        .update(updates)
+        .eq('id', CALIFORNIA_ROLL_ID);
+    });
+
+    it('returns the discounted price as base_price_cents when special is set', async () => {
+      // Snapshot the seed base price so we can restore it.
+      const { data: before } = await serviceClient
+        .from('menu_items')
+        .select('base_price_cents')
+        .eq('id', CALIFORNIA_ROLL_ID)
+        .single();
+      originalBasePrice = before!.base_price_cents;
+      const specialPrice = Math.max(1, originalBasePrice - 200);
+
+      await serviceClient
+        .from('menu_items')
+        .update({ special_price_cents: specialPrice })
+        .eq('id', CALIFORNIA_ROLL_ID);
+
+      const { json } = await callFn<{
+        menu: { categories: Array<{ items: Array<{ id: string; base_price_cents: number; original_price_cents: number | null }> }> };
+      }>('vapi_get_menu', { call_id: callId, arguments: { category: 'Sushi Rolls' } });
+      const roll = json.menu.categories[0]?.items.find((i) => i.id === CALIFORNIA_ROLL_ID);
+      // base_price_cents is the EFFECTIVE (discounted) price the
+      // agent quotes and add_item_to_order snapshots.
+      expect(roll?.base_price_cents).toBe(specialPrice);
+      // original_price_cents surfaces the regular price for the
+      // "regularly $X, on special for $Y" marketing copy.
+      expect(roll?.original_price_cents).toBe(originalBasePrice);
+    });
+
+    it('returns base_price_cents unchanged + original_price_cents=null when no special', async () => {
+      // No mutation; just assert default seed shape.
+      const { json } = await callFn<{
+        menu: { categories: Array<{ items: Array<{ id: string; base_price_cents: number; original_price_cents: number | null }> }> };
+      }>('vapi_get_menu', { call_id: callId, arguments: { category: 'Sushi Rolls' } });
+      const roll = json.menu.categories[0]?.items.find((i) => i.id === CALIFORNIA_ROLL_ID);
+      expect(roll?.base_price_cents).toBeGreaterThan(0);
+      expect(roll?.original_price_cents).toBeNull();
+    });
+
+    it('rejects a special_price_cents >= base_price_cents at the DB layer', async () => {
+      // The DB check constraint enforces strict-cheaper-than-base
+      // independently of the admin Zod refine. Both paths protect
+      // against the same misconfig.
+      const { data: row } = await serviceClient
+        .from('menu_items')
+        .select('base_price_cents')
+        .eq('id', CALIFORNIA_ROLL_ID)
+        .single();
+      const { error } = await serviceClient
+        .from('menu_items')
+        .update({ special_price_cents: row!.base_price_cents })
+        .eq('id', CALIFORNIA_ROLL_ID);
+      expect(error).not.toBeNull();
+      expect(error?.message ?? '').toMatch(/special_price_cents|check constraint/i);
+    });
+  });
+
   describe('per-category serving hours (#211)', () => {
     // Sushi Rolls is the canary — set a serving window that excludes
     // "right now" in Chicago, then verify the category is dropped
@@ -817,6 +928,64 @@ describe('vapi_add_item + vapi_remove_last_item', () => {
     expect(json.status).toBe('ok');
     expect(json.empty).toBe(true);
   });
+
+  it('get_cart_state surfaces per-item notes alongside modifiers_summary (#251)', async () => {
+    // Pre-fix get_cart_state only returned modifiers_summary, so the
+    // agent had no way to include per-item notes in the step-3
+    // cart-verify readback. New `notes` field carries the value
+    // through; finalize readback handles it server-side via
+    // readbackText (also in this PR), so this just covers the
+    // intermediate cart-state turn.
+    await startCall(callId);
+    const { data: options } = await serviceClient
+      .from('modifier_options')
+      .select('id, name')
+      .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+    const whiteRiceId = options!.find((o) => o.name === 'White rice')!.id;
+
+    await callFn('vapi_add_item', {
+      call_id: callId,
+      arguments: {
+        menu_item_id: CALIFORNIA_ROLL_ID,
+        quantity: 1,
+        modifiers: [{ modifier_option_id: whiteRiceId }],
+        notes: 'sauce on the side',
+      },
+    });
+
+    const { json } = await callFn<{
+      status: string;
+      items: Array<{ name: string; modifiers_summary: string; notes: string }>;
+    }>('vapi_get_cart_state', { call_id: callId });
+    expect(json.status).toBe('ok');
+    expect(json.items).toHaveLength(1);
+    expect(json.items[0]?.modifiers_summary).toContain('White rice');
+    expect(json.items[0]?.notes).toBe('sauce on the side');
+  });
+
+  it('get_cart_state returns empty-string notes when none set (stable shape)', async () => {
+    await startCall(callId);
+    const { data: options } = await serviceClient
+      .from('modifier_options')
+      .select('id, name')
+      .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+    const whiteRiceId = options!.find((o) => o.name === 'White rice')!.id;
+
+    await callFn('vapi_add_item', {
+      call_id: callId,
+      arguments: {
+        menu_item_id: CALIFORNIA_ROLL_ID,
+        quantity: 1,
+        modifiers: [{ modifier_option_id: whiteRiceId }],
+      },
+    });
+
+    const { json } = await callFn<{
+      status: string;
+      items: Array<{ notes: string }>;
+    }>('vapi_get_cart_state', { call_id: callId });
+    expect(json.items[0]?.notes).toBe('');
+  });
 });
 
 describe('vapi_finalize_order', () => {
@@ -923,6 +1092,162 @@ describe('vapi_finalize_order', () => {
     );
     expect(json.status).toBe('validation_error');
     expect(json.error).toBe('empty_cart');
+  });
+
+  // #154 — order-level notes pass-through. set_order_notes writes to
+  // voice_calls.raw_payload.order_notes; finalize_order copies it onto
+  // orders.notes. Covers the three load-bearing cases called out in the
+  // issue risk callout (set/revise/cleared) plus per-item-notes
+  // isolation (no regression of add_item_to_order's per-item notes path).
+  describe('vapi_set_order_notes + finalize pass-through (#154)', () => {
+    it('persists text on raw_payload.order_notes and copies it onto orders.notes at finalize', async () => {
+      await startCall(callId);
+      await addCaliforniaRoll(1);
+
+      const { json: setJson } = await callFn<{ status: string; order_notes: string }>(
+        'vapi_set_order_notes',
+        { call_id: callId, arguments: { text: 'Shellfish allergy across the party' } },
+      );
+      expect(setJson.status).toBe('ok');
+      expect(setJson.order_notes).toBe('Shellfish allergy across the party');
+
+      const { data: callRowMid } = await serviceClient
+        .from('voice_calls')
+        .select('raw_payload')
+        .eq('vapi_call_id', callId)
+        .single();
+      expect(
+        (callRowMid?.raw_payload as Record<string, unknown> | null)?.['order_notes'],
+      ).toBe('Shellfish allergy across the party');
+
+      const { json: finJson } = await callFn<{ status: string; order_id: string }>(
+        'vapi_finalize_order',
+        { call_id: callId, arguments: { customer_name: 'Allergy Caller' } },
+      );
+      expect(finJson.status).toBe('ok');
+
+      const { data: order } = await serviceClient
+        .from('orders')
+        .select('notes')
+        .eq('id', finJson.order_id)
+        .single();
+      expect(order?.notes).toBe('Shellfish allergy across the party');
+    });
+
+    it('is idempotent — a second call replaces the prior text', async () => {
+      await startCall(callId);
+      await addCaliforniaRoll(1);
+
+      await callFn('vapi_set_order_notes', {
+        call_id: callId,
+        arguments: { text: 'Shellfish allergy across the party' },
+      });
+      // Caller revises mid-call ("actually it's tree nuts not shellfish").
+      const { json: revisedJson } = await callFn<{ status: string; order_notes: string }>(
+        'vapi_set_order_notes',
+        { call_id: callId, arguments: { text: 'Tree nut allergy across the party' } },
+      );
+      expect(revisedJson.order_notes).toBe('Tree nut allergy across the party');
+
+      const { json: finJson } = await callFn<{ status: string; order_id: string }>(
+        'vapi_finalize_order',
+        { call_id: callId, arguments: { customer_name: 'Revised Caller' } },
+      );
+      const { data: order } = await serviceClient
+        .from('orders')
+        .select('notes')
+        .eq('id', finJson.order_id)
+        .single();
+      expect(order?.notes).toBe('Tree nut allergy across the party');
+    });
+
+    it('per-item notes path (add_item_to_order) is unaffected when order_notes is set (mixed case)', async () => {
+      // Load-bearing regression check called out in the #154 risk
+      // callout: a mixed case (one whole-party allergy + one per-item
+      // request) must produce BOTH orders.notes and order_items.notes
+      // populated independently.
+      await startCall(callId);
+
+      // Per-item note via add_item_to_order.
+      const { data: options } = await serviceClient
+        .from('modifier_options')
+        .select('id, name')
+        .eq('modifier_group_id', 'c1000000-0000-0000-0000-000000000001');
+      const whiteRiceId = options!.find((o) => o.name === 'White rice')!.id;
+      await callFn('vapi_add_item', {
+        call_id: callId,
+        arguments: {
+          menu_item_id: CALIFORNIA_ROLL_ID,
+          quantity: 1,
+          modifiers: [{ modifier_option_id: whiteRiceId }],
+          notes: 'sauce on side',
+        },
+      });
+
+      // Order-level allergy via set_order_notes.
+      await callFn('vapi_set_order_notes', {
+        call_id: callId,
+        arguments: { text: 'Shellfish allergy across the party' },
+      });
+
+      const { json: finJson } = await callFn<{ status: string; order_id: string }>(
+        'vapi_finalize_order',
+        { call_id: callId, arguments: { customer_name: 'Mixed Caller' } },
+      );
+
+      const { data: order } = await serviceClient
+        .from('orders')
+        .select('notes')
+        .eq('id', finJson.order_id)
+        .single();
+      expect(order?.notes).toBe('Shellfish allergy across the party');
+
+      const { data: items } = await serviceClient
+        .from('order_items')
+        .select('notes')
+        .eq('order_id', finJson.order_id);
+      expect(items).toHaveLength(1);
+      expect(items![0].notes).toBe('sauce on side');
+    });
+
+    it('leaves orders.notes null when set_order_notes was never called', async () => {
+      await startCall(callId);
+      await addCaliforniaRoll(1);
+      const { json } = await callFn<{ status: string; order_id: string }>(
+        'vapi_finalize_order',
+        { call_id: callId, arguments: { customer_name: 'No Notes' } },
+      );
+      const { data: order } = await serviceClient
+        .from('orders')
+        .select('notes')
+        .eq('id', json.order_id)
+        .single();
+      expect(order?.notes ?? null).toBeNull();
+    });
+
+    it('returns 404 for an unknown call_id', async () => {
+      const { status, json } = await callFn<{ status: string }>('vapi_set_order_notes', {
+        call_id: uniqueCallId('set-notes-unknown'),
+        arguments: { text: 'whatever' },
+      });
+      expect(status).toBe(404);
+      expect(json.status).toBe('not_found');
+    });
+
+    it('rejects whitespace-only text at the schema layer (no silent round-trip to null)', async () => {
+      // Greptile P2 on PR #248: pre-fix, `z.string().min(1)` validated
+      // raw length so " " passed, trimmed to "" downstream, then
+      // fromJson normalised the empty string back to null — silent
+      // data loss. `.trim().min(1)` rejects at validation time so the
+      // note never reaches the DB in the first place.
+      await startCall(callId);
+      const { status, json } = await callFn<{ status: string; message: string }>(
+        'vapi_set_order_notes',
+        { call_id: callId, arguments: { text: '   ' } },
+      );
+      expect(status).toBe(400);
+      expect(json.status).toBe('bad_request');
+    });
   });
 
   it('ignores fulfillment/delivery_address from the agent and finalizes as pickup (#147)', async () => {

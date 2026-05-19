@@ -70,11 +70,11 @@ export function TablesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-8">
+    <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-8">
       <header className="flex items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-stone-100">Dining tables</h1>
-          <p className="text-sm text-stone-400">
+          <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">Dining tables</h1>
+          <p className="text-sm text-stone-600 dark:text-stone-400">
             Used by the voice agent to check reservation availability and by hosts when seating
             parties.
           </p>
@@ -82,24 +82,25 @@ export function TablesPage() {
         <Button onClick={() => setCreating(true)}>+ New table</Button>
       </header>
 
-      <label className="flex items-center gap-2 text-xs text-stone-400">
+      <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
         <input
           type="checkbox"
           checked={showInactive}
           onChange={(e) => setShowInactive(e.target.checked)}
-          className="accent-emerald-500"
+          className="accent-[var(--brand-primary)]"
         />
         Show inactive
       </label>
 
       {visible.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/10 bg-white/5 px-6 py-12 text-center text-sm text-stone-400">
+        <div className="rounded-xl border border-dashed border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 px-6 py-12 text-center text-sm text-stone-600 dark:text-stone-400">
           No tables yet. Add your first table to enable reservations.
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-white/10 bg-white/5">
-          <table className="w-full text-sm">
-            <thead className="bg-stone-950/60 text-left text-xs uppercase tracking-wide text-stone-500">
+        <div className="overflow-hidden rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-sm">
+            <thead className="bg-stone-50 dark:bg-stone-950/60 text-left text-xs uppercase tracking-wide text-stone-500">
               <tr>
                 <th className="px-5 py-3">Label</th>
                 <th className="px-5 py-3">Capacity</th>
@@ -108,18 +109,18 @@ export function TablesPage() {
                 <th className="px-5 py-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5">
+            <tbody className="divide-y divide-stone-200 dark:divide-white/5">
               {visible.map((t) => (
                 <tr key={t.id} className={t.is_active ? '' : 'opacity-50'}>
-                  <td className="px-5 py-3 font-medium text-stone-100">{t.label}</td>
-                  <td className="px-5 py-3 text-stone-300">{t.capacity}</td>
-                  <td className="px-5 py-3 text-stone-300">
+                  <td className="px-5 py-3 font-medium text-stone-900 dark:text-stone-100">{t.label}</td>
+                  <td className="px-5 py-3 text-stone-700 dark:text-stone-300">{t.capacity}</td>
+                  <td className="px-5 py-3 text-stone-700 dark:text-stone-300">
                     {t.tags.length === 0 ? <span className="text-stone-500">—</span> : (
                       <span className="flex flex-wrap gap-1">
                         {t.tags.map((tag) => (
                           <span
                             key={tag}
-                            className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-stone-200"
+                            className="rounded-full bg-stone-200 dark:bg-white/10 px-2 py-0.5 text-xs text-stone-800 dark:text-stone-200"
                           >
                             {tag}
                           </span>
@@ -129,9 +130,9 @@ export function TablesPage() {
                   </td>
                   <td className="px-5 py-3 text-xs">
                     {t.is_active ? (
-                      <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-emerald-300">Active</span>
+                      <span className="rounded-full bg-emerald-100 dark:bg-emerald-500/20 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">Active</span>
                     ) : (
-                      <span className="rounded-full bg-stone-500/20 px-2 py-0.5 text-stone-400">Inactive</span>
+                      <span className="rounded-full bg-stone-200 dark:bg-stone-500/20 px-2 py-0.5 text-stone-600 dark:text-stone-400">Inactive</span>
                     )}
                   </td>
                   <td className="px-5 py-3 text-right">
@@ -145,7 +146,8 @@ export function TablesPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+            </table>
+          </div>
         </div>
       )}
 
@@ -250,13 +252,13 @@ function TableModal({ restaurantId, locationId, editing, onClose, onSaved }: Tab
             {tags.map((t) => (
               <span
                 key={t}
-                className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-xs text-stone-200"
+                className="inline-flex items-center gap-1 rounded-full bg-stone-200 dark:bg-white/10 py-1 pl-3 pr-1 text-xs text-stone-800 dark:text-stone-200"
               >
                 {t}
                 <button
                   type="button"
                   onClick={() => removeTag(t)}
-                  className="text-stone-500 hover:text-stone-200"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-stone-500 hover:bg-stone-200 dark:hover:bg-white/10 hover:text-stone-200"
                   aria-label={`Remove ${t}`}
                 >
                   ✕
@@ -283,7 +285,7 @@ function TableModal({ restaurantId, locationId, editing, onClose, onSaved }: Tab
                 key={t}
                 type="button"
                 onClick={() => addTag(t)}
-                className="rounded-full border border-white/10 px-2 py-0.5 text-xs text-stone-400 hover:bg-white/5 hover:text-stone-200"
+                className="inline-flex min-h-9 items-center rounded-full border border-stone-200 dark:border-white/10 px-3 py-1 text-xs text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-white/5 hover:text-stone-200"
               >
                 + {t}
               </button>
@@ -292,8 +294,8 @@ function TableModal({ restaurantId, locationId, editing, onClose, onSaved }: Tab
           <FieldError message={errors.tags?.message} />
         </div>
 
-        <label className="flex items-center gap-2 text-sm text-stone-300">
-          <input type="checkbox" {...register('is_active')} className="accent-emerald-500" />
+        <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+          <input type="checkbox" {...register('is_active')} className="accent-[var(--brand-primary)]" />
           Active
         </label>
 

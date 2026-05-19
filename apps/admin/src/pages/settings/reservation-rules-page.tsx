@@ -137,40 +137,40 @@ export function ReservationRulesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6 p-8">
+    <div className="mx-auto max-w-2xl space-y-6 p-4 md:p-8">
       <header className="space-y-1">
-        <h1 className="text-xl font-semibold text-stone-100">Reservation rules</h1>
-        <p className="text-sm text-stone-400">
+        <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">Reservation rules</h1>
+        <p className="text-sm text-stone-600 dark:text-stone-400">
           Controls how the voice agent quotes availability and books reservations.
         </p>
       </header>
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
         {/* Master toggle */}
-        <section className="rounded-xl border border-white/10 bg-white/5 p-5 space-y-3">
+        <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-5 space-y-3">
           <label className="flex items-center justify-between gap-3">
             <span>
-              <span className="block text-sm font-medium text-stone-100">Reservations enabled</span>
-              <span className="block text-xs text-stone-400">
+              <span className="block text-sm font-medium text-stone-900 dark:text-stone-100">Reservations enabled</span>
+              <span className="block text-xs text-stone-600 dark:text-stone-400">
                 When off, the voice agent will not offer or book reservations.
               </span>
             </span>
             <input
               type="checkbox"
               {...register('reservations_enabled')}
-              className="h-5 w-5 accent-emerald-500"
+              className="h-5 w-5 accent-[var(--brand-primary)]"
             />
           </label>
           {!enabled && (
-            <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+            <p className="rounded-md bg-amber-50 dark:bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
               Disabling reservations stops the voice agent from offering them on the next call.
             </p>
           )}
         </section>
 
         {/* Booking constraints */}
-        <section className="rounded-xl border border-white/10 bg-white/5 p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-stone-200">Booking constraints</h2>
+        <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-5 space-y-4">
+          <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Booking constraints</h2>
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -243,16 +243,16 @@ export function ReservationRulesPage() {
         </section>
 
         {/* Cover cap */}
-        <section className="rounded-xl border border-white/10 bg-white/5 p-5 space-y-3">
+        <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-5 space-y-3">
           <label className="flex items-center gap-3">
             <input
               type="checkbox"
               {...register('max_covers_enabled')}
-              className="h-4 w-4 accent-emerald-500"
+              className="h-4 w-4 accent-[var(--brand-primary)]"
             />
             <span>
-              <span className="block text-sm font-medium text-stone-100">Cap covers per slot</span>
-              <span className="block text-xs text-stone-400">
+              <span className="block text-sm font-medium text-stone-900 dark:text-stone-100">Cap covers per slot</span>
+              <span className="block text-xs text-stone-600 dark:text-stone-400">
                 Limits total guests booked into any one time slot, beyond table availability.
               </span>
             </span>
@@ -275,7 +275,7 @@ export function ReservationRulesPage() {
         {submitError && <FieldError message={submitError} />}
 
         <div className="flex items-center justify-end gap-3">
-          {savedAt && <span className="text-xs text-emerald-400">Saved ✓</span>}
+          {savedAt && <span className="text-xs text-emerald-600 dark:text-emerald-400">Saved ✓</span>}
           <Button
             type="submit"
             loading={isSubmitting}

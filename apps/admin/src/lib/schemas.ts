@@ -57,19 +57,36 @@ export const CategorySchema = z
 export type CategoryValues = z.infer<typeof CategorySchema>;
 
 /** Create / edit menu item. */
-export const MenuItemSchema = z.object({
-  name: z.string().min(1, 'Name is required').max(200),
-  description: z.string().max(1000).optional(),
-  base_price_cents: z.number().int().min(0, 'Price cannot be negative'),
-  sort_order: z.number().int().min(0),
-  is_available: z.boolean(),
-  // Per-item alcohol flag — drives voice menu filter, kitchen badge,
-  // and customer-SMS clause. Restaurant-level `alcohol_enabled` gates
-  // whether these items appear at all on a given restaurant; this
-  // column is the per-item designation. Default false; only flip on
-  // for actual alcoholic items.
-  is_alcohol: z.boolean(),
-});
+export const MenuItemSchema = z
+  .object({
+    name: z.string().min(1, 'Name is required').max(200),
+    description: z.string().max(1000).optional(),
+    base_price_cents: z.number().int().min(0, 'Price cannot be negative'),
+    sort_order: z.number().int().min(0),
+    is_available: z.boolean(),
+    // Per-item alcohol flag — drives voice menu filter, kitchen badge,
+    // and customer-SMS clause. Restaurant-level `alcohol_enabled` gates
+    // whether these items appear at all on a given restaurant; this
+    // column is the per-item designation. Default false; only flip on
+    // for actual alcoholic items.
+    is_alcohol: z.boolean(),
+    /**
+     * #245 — daily-specials pricing override. Optional positive
+     * integer cents. When set, must be strictly less than
+     * base_price_cents (mirrors the DB check constraint). The
+     * empty-string-to-null coercion happens in the submit handler;
+     * the schema only validates the numeric form.
+     */
+    special_price_cents: z.number().int().positive().nullable().optional(),
+  })
+  .refine(
+    (v) =>
+      v.special_price_cents == null || v.special_price_cents < v.base_price_cents,
+    {
+      message: 'Special price must be lower than the regular price',
+      path: ['special_price_cents'],
+    },
+  );
 
 export type MenuItemValues = z.infer<typeof MenuItemSchema>;
 

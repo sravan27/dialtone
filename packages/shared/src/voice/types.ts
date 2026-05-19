@@ -32,7 +32,24 @@ export interface MenuItem {
   id: string;
   name: string;
   description: string | null;
+  /**
+   * The price the agent quotes and the cart records — the discounted
+   * price if `special_price_cents` is set on the underlying row,
+   * otherwise the regular base price. `base_price_cents` ALWAYS
+   * reflects effective (current) pricing so downstream cart math
+   * stays uniform. The original base price is preserved on
+   * `original_price_cents` only when it differs (i.e. item is on
+   * special), so callers can render "regularly $X, on special for $Y".
+   */
   base_price_cents: number;
+  /**
+   * #245 — original / regular price, present ONLY when the item is
+   * currently on special (i.e. `special_price_cents` was set and the
+   * resolver applied the discount). Null otherwise. The voice agent
+   * uses this to surface marketing copy in the specials announcement;
+   * absence means there's no "regular price" to mention.
+   */
+  original_price_cents: number | null;
   sort_order: number;
   is_available: boolean;
   is_alcohol: boolean;
@@ -148,6 +165,16 @@ export interface PromptContext {
    * Capped at 3 items spoken with a "and a few more" overflow phrase.
    */
   specials_summary: string | null;
+  /**
+   * #137 — operator-controlled toggle for whether the opening
+   * greeting includes the specials line on the with-reservations
+   * path. Default false preserves the historical behavior (specials
+   * only appear on the order-only greeting). When true, the
+   * with_reservations_and_specials greeting variant fires when
+   * specials_summary is non-null AND reservations are enabled.
+   * Set via Settings → Specials in opening greeting.
+   */
+  announce_specials_in_greeting: boolean;
   /**
    * #214 — schedule awareness for menus that have per-category serving
    * windows (#211). When set, the prompt instructs the agent to use

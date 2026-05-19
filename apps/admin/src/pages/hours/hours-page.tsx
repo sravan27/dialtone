@@ -144,21 +144,43 @@ export function HoursPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-8">
-      <h1 className="text-xl font-semibold text-stone-100">Hours of Operation</h1>
+    <div className="mx-auto max-w-3xl space-y-6 p-4 md:p-8">
+      <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">Hours of Operation</h1>
 
-      <div className="rounded-xl border border-white/10 bg-white/5 divide-y divide-white/10">
+      <div className="rounded-xl border border-stone-200 dark:border-white/10 bg-white dark:bg-white/5 divide-y divide-stone-200 dark:divide-white/10">
         {DAYS.map((dayName, i) => {
           const day = days[i];
           const error = rowError(day, i);
           return (
-            <div key={dayName} className="px-5 py-4">
-              <div className="flex items-center gap-4">
-                {/* Day label */}
-                <span className="w-28 shrink-0 text-sm font-medium text-stone-300">{dayName}</span>
+            <div key={dayName} className="px-4 py-4 md:px-5">
+              {/* Mobile: 3 stacked rows (day+save, closed toggle, time inputs).
+                  Desktop: one horizontal row. Wrapper uses md:contents so the
+                  day-label and save group flatten into the outer flex on
+                  desktop, with md:order-last pushing Save to the end. */}
+              <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-4">
+                <div className="flex items-center justify-between md:contents">
+                  <span className="text-sm font-medium text-stone-700 dark:text-stone-300 md:w-28 md:shrink-0">
+                    {dayName}
+                  </span>
+                  <div className="text-right md:order-last md:w-24 md:shrink-0">
+                    {savedAt === i ? (
+                      <span className="text-xs text-emerald-600 dark:text-emerald-400">Saved ✓</span>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant={day.dirty && !error ? 'primary' : 'ghost'}
+                        loading={saving === i}
+                        disabled={!day.dirty || Boolean(error)}
+                        onClick={() => save(i)}
+                      >
+                        Save
+                      </Button>
+                    )}
+                  </div>
+                </div>
 
                 {/* Closed toggle */}
-                <label className="flex shrink-0 items-center gap-2 text-xs text-stone-400">
+                <label className="flex shrink-0 items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
                   <input
                     type="checkbox"
                     checked={day.is_closed}
@@ -169,13 +191,13 @@ export function HoursPage() {
                 </label>
 
                 {/* Time inputs */}
-                <div className="flex flex-1 items-center gap-2">
+                <div className="flex items-center gap-2 md:flex-1">
                   <Input
                     type="time"
                     value={day.open_time}
                     disabled={day.is_closed}
                     onChange={(e) => update(i, { open_time: e.target.value })}
-                    className="w-32"
+                    className="flex-1 md:w-32 md:flex-none"
                   />
                   <span className="text-xs text-stone-500">to</span>
                   <Input
@@ -183,34 +205,17 @@ export function HoursPage() {
                     value={day.close_time}
                     disabled={day.is_closed}
                     onChange={(e) => update(i, { close_time: e.target.value })}
-                    className="w-32"
+                    className="flex-1 md:w-32 md:flex-none"
                   />
-                </div>
-
-                {/* Save / feedback */}
-                <div className="w-24 shrink-0 text-right">
-                  {savedAt === i ? (
-                    <span className="text-xs text-emerald-400">Saved ✓</span>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant={day.dirty && !error ? 'primary' : 'ghost'}
-                      loading={saving === i}
-                      disabled={!day.dirty || Boolean(error)}
-                      onClick={() => save(i)}
-                    >
-                      Save
-                    </Button>
-                  )}
                 </div>
               </div>
 
               {/* Validation error */}
               {error && !day.is_closed && (
-                <p className="ml-32 mt-1.5 text-xs text-red-400">{error}</p>
+                <p className="mt-1.5 text-xs text-red-700 dark:text-red-400 md:ml-32">{error}</p>
               )}
               {saveError?.index === i && (
-                <p className="ml-32 mt-1.5 text-xs text-red-400">{saveError.message}</p>
+                <p className="mt-1.5 text-xs text-red-700 dark:text-red-400 md:ml-32">{saveError.message}</p>
               )}
             </div>
           );

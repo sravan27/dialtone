@@ -125,22 +125,33 @@ export function readbackText(
   totals: TotalsBreakdown,
   pickupAtSpoken?: string,
 ): string {
-  const itemsSpoken = joinSpoken(
-    cart.items.map((i) =>
-      i.modifiers.filter((m) => m.option_name.toLowerCase() !== 'none').length === 0
-        ? spokenQuantity(i.quantity, i.name)
-        : `${spokenQuantity(i.quantity, i.name)} with ${joinSpoken(
-            i.modifiers
-              .filter((m) => m.option_name.toLowerCase() !== 'none')
-              .map((m) => m.option_name.toLowerCase()),
-          )}`,
-    ),
-  );
+  const itemsSpoken = joinSpoken(cart.items.map(spokenCartItem));
   const spokenTotal = centsToSpokenDollars(totals.total_cents);
   const fulfillmentClause = pickupAtSpoken
     ? `for ${fulfillment} at ${pickupAtSpoken}`
     : `for ${fulfillment}`;
   return `Alright, ${itemsSpoken} ${fulfillmentClause}, total comes to ${spokenTotal}. Sound good?`;
+}
+
+/**
+ * Render one cart line as the agent should SPEAK it — quantity +
+ * name + modifiers + per-item note. Per-item notes (#249) ride
+ * alongside modifiers ("with brown rice, sauce on the side"); without
+ * speaking them, the caller has no audible confirmation that an
+ * instruction registered, and the agent can prompt them to repeat
+ * themselves on the next turn. Lowercased modifier names match the
+ * pre-existing convention; note text stays verbatim because the
+ * caller-supplied phrasing is what they recognize.
+ */
+function spokenCartItem(i: Cart['items'][number]): string {
+  const realMods = i.modifiers.filter((m) => m.option_name.toLowerCase() !== 'none');
+  const base = spokenQuantity(i.quantity, i.name);
+  const withMods =
+    realMods.length === 0
+      ? base
+      : `${base} with ${joinSpoken(realMods.map((m) => m.option_name.toLowerCase()))}`;
+  const note = i.notes?.trim();
+  return note ? `${withMods}, ${note}` : withMods;
 }
 
 function spokenQuantity(quantity: number, name: string): string {

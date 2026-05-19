@@ -218,6 +218,28 @@ Deno.serve(async (req) => {
       }
     }
 
+    // #154 — order-level notes pass-through. The agent calls
+    // `set_order_notes` for whole-party constraints (allergies,
+    // "all to-go") and we persist the value on the call state; here
+    // we copy it onto `orders.notes` so the kitchen card banner
+    // (#150) and admin OrderDetailPanel pick it up. Follow-up UPDATE
+    // for the same reason as target_serve_time above (avoids widening
+    // the SQL signature). Non-fatal on error because a throw here
+    // would race the original RPC commit — Vapi would retry the tool
+    // call and `finalize_voice_order` would create a duplicate order.
+    // The console.error makes silent regressions visible in the
+    // function logs (allergy-loss is a safety concern; we want a
+    // loud paper trail even on non-fatal failure).
+    if (state.order_notes && state.order_notes.trim() !== '') {
+      const { error: notesErr } = await client
+        .from('orders')
+        .update({ notes: state.order_notes.trim() })
+        .eq('id', orderId as string);
+      if (notesErr) {
+        console.error('[vapi_finalize_order] order_notes update failed (non-fatal)', notesErr);
+      }
+    }
+
     // Read back the short code the SQL allocator wrote on the order so
     // the SMS body can point at our tip-selection page instead of a
     // raw Stripe URL. Stripe session creation is deferred to

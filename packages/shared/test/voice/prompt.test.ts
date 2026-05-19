@@ -38,6 +38,7 @@ function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
     next_opening_label: null,
     voice_agent_closed_greeting: null,
     specials_summary: null,
+    announce_specials_in_greeting: false,
     menu_schedule: null,
     ...overrides,
   };
@@ -612,6 +613,74 @@ describe('renderGreeting', () => {
         expect(g).toContain(summary);
       }
     });
+
+    // #137 — operator can opt in to specials-on-reservations path
+    describe('announce_specials_in_greeting opt-in (#137)', () => {
+      it('uses with_reservations_and_specials when toggle is true, reservations on, specials set', () => {
+        const g = renderGreeting('warm_casual', true, "Sui's Sushi", null, summary, true);
+        expect(g).toContain("Today's specials are");
+        expect(g).toContain(summary);
+        // Still ends with the reservations question — toggling on
+        // doesn't suppress the order-or-reserve fork.
+        expect(g).toContain('order or make a reservation');
+      });
+
+      it('renders the toggle-on variant per tone', () => {
+        const warm = renderGreeting('warm_casual', true, 'X', null, summary, true);
+        const polished = renderGreeting('polished', true, 'X', null, summary, true);
+        const fast = renderGreeting('fast_efficient', true, 'X', null, summary, true);
+        // Specials line is present in each + the reservations
+        // question is preserved.
+        for (const g of [warm, polished, fast]) {
+          expect(g).toContain(summary);
+        }
+        expect(warm).toContain('order or make a reservation');
+        expect(polished).toContain('order or to book a reservation');
+        // Capital O — fast_efficient template starts a new sentence
+        // after the specials line.
+        expect(fast).toContain('Order or reservation?');
+      });
+
+      it('falls back to with_reservations when toggle is true but no specials_summary', () => {
+        // Toggle on without specials → just the normal greeting.
+        // We don't want to render "Today's specials are <empty>".
+        const g = renderGreeting('warm_casual', true, "Sui's Sushi", null, null, true);
+        expect(g).not.toContain("Today's specials");
+        expect(g).toContain('order or make a reservation');
+      });
+
+      it('falls back to with_reservations when toggle is false (default behavior preserved)', () => {
+        // Explicit false — same as the original "does NOT inject"
+        // test above but with the new arg position called out.
+        const g = renderGreeting('warm_casual', true, "Sui's Sushi", null, summary, false);
+        expect(g).not.toContain("Today's specials");
+        expect(g).toContain('order or make a reservation');
+      });
+
+      it('toggle has no effect on the order-only path (reservations disabled)', () => {
+        // The order-only path already announces specials via its own
+        // variant. The toggle is specifically for the reservations
+        // path, so it shouldn't change behavior here.
+        const withToggle = renderGreeting('warm_casual', false, 'X', null, summary, true);
+        const withoutToggle = renderGreeting('warm_casual', false, 'X', null, summary, false);
+        expect(withToggle).toBe(withoutToggle);
+        expect(withToggle).toContain("Today's specials are");
+      });
+
+      it('operator override still wins even when toggle is true', () => {
+        // Override is hand-authored copy. Don't auto-inject specials.
+        const g = renderGreeting(
+          'warm_casual',
+          true,
+          "Sui's Sushi",
+          'Custom welcome at {{restaurant_name}}!',
+          summary,
+          true,
+        );
+        expect(g).toBe("Custom welcome at Sui's Sushi!");
+        expect(g).not.toContain("Today's specials");
+      });
+    });
   });
 });
 
@@ -624,6 +693,7 @@ describe('selectTools', () => {
       'get_menu',
       'add_item_to_order',
       'remove_last_item',
+      'set_order_notes',
       'get_cart_state',
       'finalize_order',
       'update_pickup_time',
@@ -632,6 +702,26 @@ describe('selectTools', () => {
       'request_callback',
       'end_call',
     ]);
+  });
+
+  it('places set_order_notes adjacent to add/remove, not in the finalize chain (#154)', () => {
+    const names = selectTools({ reservations_enabled: false, knowledge_base_enabled: false }).map(
+      (t) => t.name,
+    );
+    // set_order_notes is an any-time tool (caller can mention an
+    // allergy at any point), so it sits next to add/remove rather
+    // than inside the cart_state → finalize → pay → cancel chain.
+    expect(names.indexOf('set_order_notes')).toBe(names.indexOf('remove_last_item') + 1);
+    expect(names.indexOf('set_order_notes')).toBe(names.indexOf('get_cart_state') - 1);
+  });
+
+  it('strips set_order_notes when closed=true (no order tools on closed calls) (#154)', () => {
+    const names = selectTools({
+      reservations_enabled: false,
+      knowledge_base_enabled: false,
+      closed: true,
+    }).map((t) => t.name);
+    expect(names).not.toContain('set_order_notes');
   });
 
   it('places get_cart_state immediately before finalize_order', () => {

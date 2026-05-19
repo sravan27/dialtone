@@ -16,7 +16,7 @@ const sizes = { sm: 'h-4 w-4', md: 'h-6 w-6', lg: 'h-10 w-10' };
 export function Spinner({ size = 'md', className }: SpinnerProps) {
   return (
     <svg
-      className={cn('animate-spin text-emerald-400', sizes[size], className)}
+      className={cn('animate-spin text-emerald-600 dark:text-emerald-400', sizes[size], className)}
       fill="none"
       viewBox="0 0 24 24"
       aria-label="Loading"
