@@ -35,11 +35,24 @@ type ItemWithModifiers = OrderItem & {
   modifiers: { option_name: string }[];
 };
 
-type FilterKey = 'all' | 'pending_payment' | 'paid' | 'completed' | 'failed' | 'cancelled';
+type FilterKey =
+  | 'all'
+  | 'pending_payment'
+  | 'paid'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'payment_timeout';
 
 // `preparing` and `ready` are kitchen-stage transitions, not admin-actionable,
 // and roll up under `All` here. See foundation audit (#83) in
 // developer/design/dialtone-admin/INTEGRATION.md.
+//
+// `payment_timeout` is a virtual filter that surfaces auto-swept stale
+// pending_payment rows (cancellation_reason='payment_timeout', set by
+// dispatch_pending_payment_sweeper — #187). Distinct from manually-
+// cancelled orders so operators can spot pending-payment funnel issues
+// without scanning the full Cancelled list.
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'pending_payment', label: 'Pending' },
@@ -47,6 +60,7 @@ const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'completed', label: 'Completed' },
   { key: 'failed', label: 'Failed' },
   { key: 'cancelled', label: 'Cancelled' },
+  { key: 'payment_timeout', label: 'Timed out' },
 ];
 
 const FULFILLMENT_ICON: Record<Fulfillment, string> = {
@@ -192,12 +206,22 @@ export function OrdersPage() {
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: orders.length };
-    for (const o of orders) c[o.status] = (c[o.status] ?? 0) + 1;
+    for (const o of orders) {
+      c[o.status] = (c[o.status] ?? 0) + 1;
+      if (o.status === 'cancelled' && o.cancellation_reason === 'payment_timeout') {
+        c['payment_timeout'] = (c['payment_timeout'] ?? 0) + 1;
+      }
+    }
     return c;
   }, [orders]);
 
   const filteredOrders = useMemo(() => {
     if (statusFilter === 'all') return orders;
+    if (statusFilter === 'payment_timeout') {
+      return orders.filter(
+        (o) => o.status === 'cancelled' && o.cancellation_reason === 'payment_timeout',
+      );
+    }
     return orders.filter((o) => o.status === statusFilter);
   }, [orders, statusFilter]);
 
@@ -708,6 +732,19 @@ function OrderDetailPanel({
             <>
               <dt className="text-stone-500">Notes</dt>
               <dd className="text-right whitespace-pre-wrap text-stone-800 dark:text-stone-200">{order.notes}</dd>
+            </>
+          )}
+
+          {/* Cancellation reason (#187 sweeper sets 'payment_timeout';
+              manual cancels via admin_cancel_order leave it null). */}
+          {order.status === 'cancelled' && order.cancellation_reason && (
+            <>
+              <dt className="text-stone-500">Cancel reason</dt>
+              <dd className="text-right text-xs text-stone-700 dark:text-stone-300">
+                {order.cancellation_reason === 'payment_timeout'
+                  ? 'Payment timeout (auto)'
+                  : order.cancellation_reason}
+              </dd>
             </>
           )}
         </dl>
