@@ -31,6 +31,7 @@
      surface contrast around them. Light surfaces make 500-weight
      accents read more saturated than they do against near-black. */
   --color-accent-cyan: #22D3EE;
+  --color-accent-blue: #3B82F6;
   --color-accent-amber: #F59E0B;
   --color-accent-green: #22C55E;
   --color-accent-red: #EF4444;

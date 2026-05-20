@@ -771,7 +771,6 @@ function KitchenBoard({
                   unseen={unseenPaidOrderIds.includes(order.id)}
                   brandPrimary={brandPrimary}
                   brandPrimaryTint20={brandPrimaryTint20}
-                  brandPrimaryTint10={brandPrimaryTint10}
                   brandPrimaryTint08={brandPrimaryTint08}
                 />
               </div>
@@ -824,7 +823,6 @@ function KitchenBoard({
                       unseen={unseenPaidOrderIds.includes(order.id)}
                       brandPrimary={brandPrimary}
                       brandPrimaryTint20={brandPrimaryTint20}
-                      brandPrimaryTint10={brandPrimaryTint10}
                       brandPrimaryTint08={brandPrimaryTint08}
                     />
                   ))
@@ -943,7 +941,6 @@ function OrderCard({
   unseen,
   brandPrimary,
   brandPrimaryTint20,
-  brandPrimaryTint10,
   brandPrimaryTint08,
 }: {
   isUpdating: boolean;
@@ -954,7 +951,6 @@ function OrderCard({
   unseen: boolean;
   brandPrimary: string;
   brandPrimaryTint20: string;
-  brandPrimaryTint10: string;
   brandPrimaryTint08: string;
 }) {
   const timerStart = order.preparing_at ?? order.paid_at ?? order.created_at;
@@ -990,22 +986,21 @@ function OrderCard({
 
   const isDineIn = order.fulfillment === 'dine_in';
   const isDelivery = order.fulfillment === 'delivery';
-  const isPickup = !isDineIn && !isDelivery;
-  const fulfillmentBadgeClasses =
-    'rounded-sm border px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider' +
-    (isDelivery ? ' border-accent-orange/25 bg-accent-orange/10 text-accent-orange' : '') +
-    (isDineIn ? ' border-accent-cyan/40 bg-accent-cyan/10 text-accent-cyan' : '');
-  // Pickup is the brand-tinted variant; delivery = orange; dine-in = cyan.
-  const fulfillmentBadgeStyle: React.CSSProperties | undefined =
-    isPickup
-      ? {
-          color: brandPrimary,
-          borderColor: brandPrimaryTint20,
-          backgroundColor: brandPrimaryTint10,
-        }
-      : undefined;
 
-  const itemCount = items.length;
+  // Fulfillment renders as a calm sub-line under the header (#155), not
+  // the loud banner #148 shipped — softened per product call. The
+  // 🍽/📦/🚚 glyph plus the word carries the type; a fixed per-type
+  // accent reinforces it so the cook relates hue → fulfillment at a
+  // glance: dine-in blue, pickup green, delivery orange. Cyan stays
+  // reserved for the allergy/note banner so the two never collide.
+  const fulfillmentIcon = isDineIn ? '🍽' : isDelivery ? '🚚' : '📦';
+  const fulfillmentLabel = isDineIn ? 'Dine-in' : isDelivery ? 'Delivery' : 'Pickup';
+  const fulfillmentLineClass = isDineIn
+    ? 'text-accent-blue'
+    : isDelivery
+      ? 'text-accent-orange'
+      : 'text-accent-green';
+
   const orderNumberDisplay = `#${String(order.order_number).padStart(3, '0')}`;
 
   return (
@@ -1024,10 +1019,11 @@ function OrderCard({
       className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${isPaid ? "before:bg-[var(--brand-primary)]" : ''} ${accentBarClasses}`}
       style={accentBarStyle}
     >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-2.5 border-b border-line px-3.5 py-2.5 pl-[18px]">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 font-mono text-[28px] font-extrabold leading-none tracking-tight text-fg md:text-[32px]">
+      {/* Header — #155 row pair: order number (left) / customer (right),
+          with the fulfillment line + count-up timer on a second row. */}
+      <div className="border-b border-line px-3.5 py-2.5 pl-[18px]">
+        <div className="flex items-baseline justify-between gap-2.5">
+          <div className="flex shrink-0 items-center gap-2 font-mono text-[28px] font-extrabold leading-none tracking-tight text-fg md:text-[32px]">
             {orderNumberDisplay}
             {unseen && (
               <span
@@ -1038,39 +1034,38 @@ function OrderCard({
               </span>
             )}
           </div>
-          <div className="mt-1 truncate font-condensed text-[17px] font-bold uppercase tracking-wide text-fg">
+          <div className="min-w-0 flex-1 truncate text-right font-condensed text-[17px] font-bold uppercase tracking-wide text-fg">
             {(order.customer_name ?? order.customer_phone).toUpperCase()}
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          <span className={fulfillmentBadgeClasses} style={fulfillmentBadgeStyle}>
-            {isDelivery ? 'Delivery' : isDineIn ? '🍽 Dine-in' : 'Pickup'}
+        {/* Fulfillment line (#155) — calm sub-line, not the loud #148
+            banner (softened per product call). Timer rides on the right. */}
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <span
+            className={`flex min-w-0 flex-wrap items-center gap-x-1.5 font-mono text-[12px] font-semibold uppercase tracking-wide ${fulfillmentLineClass}`}
+          >
+            <span aria-hidden="true">{fulfillmentIcon}</span>
+            <span>{fulfillmentLabel}</span>
+            {isDineIn && order.table_number && <span>· Table {order.table_number}</span>}
+            {order.requested_for && (
+              <span className="text-fg-muted">· {formatPickupTime(order.requested_for)}</span>
+            )}
           </span>
-          <span className={`font-mono text-[13px] font-semibold tracking-wider tabular-nums ${timerClass}`}>
+          <span className={`shrink-0 font-mono text-[13px] font-semibold tracking-wider tabular-nums ${timerClass}`}>
             {order.status === 'ready' ? 'READY' : display}
-          </span>
-          <span className="font-mono text-[10px] tracking-wider text-fg-muted">
-            {itemCount} item{itemCount === 1 ? '' : 's'}
           </span>
         </div>
       </div>
 
-      {/* Dine-in / pre-order metadata strip (#149). Renders only when
-          any of the three columns are set. Order: target_serve_time
-          (operational priority — when to start), table_number (where
-          to send food), arrived (pacing context). All three can fire
-          on the same card. */}
-      {(order.target_serve_time || order.table_number || order.dine_in_arrive_at) && (
+      {/* Pre-order timing strip (#149) — target_serve_time = when to
+          start; arrived = pacing context. table_number moved up to the
+          fulfillment line in the #155 consolidation. */}
+      {(order.target_serve_time || order.dine_in_arrive_at) && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-line bg-shell/40 px-3.5 py-1.5 pl-[18px] font-mono text-[11px] tracking-wide text-fg-muted">
           {order.target_serve_time && (
             <span className="text-accent-purple">
               📅 Serve at {formatPickupTime(order.target_serve_time)} ({formatCountdown(order.target_serve_time)})
-            </span>
-          )}
-          {order.table_number && (
-            <span className="text-fg">
-              🪑 Table {order.table_number}
             </span>
           )}
           {order.dine_in_arrive_at && (
@@ -1081,31 +1076,15 @@ function OrderCard({
         </div>
       )}
 
-      {/* #148 — Dine-in high-visibility banner. Plating action is different
-          (real plates + garnish + tray for runner) vs pickup/delivery (to-go
-          containers). A cook who misreads dine-in as pickup re-fires the whole
-          table — the banner must be unmissable. Cyan card accent + explicit
-          PLATE FOR TABLE copy is defence-in-depth alongside the header badge. */}
-      {isDineIn && (
-        <div
-          role="note"
-          aria-label="Dine-in order — plate for table"
-          className="border-y border-accent-cyan/40 bg-accent-cyan/10 px-3.5 py-1.5 pl-[18px] font-mono text-[12px] font-extrabold uppercase leading-snug tracking-wider text-accent-cyan"
-        >
-          <span className="mr-1.5">🍽</span>
-          DINE-IN — PLATE FOR TABLE{order.table_number ? ` ${order.table_number}` : ''}
-        </div>
-      )}
-
       {/* Alcohol indicator (any line item with is_alcohol=true).
           Compliance-critical: someone in the hand-off chain has to check
           ID. The "WHERE" branches on fulfillment — pickup orders, the
           cook hands it over directly; delivery orders, the driver does
           the check at the door. Hardcoding "AT PICKUP" on a delivery
           ticket sends the cook the wrong instruction. Visually distinct
-          from the order-note banner below — same amber chrome but copy
-          is action-oriented and a 🍷 glyph replaces the "⚠" of a
-          generic note. Stacking order: alcohol first (above notes)
+          from the order-note banner below — that banner is cyan; this
+          one keeps amber chrome with a 🍷 glyph and ID-check copy.
+          Stacking order: alcohol first (above notes)
           because the legal/compliance stake outranks any operational
           note in priority. */}
       {hasAlcohol(items) && (
@@ -1120,15 +1099,16 @@ function OrderCard({
       )}
 
       {/* Order-level note banner (allergies, whole-order constraints).
-          Distinct from per-item amber alerts: positioned card-level so
-          the cook sees it before starting on any item. Truncated to keep
-          cards bounded — long notes rare but one verbose order shouldn't
-          push the items off-screen. */}
+          Cyan — a distinct hue from the per-item amber alerts so the cook
+          can tell order-scope from item-scope at a glance. Positioned
+          card-level so it reads before any item. Truncated to keep cards
+          bounded — long notes rare but one verbose order shouldn't push
+          the items off-screen. */}
       {order.notes?.trim() && (
         <div
           role="note"
           aria-label="Order note"
-          className="border-y border-accent-amber/30 bg-accent-amber/[0.12] px-3.5 py-1.5 pl-[18px] font-mono text-[12px] font-bold uppercase leading-snug tracking-wide text-accent-amber"
+          className="border-y border-accent-cyan/40 bg-accent-cyan/[0.12] px-3.5 py-1.5 pl-[18px] font-mono text-[12px] font-bold uppercase leading-snug tracking-wide text-accent-cyan"
         >
           <span className="mr-1.5">⚠</span>
           {truncateNote(order.notes.trim())}
@@ -1145,12 +1125,17 @@ function OrderCard({
               key={item.id}
               className={`py-1.5 ${index < items.length - 1 ? 'border-b border-white/[0.04]' : ''}`}
             >
-              <div className="flex items-baseline gap-2">
-                <span className="min-w-6 shrink-0 font-mono text-[16px] font-extrabold leading-none text-fg md:text-[18px]">
-                  {item.quantity}×
-                </span>
-                <span className="font-condensed text-[18px] font-bold uppercase leading-tight tracking-wide text-fg md:text-[20px]">
-                  {item.name}
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex min-w-0 items-baseline gap-2">
+                  <span className="min-w-6 shrink-0 font-mono text-[16px] font-extrabold leading-none text-fg md:text-[18px]">
+                    {item.quantity}×
+                  </span>
+                  <span className="font-condensed text-[18px] font-bold uppercase leading-tight tracking-wide text-fg md:text-[20px]">
+                    {item.name}
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-[13px] font-semibold tabular-nums text-fg-muted">
+                  {formatMoney(item.line_total_cents)}
                 </span>
               </div>
 
@@ -1189,19 +1174,18 @@ function OrderCard({
         )}
       </div>
 
-      {/* Footer */}
+      {/* Totals row (#155) — single Total line; the kitchen doesn't need
+          a subtotal/tax/tip breakdown, that's the receipt's job. The
+          source tag rides on the left so the old footer collapses into
+          one row; requested_for moved to the fulfillment line. */}
       <div className="flex items-center justify-between gap-2 border-t border-line px-3.5 py-2 pl-[18px]">
         <span className="font-mono text-[10px] tracking-wider text-fg-muted">{formatSource(order.source)}</span>
-        {order.requested_for && (
-          <div className="text-right">
-            <div className="font-mono text-[9px] uppercase tracking-wider text-fg-muted">
-              {order.fulfillment === 'delivery' ? 'Est. delivery' : isDineIn ? 'Dine-in' : 'Pickup'}
-            </div>
-            <div className="font-mono text-xs font-semibold tracking-wider text-fg tabular-nums">
-              {formatPickupTime(order.requested_for)}
-            </div>
-          </div>
-        )}
+        <span className="flex items-baseline gap-2">
+          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-fg-muted">Total</span>
+          <span className="font-mono text-[15px] font-extrabold tabular-nums text-fg">
+            {formatMoney(order.total_cents)}
+          </span>
+        </span>
       </div>
 
       {/* Advance — `min-h-11` is the kitchen-tap target (44px iOS / 48dp
@@ -1276,6 +1260,12 @@ function Spinner() {
       <path className="opacity-80" fill="currentColor" d="M4 12a8 8 0 0 1 8-8v8H4Z" />
     </svg>
   );
+}
+
+/** `$12.34` — integer cents to a display string. Used for per-item
+ *  line totals and the order total on the kitchen card (#155). */
+function formatMoney(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
 }
 
 function formatPriceDelta(cents: number): string | null {
