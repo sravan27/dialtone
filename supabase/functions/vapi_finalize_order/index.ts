@@ -25,7 +25,7 @@ import { z } from 'zod';
 
 import { computeTotals, readbackText } from '../../../packages/shared/src/voice/cart.ts';
 import { localDayOfWeek } from '../../../packages/shared/src/voice/hours.ts';
-import type { Fulfillment } from '../../../packages/shared/src/voice/types.ts';
+// Fulfillment type no longer imported directly — resolveVoiceFulfillment handles it inline.
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { loadCallState } from '../_shared/call-state.ts';
@@ -65,8 +65,16 @@ const RequestSchema = z.object({
   }),
 });
 
-/** #147 — voice path only takes pickup orders. */
-const VOICE_FULFILLMENT: Fulfillment = 'pickup';
+/** #147/#148 — voice path takes pickup or dine_in orders only. Defaults to
+ * 'pickup' for backward compat with calls that started before fulfillment
+ * was tracked in call state (vapi_get_menu stores it on the first get_menu
+ * call that includes a fulfillment argument). */
+function resolveVoiceFulfillment(stateFulfillment: string | null | undefined): 'pickup' | 'dine_in' | 'delivery' {
+  if (stateFulfillment === 'dine_in') return 'dine_in';
+  // delivery is not offered by the voice agent (#147) — treat as pickup if
+  // somehow set (defensive, should never happen in practice).
+  return 'pickup';
+}
 const ESTIMATED_READY_MINUTES = 20;
 
 Deno.serve(async (req) => {
@@ -143,9 +151,10 @@ Deno.serve(async (req) => {
       }
     }
 
+    const fulfillment = resolveVoiceFulfillment(state.fulfillment);
     const totals = computeTotals(
       state.cart,
-      VOICE_FULFILLMENT,
+      fulfillment,
       location.tax_rate_bps,
       0,
     );
@@ -185,7 +194,7 @@ Deno.serve(async (req) => {
 
     const { data: orderId, error: rpcErr } = await client.rpc('finalize_voice_order', {
       p_vapi_call_id: call_id,
-      p_fulfillment: VOICE_FULFILLMENT,
+      p_fulfillment: fulfillment,
       p_customer_name: args.customer_name,
       p_subtotal_cents: totals.subtotal_cents,
       p_tax_cents: totals.tax_cents,
@@ -275,7 +284,7 @@ Deno.serve(async (req) => {
       ? formatSpokenPickup(new Date(args.target_serve_time), nowDate, restaurantTz)
       : undefined;
 
-    const readback = readbackText(state.cart, VOICE_FULFILLMENT, totals, targetSpoken);
+    const readback = readbackText(state.cart, fulfillment, totals, targetSpoken);
     // The readback (order + total) is spoken before payment-consent;
     // the wait-time line is reserved for AFTER the caller agrees to
     // receive the SMS payment link. Splitting these two into separate

@@ -87,12 +87,26 @@ grant  execute on function find_reservations_due_for_reminder() to service_role;
 -- default; guard the schedule on the cron schema being present so
 -- `pnpm db:reset` works without the extensions.
 --
--- In production:
---   1. Enable pg_cron + pg_net via the Supabase Dashboard.
---   2. Set the GUCs:
---        alter database postgres set app.functions_url = '<project-functions-url>';
---        alter database postgres set app.service_role_key = '<service-role-jwt>';
---   3. Re-run this migration. The cron.schedule INSERT is idempotent
+-- In cloud Supabase:
+--   1. Enable pg_cron + pg_net + supabase_vault via the Dashboard.
+--   2. Store the project URL + service-role JWT in Vault:
+--        select vault.create_secret(
+--          'https://<project-ref>.supabase.co/functions/v1',
+--          'project_functions_url', 'pg_cron → Edge Functions'
+--        );
+--        select vault.create_secret(
+--          '<legacy-service_role-JWT>',
+--          'service_role_key', 'pg_cron → Edge Function auth'
+--        );
+--   3. NOTE: the current_setting('app.*') references in the cron.schedule
+--      below are LEGACY — Supabase Cloud reserves SUPERUSER, so the
+--      `alter database postgres set app.*` path doesn't work. In cloud,
+--      cron jobs scheduled by this migration must be re-scheduled in
+--      SQL Editor using `(select decrypted_secret from vault.decrypted_secrets
+--      where name = ...)` references. Tracked as an open follow-up in
+--      AGENTS.md #4 to bake the Vault reference pattern into a future
+--      migration so source-of-truth matches cloud state.
+--   4. Re-run this migration. The cron.schedule INSERT is idempotent
 --      via the unique jobname.
 -- ---------------------------------------------------------------------
 do $$

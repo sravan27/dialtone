@@ -59,12 +59,12 @@ describe('renderPrompt — branching sections', () => {
     // doesn't have to special-case voice (admin reads the same
     // restaurant row); the prompt template just doesn't reference them.
     const enabled = renderPrompt(baseContext({ delivery_enabled: true }));
-    expect(enabled).toContain('pickup only via the phone agent');
+    expect(enabled).toContain('pickup or dine-in via the phone agent');
     expect(enabled).not.toContain('available within 5 miles');
     expect(enabled).not.toContain('pickup or delivery');
 
     const disabled = renderPrompt(baseContext({ delivery_enabled: false }));
-    expect(disabled).toContain('pickup only via the phone agent');
+    expect(disabled).toContain('pickup or dine-in via the phone agent');
     expect(disabled).not.toContain('pickup or delivery');
   });
 

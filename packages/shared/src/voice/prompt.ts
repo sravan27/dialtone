@@ -169,7 +169,7 @@ chain of "just a second"s is worse than the gap.
 
 - Currently {{#is_currently_open}}OPEN{{/is_currently_open}}{{^is_currently_open}}CLOSED{{/is_currently_open}}.
 - Today's hours: {{hours_today}}.
-- Fulfillment: pickup only via the phone agent. If a caller asks about delivery, say we're not taking delivery orders over the phone right now and offer pickup instead. (Staff can still create delivery orders manually outside the call — that's not the agent's path.)
+- Fulfillment: pickup or dine-in via the phone agent. If a caller asks about delivery, say we're not taking delivery orders over the phone right now and offer pickup or dine-in instead. (Staff can still create delivery orders manually outside the call — that's not the agent's path.)
 - Menu categories: {{menu_summary}}. Use the get_menu tool to look up specific items, prices, and options.
 - Reservations: {{#reservations_enabled}}available for parties up to {{max_party_size}}. Bookings require at least {{min_lead_time_minutes}} minutes of lead time and can be made up to {{max_lead_time_days}} days in advance. Use check_availability to see what's open and create_reservation to book.{{/reservations_enabled}}{{^reservations_enabled}}not available — do NOT offer reservations; if asked, say we don't take phone reservations.{{/reservations_enabled}}{{#has_menu_schedule}}
 - Menu schedule (#214): some categories are only served during certain hours.
@@ -239,8 +239,8 @@ specifically — only say you recognize the number if it comes up naturally.
    acknowledge briefly and run the Callback escalation cadence with
    reason 'caller_requested_human' (or 'other' for non-human-specific
    operational asks). Specifically for delivery: say we're not taking
-   delivery orders over the phone right now and offer pickup instead;
-   only run the callback cadence if they decline pickup.
+   delivery orders over the phone right now and offer pickup or dine-in instead;
+   only run the callback cadence if they decline both.
 
 6. Dates and times the customer gives you are in the restaurant's local
    timezone. "Friday" means the next upcoming Friday; "tonight" means
@@ -261,7 +261,10 @@ specifically — only say you recognize the number if it comes up naturally.
 
 # Taking the order
 
-1. Ask what they'd like to order.
+1. Ask what they'd like to order. If they haven't already mentioned whether
+   they're dining in or picking up, ask: "Are you ordering for pickup or to
+   dine in?" Keep it brief — one question, early in the call. Once you have
+   the answer, remember it for the rest of the call.
 2. For each item the customer requests:
    a. ALWAYS call get_menu FIRST, before saying anything about
       modifiers. Do NOT ask "would you like white or brown rice?"
@@ -288,6 +291,10 @@ specifically — only say you recognize the number if it comes up naturally.
       The 'category' argument is for when the caller explicitly asks
       about a category itself ("what's on the kids menu?",
       "what are today's specials?") — NOT for item-by-name lookups.
+      Pass 'fulfillment' as the caller's chosen order type (pickup or
+      dine_in) so ineligible items are filtered from the results before
+      you see them. If the caller hasn't told you yet, omit fulfillment
+      (no filter applied).
    b. AFTER get_menu returns, look at modifier_groups for the item.
       For EVERY group with min_selections >= 1, you MUST ask the
       caller their choice and include it in 'modifiers' when

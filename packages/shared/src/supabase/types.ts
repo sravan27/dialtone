@@ -456,13 +456,16 @@ export type Database = {
           base_price_cents: number
           category_id: string
           created_at: string
+          delivery_eligible: boolean
           description: string | null
+          dine_in_eligible: boolean
           id: string
           image_url: string | null
           is_active: boolean
           is_alcohol: boolean
           is_available: boolean
           name: string
+          pickup_eligible: boolean
           restaurant_id: string
           sort_order: number
           special_price_cents: number | null
@@ -472,13 +475,16 @@ export type Database = {
           base_price_cents: number
           category_id: string
           created_at?: string
+          delivery_eligible?: boolean
           description?: string | null
+          dine_in_eligible?: boolean
           id?: string
           image_url?: string | null
           is_active?: boolean
           is_alcohol?: boolean
           is_available?: boolean
           name: string
+          pickup_eligible?: boolean
           restaurant_id: string
           sort_order?: number
           special_price_cents?: number | null
@@ -488,13 +494,16 @@ export type Database = {
           base_price_cents?: number
           category_id?: string
           created_at?: string
+          delivery_eligible?: boolean
           description?: string | null
+          dine_in_eligible?: boolean
           id?: string
           image_url?: string | null
           is_active?: boolean
           is_alcohol?: boolean
           is_available?: boolean
           name?: string
+          pickup_eligible?: boolean
           restaurant_id?: string
           sort_order?: number
           special_price_cents?: number | null
@@ -1653,7 +1662,7 @@ export type Database = {
       }
     }
     Enums: {
-      fulfillment_type: "pickup" | "delivery"
+      fulfillment_type: "pickup" | "delivery" | "dine_in"
       knowledge_index_status: "pending" | "indexing" | "ready" | "error"
       knowledge_source_category:
         | "faq"
@@ -1823,7 +1832,7 @@ export const Constants = {
   },
   public: {
     Enums: {
-      fulfillment_type: ["pickup", "delivery"],
+      fulfillment_type: ["pickup", "delivery", "dine_in"],
       knowledge_index_status: ["pending", "indexing", "ready", "error"],
       knowledge_source_category: [
         "faq",

@@ -50,6 +50,15 @@ export interface CallState {
    * per-item notes column.
    */
   order_notes?: string | null;
+  /**
+   * #148 — fulfillment chosen by the caller (pickup | dine_in | delivery).
+   * Set by `vapi_get_menu` when the agent passes a fulfillment argument.
+   * Read by `vapi_add_item` (belt-and-suspenders eligibility check) and
+   * `vapi_finalize_order` (drives the finalize_voice_order RPC argument).
+   * Defaults to 'pickup' when absent for backward compat with calls that
+   * started before this field was added.
+   */
+  fulfillment?: 'pickup' | 'dine_in' | 'delivery' | null;
 }
 
 export function toJson(state: CallState): Json {
@@ -81,6 +90,10 @@ export function fromJson(raw: Json | null): CallState | null {
     order_notes:
       typeof obj['order_notes'] === 'string' && obj['order_notes'].trim() !== ''
         ? obj['order_notes']
+        : null,
+    fulfillment:
+      obj['fulfillment'] === 'pickup' || obj['fulfillment'] === 'dine_in' || obj['fulfillment'] === 'delivery'
+        ? (obj['fulfillment'] as 'pickup' | 'dine_in' | 'delivery')
         : null,
   };
 }

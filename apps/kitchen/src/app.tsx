@@ -988,18 +988,22 @@ function OrderCard({
     return 'text-accent-green';
   })();
 
-  const isPickup = order.fulfillment !== 'delivery';
+  const isDineIn = order.fulfillment === 'dine_in';
+  const isDelivery = order.fulfillment === 'delivery';
+  const isPickup = !isDineIn && !isDelivery;
   const fulfillmentBadgeClasses =
     'rounded-sm border px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider' +
-    (isPickup ? '' : ' border-accent-orange/25 bg-accent-orange/10 text-accent-orange');
-  // Pickup is the brand-tinted variant; delivery keeps the orange token.
-  const fulfillmentBadgeStyle: React.CSSProperties | undefined = isPickup
-    ? {
-        color: brandPrimary,
-        borderColor: brandPrimaryTint20,
-        backgroundColor: brandPrimaryTint10,
-      }
-    : undefined;
+    (isDelivery ? ' border-accent-orange/25 bg-accent-orange/10 text-accent-orange' : '') +
+    (isDineIn ? ' border-accent-cyan/40 bg-accent-cyan/10 text-accent-cyan' : '');
+  // Pickup is the brand-tinted variant; delivery = orange; dine-in = cyan.
+  const fulfillmentBadgeStyle: React.CSSProperties | undefined =
+    isPickup
+      ? {
+          color: brandPrimary,
+          borderColor: brandPrimaryTint20,
+          backgroundColor: brandPrimaryTint10,
+        }
+      : undefined;
 
   const itemCount = items.length;
   const orderNumberDisplay = `#${String(order.order_number).padStart(3, '0')}`;
@@ -1041,7 +1045,7 @@ function OrderCard({
 
         <div className="flex shrink-0 flex-col items-end gap-1">
           <span className={fulfillmentBadgeClasses} style={fulfillmentBadgeStyle}>
-            {order.fulfillment === 'delivery' ? 'Delivery' : 'Pickup'}
+            {isDelivery ? 'Delivery' : isDineIn ? '🍽 Dine-in' : 'Pickup'}
           </span>
           <span className={`font-mono text-[13px] font-semibold tracking-wider tabular-nums ${timerClass}`}>
             {order.status === 'ready' ? 'READY' : display}
@@ -1074,6 +1078,22 @@ function OrderCard({
               ✓ Arrived {formatRelativeAgo(order.dine_in_arrive_at)}
             </span>
           )}
+        </div>
+      )}
+
+      {/* #148 — Dine-in high-visibility banner. Plating action is different
+          (real plates + garnish + tray for runner) vs pickup/delivery (to-go
+          containers). A cook who misreads dine-in as pickup re-fires the whole
+          table — the banner must be unmissable. Cyan card accent + explicit
+          PLATE FOR TABLE copy is defence-in-depth alongside the header badge. */}
+      {isDineIn && (
+        <div
+          role="note"
+          aria-label="Dine-in order — plate for table"
+          className="border-y border-accent-cyan/40 bg-accent-cyan/10 px-3.5 py-1.5 pl-[18px] font-mono text-[12px] font-extrabold uppercase leading-snug tracking-wider text-accent-cyan"
+        >
+          <span className="mr-1.5">🍽</span>
+          DINE-IN — PLATE FOR TABLE{order.table_number ? ` ${order.table_number}` : ''}
         </div>
       )}
 
@@ -1175,7 +1195,7 @@ function OrderCard({
         {order.requested_for && (
           <div className="text-right">
             <div className="font-mono text-[9px] uppercase tracking-wider text-fg-muted">
-              {order.fulfillment === 'delivery' ? 'Est. delivery' : 'Pickup'}
+              {order.fulfillment === 'delivery' ? 'Est. delivery' : isDineIn ? 'Dine-in' : 'Pickup'}
             </div>
             <div className="font-mono text-xs font-semibold tracking-wider text-fg tabular-nums">
               {formatPickupTime(order.requested_for)}
@@ -1285,6 +1305,7 @@ function hasAlcohol(items: readonly OrderItem[]): boolean {
  */
 function alcoholHandoffLabel(fulfillment: Order['fulfillment']): string {
   if (fulfillment === 'pickup') return 'AT PICKUP';
+  if (fulfillment === 'dine_in') return 'AT TABLE';
   if (fulfillment === 'delivery') return 'AT DELIVERY';
   return 'BEFORE HANDOFF';
 }

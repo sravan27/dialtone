@@ -78,6 +78,10 @@ export const MenuItemSchema = z
      * the schema only validates the numeric form.
      */
     special_price_cents: z.number().int().positive().nullable().optional(),
+    // #148 — per-item fulfillment eligibility. At least one must be true.
+    dine_in_eligible: z.boolean(),
+    pickup_eligible: z.boolean(),
+    delivery_eligible: z.boolean(),
   })
   .refine(
     (v) =>
@@ -85,6 +89,13 @@ export const MenuItemSchema = z
     {
       message: 'Special price must be lower than the regular price',
       path: ['special_price_cents'],
+    },
+  )
+  .refine(
+    (v) => v.dine_in_eligible || v.pickup_eligible || v.delivery_eligible,
+    {
+      message: 'Item must be available for at least one fulfillment type',
+      path: ['dine_in_eligible'],
     },
   );
 
@@ -190,9 +201,8 @@ export const ManualOrderItemSchema = z.object({
 /**
  * Manual order entry form.
  *
- * Pickup-only for v1 — delivery flows through the voice agent and gets
- * full radius / fee / minimum-order enforcement there. Manual delivery
- * can be reintroduced once the admin UI mirrors the same validation.
+ * Supports pickup and dine_in. Delivery requires radius / fee / minimum-order
+ * enforcement that isn't yet in the admin UI — keep it out of the picker for v1.
  *
  * Payment method is required in M7:
  *   - `cash` — paid at counter; server writes `status='paid'`,
@@ -219,7 +229,7 @@ export const ManualOrderSchema = z.object({
     })
     .refine((s) => /^\d{10}$/.test(s), 'Enter a 10-digit US phone number'),
   customer_name: z.string().max(200).optional(),
-  fulfillment: z.literal('pickup'),
+  fulfillment: z.enum(['pickup', 'dine_in']),
   payment_method: z.enum(['cash', 'card']),
   notes: z.string().max(1000).optional(),
   // #149 dine-in / pre-order metadata (parity with the voice path).

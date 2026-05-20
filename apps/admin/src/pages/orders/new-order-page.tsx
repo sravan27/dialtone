@@ -53,6 +53,9 @@ export function NewOrderPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [taxRateBps, setTaxRateBps] = useState(0);
+  // #148 — names of cart lines auto-removed when staff switch fulfillment
+  // to a path the item isn't eligible for. Shown as a one-line notice.
+  const [removedNotice, setRemovedNotice] = useState<string | null>(null);
 
   const {
     register,
@@ -66,6 +69,7 @@ export function NewOrderPage() {
   });
 
   const paymentMethod = watch('payment_method');
+  const fulfillmentValue = watch('fulfillment');
 
   const loadMenu = useCallback(async () => {
     if (!restaurant || !location) return;
@@ -163,6 +167,42 @@ export function NewOrderPage() {
   }, [restaurant, location]);
 
   useEffect(() => { loadMenu(); }, [loadMenu]);
+
+  // #148 — per-item fulfillment eligibility. The menu loads once; when staff
+  // switch the fulfillment radio, re-derive the visible item map so items
+  // gated off the chosen path drop out of the picker. Mirrors the voice-side
+  // `normalizeMenu` filter so admin and voice enforce the same rule.
+  const visibleItemsByCategory = useMemo(() => {
+    const isEligible = (item: MenuItem) =>
+      fulfillmentValue === 'dine_in' ? item.dine_in_eligible : item.pickup_eligible;
+    const filtered: Record<string, MenuItem[]> = {};
+    for (const [catId, items] of Object.entries(itemsByCategory)) {
+      const kept = items.filter(isEligible);
+      if (kept.length > 0) filtered[catId] = kept;
+    }
+    return filtered;
+  }, [itemsByCategory, fulfillmentValue]);
+
+  // Drop any already-added lines the newly-chosen fulfillment doesn't allow,
+  // and tell staff what was removed — otherwise an ineligible item added
+  // before the radio was switched would flow all the way into the order.
+  useEffect(() => {
+    const eligibleIds = new Set(
+      Object.values(visibleItemsByCategory).flat().map((i) => i.id),
+    );
+    setLineItems((prev) => {
+      const kept = prev.filter((l) => eligibleIds.has(l.menu_item_id));
+      if (kept.length === prev.length) return prev;
+      const removed = prev.filter((l) => !eligibleIds.has(l.menu_item_id));
+      setValue('items', kept.map(toItemPayload), { shouldDirty: true, shouldValidate: true });
+      setRemovedNotice(
+        `Removed ${removed.map((l) => l.name).join(', ')} — not available for ${
+          fulfillmentValue === 'dine_in' ? 'dine-in' : 'pickup'
+        }.`,
+      );
+      return kept;
+    });
+  }, [visibleItemsByCategory, fulfillmentValue, setValue]);
 
   const syncLineItems = (updater: (previous: LineItem[]) => LineItem[]) => {
     setLineItems((previous) => {
@@ -347,10 +387,38 @@ export function NewOrderPage() {
               </div>
               <div className="space-y-1.5">
                 <Label>Fulfillment</Label>
-                <input type="hidden" value="pickup" {...register('fulfillment')} />
-                <p className="text-xs text-stone-500">
-                  Manual orders are pickup-only. Delivery ordering flows through the voice agent.
-                </p>
+                <div className="flex flex-col gap-2">
+                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-3 hover:border-white/20">
+                    <input
+                      type="radio"
+                      value="pickup"
+                      className="mt-1"
+                      {...register('fulfillment')}
+                    />
+                    <div>
+                      <p className="text-sm text-stone-800 dark:text-stone-200">🛍 Pickup</p>
+                      <p className="text-xs text-stone-500">Customer picks up; to-go containers.</p>
+                    </div>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-3 hover:border-white/20">
+                    <input
+                      type="radio"
+                      value="dine_in"
+                      className="mt-1"
+                      {...register('fulfillment')}
+                    />
+                    <div>
+                      <p className="text-sm text-stone-800 dark:text-stone-200">🍽 Dine-in</p>
+                      <p className="text-xs text-stone-500">Plate for the dining room. Set a table number below.</p>
+                    </div>
+                  </label>
+                </div>
+                <FieldError message={errors.fulfillment?.message} />
+                {removedNotice && (
+                  <p className="rounded-lg bg-amber-100 dark:bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                    {removedNotice}
+                  </p>
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label>Payment method</Label>
@@ -386,7 +454,7 @@ export function NewOrderPage() {
                 </div>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="pickup-time">Pickup time (optional)</Label>
+                <Label htmlFor="pickup-time">{fulfillmentValue === 'dine_in' ? 'Serve time (optional)' : 'Pickup time (optional)'}</Label>
                 <Input
                   id="pickup-time"
                   type="datetime-local"
@@ -455,7 +523,7 @@ export function NewOrderPage() {
                     )}
                   </p>
                   <div className="space-y-1">
-                    {(itemsByCategory[cat.id] ?? []).map((item) => {
+                    {(visibleItemsByCategory[cat.id] ?? []).map((item) => {
                       const qty = qtyByItemId.get(item.id) ?? 0;
                       const inCart = qty > 0;
                       return (
@@ -489,7 +557,7 @@ export function NewOrderPage() {
                         </div>
                       );
                     })}
-                    {(itemsByCategory[cat.id] ?? []).length === 0 && (
+                    {(visibleItemsByCategory[cat.id] ?? []).length === 0 && (
                       <p className="text-xs text-stone-600">No available items.</p>
                     )}
                   </div>

@@ -64,8 +64,7 @@ const FILTERS: { key: FilterKey; label: string }[] = [
 ];
 
 const FULFILLMENT_ICON: Record<Fulfillment, string> = {
-  pickup: '🛍',
-  delivery: '🛵',
+  pickup: '🛍',  dine_in: '🍽',  delivery: '🛵',
 };
 
 const GRID_TEMPLATE = '70px 1fr 50px 90px 140px 110px';
@@ -691,7 +690,9 @@ function OrderDetailPanel({
           </dd>
 
           <dt className="text-stone-500">Type</dt>
-          <dd className="text-right capitalize text-stone-800 dark:text-stone-200">{order.fulfillment}</dd>
+          <dd className="text-right capitalize text-stone-800 dark:text-stone-200">
+            {order.fulfillment === 'dine_in' ? 'Dine-in' : order.fulfillment.charAt(0).toUpperCase() + order.fulfillment.slice(1)}
+          </dd>
 
           <dt className="text-stone-500">Source</dt>
           <dd className="text-right capitalize text-stone-800 dark:text-stone-200">{order.source}</dd>

@@ -113,6 +113,9 @@ describe('MenuItemSchema', () => {
     sort_order: 0,
     is_available: true,
     is_alcohol: false,
+    dine_in_eligible: true,
+    pickup_eligible: true,
+    delivery_eligible: true,
   };
 
   it('accepts a valid menu item', () => {

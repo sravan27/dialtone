@@ -181,6 +181,9 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           is_available: editing.is_available,
           is_alcohol: editing.is_alcohol,
           special_price_cents: editing.special_price_cents ?? null,
+          dine_in_eligible: editing.dine_in_eligible,
+          pickup_eligible: editing.pickup_eligible,
+          delivery_eligible: editing.delivery_eligible,
         }
       : {
           name: '',
@@ -190,6 +193,9 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           is_available: true,
           is_alcohol: false,
           special_price_cents: null,
+          dine_in_eligible: true,
+          pickup_eligible: true,
+          delivery_eligible: true,
         },
   });
 
@@ -268,6 +274,24 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           <input type="checkbox" {...register('is_alcohol')} className="accent-amber-500" />
           Contains alcohol (triggers ID-verification flow)
         </label>
+        <div className="space-y-1.5">
+          <p className="text-sm font-medium text-stone-700 dark:text-stone-300">Available for</p>
+          <div className="flex flex-col gap-1.5">
+            <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+              <input type="checkbox" {...register('pickup_eligible')} className="accent-[var(--brand-primary)]" />
+              🛒 Pickup
+            </label>
+            <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+              <input type="checkbox" {...register('dine_in_eligible')} className="accent-[var(--brand-primary)]" />
+              🍽 Dine-in
+            </label>
+            <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+              <input type="checkbox" {...register('delivery_eligible')} className="accent-[var(--brand-primary)]" />
+              🛵 Delivery
+            </label>
+          </div>
+          <FieldError message={errors.dine_in_eligible?.message} />
+        </div>
         {submitError && <FieldError message={submitError} />}
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="ghost" type="button" onClick={onClose}>Cancel</Button>

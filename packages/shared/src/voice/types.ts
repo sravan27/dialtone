@@ -4,7 +4,7 @@
  * tests (Vitest/Node).
  */
 
-export type Fulfillment = 'pickup' | 'delivery';
+export type Fulfillment = 'pickup' | 'dine_in' | 'delivery';
 
 export type ToneName = 'warm_casual' | 'polished' | 'fast_efficient';
 
@@ -53,6 +53,9 @@ export interface MenuItem {
   sort_order: number;
   is_available: boolean;
   is_alcohol: boolean;
+  dine_in_eligible: boolean;
+  pickup_eligible: boolean;
+  delivery_eligible: boolean;
   modifier_groups: MenuModifierGroup[];
 }
 
