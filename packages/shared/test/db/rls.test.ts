@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { RIVAL_RAMEN_ID, SUIS_SUSHI_ID, signInAs } from './helpers';
+import { RIVAL_RAMEN_ID, SUIS_SUSHI_ID, anonClient, serviceClient, signInAs } from './helpers';
 
 // ---------------------------------------------------------------------------
 // Own-tenant read — authenticated staff can see their data
@@ -157,5 +157,39 @@ describe('RLS — cross-tenant write denied', () => {
     });
 
     expect(error).not.toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Service-role-only utility tables — RLS enabled with no policies.
+// Regression guard for #258-A (M11 security verification): migration 0035
+// enabled RLS on payment_short_codes_reserved, which 0017 created without
+// it — leaving every allocated payment short code anon-readable.
+// ---------------------------------------------------------------------------
+
+describe('RLS — service-role-only utility tables', () => {
+  it('anon cannot read payment_short_codes_reserved (#258)', async () => {
+    const testCode = `rlstest-${Date.now()}`;
+    await serviceClient.from('payment_short_codes_reserved').insert({ code: testCode });
+
+    try {
+      // serviceClient bypasses RLS — confirms the row genuinely exists,
+      // so the anon empty-result below is RLS denial, not an empty table.
+      const { data: asService } = await serviceClient
+        .from('payment_short_codes_reserved')
+        .select('code')
+        .eq('code', testCode);
+      expect(asService).toHaveLength(1);
+
+      // anon must see nothing: RLS enabled + no policy = default-deny.
+      const { data: asAnon, error } = await anonClient
+        .from('payment_short_codes_reserved')
+        .select('code')
+        .eq('code', testCode);
+      expect(error).toBeNull();
+      expect(asAnon).toHaveLength(0);
+    } finally {
+      await serviceClient.from('payment_short_codes_reserved').delete().eq('code', testCode);
+    }
   });
 });
