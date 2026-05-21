@@ -307,6 +307,119 @@ The POS app **does not** need changes to `apps/admin/` or `apps/kitchen/`. The k
 
 ---
 
+## App store configuration
+
+### Apple App Store Connect
+
+#### Account prerequisites
+1. Enroll in the **Apple Developer Program** ($99/year) at [developer.apple.com](https://developer.apple.com). The account must be an **Organization** account (not Individual) to use Tap to Pay on iPhone.
+2. Accept the **Paid Applications Agreement** in App Store Connect → Agreements, Tax, and Banking. This is required before any in-app purchase or payment capability can be submitted.
+
+#### Tap to Pay on iPhone entitlement
+Stripe Terminal's `tap-to-pay` flow on iPhone requires an Apple-granted entitlement before it will work in production builds.
+
+1. In [developer.apple.com → Certificates, Identifiers & Profiles → Identifiers](https://developer.apple.com/account/resources/identifiers/list), select (or create) the App ID for `dialtone-pos`.
+2. Enable the **Tap to Pay on iPhone** capability (listed under Additional Capabilities).
+3. Apple may require a short business justification form — describe the use case as "staff-facing POS payments for restaurant orders."
+4. Once approved, regenerate the provisioning profile for the App ID so the entitlement is included.
+5. In `app.json` / `app.config.ts`, add the entitlement:
+   ```json
+   {
+     "ios": {
+       "entitlements": {
+         "com.apple.developer.proximity-reader.payment.acceptance": true
+       }
+     }
+   }
+   ```
+6. Rebuild the app with EAS Build (`eas build --platform ios`) so the new entitlement is baked into the `.ipa`.
+
+#### Info.plist permissions
+Add these usage description keys in `app.json` under `ios.infoPlist` (Expo injects them into `Info.plist` at build time):
+
+```json
+{
+  "ios": {
+    "infoPlist": {
+      "NSBluetoothAlwaysUsageDescription": "DialTone POS uses Bluetooth to connect to the Stripe M2 card reader.",
+      "NSBluetoothPeripheralUsageDescription": "DialTone POS uses Bluetooth to connect to the Stripe M2 card reader.",
+      "NSLocationWhenInUseUsageDescription": "DialTone POS uses your location to verify the payment terminal region.",
+      "NSCameraUsageDescription": "DialTone POS may use the camera to scan QR codes for reader pairing."
+    }
+  }
+}
+```
+
+`NSLocationWhenInUseUsageDescription` is required by Stripe Terminal's iOS SDK even if the app does not actively use location — Stripe checks proximity-reader region compliance at runtime.
+
+#### App Store submission checklist
+- Set **Primary Category**: Business (or Utilities).
+- Age rating: 4+ (no objectionable content).
+- Export Compliance: answer "No" to cryptography export question (Stripe's SDK handles this internally via Apple's platform APIs).
+- Privacy Nutrition Label: declare **Financial Info → Payment Info** as collected and linked to the user (staff identity tied to payment events).
+- TestFlight: distribute a build to internal testers (cashier + manager roles) before App Review submission.
+
+---
+
+### Google Play Console
+
+#### Account prerequisites
+1. Create a **Google Play Developer account** at [play.google.com/console](https://play.google.com/console) ($25 one-time fee). Use a Google Workspace account tied to the DialTone organization (not a personal Gmail).
+2. Complete the **Developer account verification** steps (identity verification + D-U-N-S or equivalent for organization accounts). Required before publishing apps that handle payments.
+3. Accept the **Payments merchant agreement** in Play Console → Setup → Payments profile if distributing a paid app or in-app purchases (not required for free apps with external payment processing via Stripe Terminal).
+
+#### Permissions in `AndroidManifest.xml`
+Expo manages `AndroidManifest.xml` via `app.json`. Add the following under `android.permissions`:
+
+```json
+{
+  "android": {
+    "permissions": [
+      "android.permission.BLUETOOTH",
+      "android.permission.BLUETOOTH_ADMIN",
+      "android.permission.BLUETOOTH_CONNECT",
+      "android.permission.BLUETOOTH_SCAN",
+      "android.permission.ACCESS_FINE_LOCATION",
+      "android.permission.ACCESS_COARSE_LOCATION",
+      "android.permission.NFC",
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_NETWORK_STATE"
+    ]
+  }
+}
+```
+
+`BLUETOOTH_CONNECT` and `BLUETOOTH_SCAN` are required on Android 12+ (API 31+). `ACCESS_FINE_LOCATION` is required by the Bluetooth scan API on Android 10–11 and as a fallback for older devices. `NFC` is required for Tap to Pay (contactless EMV).
+
+#### Target API level
+- Target **API 34** (Android 14) minimum to comply with Google Play's annual API level requirements.
+- Set in `app.json`:
+  ```json
+  {
+    "android": {
+      "targetSdkVersion": 34,
+      "minSdkVersion": 26
+    }
+  }
+  ```
+  Stripe Terminal React Native requires `minSdkVersion` ≥ 26.
+
+#### Google Play Store listing requirements
+- **App category**: Business.
+- **Content rating**: complete the IARC questionnaire — answer "No" to violence, gambling, and adult content. Expected rating: Everyone.
+- **Data safety form**: declare the following data collected and shared with third parties (Stripe):
+  - Financial info → Payment info (collected, linked to user, required for app functionality)
+  - Personal info → Name, Phone number (collected, linked to user, optional)
+- **Sensitive permissions declaration**: `ACCESS_FINE_LOCATION` and `BLUETOOTH_SCAN` require justification in the Play Console's "Permissions" declaration — state "Used by Stripe Terminal SDK to discover Bluetooth card readers."
+
+#### Managed Google Play (optional for enterprise deployment)
+If DialTone customers want to deploy the POS app to staff devices via MDM (e.g., Google Workspace → Google Mobile Management):
+1. Publish the app as **Private** to Managed Google Play instead of the public Play Store.
+2. Enroll the org in Managed Google Play via the Google Admin Console.
+3. This bypasses the public review queue and is faster to deploy to a controlled device fleet.
+
+---
+
 ## Milestones
 
 ### M-POS-1: Backend foundation (in `dialtone/`)
