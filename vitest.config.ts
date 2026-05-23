@@ -18,6 +18,8 @@ export default defineConfig({
         'packages/shared/src/payment/*.ts',
         'packages/shared/src/branding/*.ts',
         'packages/shared/src/policy/*.ts',
+        'packages/shared/src/carrier/*.ts',
+        'packages/shared/src/carrier/doordash/*.ts',
         'apps/admin/src/lib/*.ts',
         'apps/kitchen/src/lib/*.ts',
       ],
@@ -29,6 +31,9 @@ export default defineConfig({
         'packages/shared/src/payment/index.ts',
         'packages/shared/src/branding/index.ts',
         'packages/shared/src/policy/index.ts',
+        'packages/shared/src/carrier/index.ts',
+        // types.ts is interface declarations only — no runtime code to cover.
+        'packages/shared/src/carrier/types.ts',
         // Admin's branding.ts is a one-line re-export shim. Implementation
         // and tests live in packages/shared/branding.
         'apps/admin/src/lib/branding.ts',
