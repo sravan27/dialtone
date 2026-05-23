@@ -101,6 +101,104 @@ export type Database = {
           },
         ]
       }
+      carrier_deliveries: {
+        Row: {
+          actual_fee_cents: number | null
+          created_at: string
+          currency: string
+          dasher_name: string | null
+          dasher_phone: string | null
+          dropoff_eta: string | null
+          external_delivery_id: string
+          id: string
+          marked_up_fee_cents: number | null
+          order_id: string
+          pickup_eta: string | null
+          provider: Database["public"]["Enums"]["carrier_provider"]
+          raw_payload: Json | null
+          status: string
+          tip_cents: number | null
+          tracking_url: string | null
+          updated_at: string
+        }
+        Insert: {
+          actual_fee_cents?: number | null
+          created_at?: string
+          currency?: string
+          dasher_name?: string | null
+          dasher_phone?: string | null
+          dropoff_eta?: string | null
+          external_delivery_id: string
+          id?: string
+          marked_up_fee_cents?: number | null
+          order_id: string
+          pickup_eta?: string | null
+          provider: Database["public"]["Enums"]["carrier_provider"]
+          raw_payload?: Json | null
+          status: string
+          tip_cents?: number | null
+          tracking_url?: string | null
+          updated_at?: string
+        }
+        Update: {
+          actual_fee_cents?: number | null
+          created_at?: string
+          currency?: string
+          dasher_name?: string | null
+          dasher_phone?: string | null
+          dropoff_eta?: string | null
+          external_delivery_id?: string
+          id?: string
+          marked_up_fee_cents?: number | null
+          order_id?: string
+          pickup_eta?: string | null
+          provider?: Database["public"]["Enums"]["carrier_provider"]
+          raw_payload?: Json | null
+          status?: string
+          tip_cents?: number | null
+          tracking_url?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "carrier_deliveries_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      carrier_webhook_events: {
+        Row: {
+          event_at: string
+          event_name: string
+          external_delivery_id: string
+          id: number
+          payload: Json
+          provider: Database["public"]["Enums"]["carrier_provider"]
+          received_at: string
+        }
+        Insert: {
+          event_at: string
+          event_name: string
+          external_delivery_id: string
+          id?: number
+          payload: Json
+          provider: Database["public"]["Enums"]["carrier_provider"]
+          received_at?: string
+        }
+        Update: {
+          event_at?: string
+          event_name?: string
+          external_delivery_id?: string
+          id?: number
+          payload?: Json
+          provider?: Database["public"]["Enums"]["carrier_provider"]
+          received_at?: string
+        }
+        Relationships: []
+      }
       cron_state: {
         Row: {
           key: string
@@ -833,6 +931,7 @@ export type Database = {
         Row: {
           cancellation_reason: string | null
           cancelled_at: string | null
+          carrier_tip_cents: number | null
           completed_at: string | null
           created_at: string
           created_by_staff_id: string | null
@@ -877,6 +976,7 @@ export type Database = {
         Insert: {
           cancellation_reason?: string | null
           cancelled_at?: string | null
+          carrier_tip_cents?: number | null
           completed_at?: string | null
           created_at?: string
           created_by_staff_id?: string | null
@@ -921,6 +1021,7 @@ export type Database = {
         Update: {
           cancellation_reason?: string | null
           cancelled_at?: string | null
+          carrier_tip_cents?: number | null
           completed_at?: string | null
           created_at?: string
           created_by_staff_id?: string | null
@@ -1257,6 +1358,7 @@ export type Database = {
           alcohol_enabled: boolean
           announce_specials_in_greeting: boolean
           callback_sla_minutes: number
+          carrier_markup_bps: number
           created_at: string
           display_name: string | null
           font: string | null
@@ -1284,6 +1386,7 @@ export type Database = {
           alcohol_enabled?: boolean
           announce_specials_in_greeting?: boolean
           callback_sla_minutes?: number
+          carrier_markup_bps?: number
           created_at?: string
           display_name?: string | null
           font?: string | null
@@ -1311,6 +1414,7 @@ export type Database = {
           alcohol_enabled?: boolean
           announce_specials_in_greeting?: boolean
           callback_sla_minutes?: number
+          carrier_markup_bps?: number
           created_at?: string
           display_name?: string | null
           font?: string | null
@@ -1662,6 +1766,7 @@ export type Database = {
       }
     }
     Enums: {
+      carrier_provider: "doordash" | "uber_direct" | "self_delivery"
       fulfillment_type: "pickup" | "delivery" | "dine_in"
       knowledge_index_status: "pending" | "indexing" | "ready" | "error"
       knowledge_source_category:
@@ -1832,6 +1937,7 @@ export const Constants = {
   },
   public: {
     Enums: {
+      carrier_provider: ["doordash", "uber_direct", "self_delivery"],
       fulfillment_type: ["pickup", "delivery", "dine_in"],
       knowledge_index_status: ["pending", "indexing", "ready", "error"],
       knowledge_source_category: [

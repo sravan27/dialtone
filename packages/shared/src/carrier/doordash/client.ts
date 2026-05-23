@@ -13,6 +13,9 @@
  */
 
 import type {
+  AcceptInput,
+  AcceptOutcome,
+  AcceptResponse,
   CarrierProvider,
   QuoteInput,
   QuoteOutcome,
@@ -70,6 +73,42 @@ export function createDoorDashClient(
       const raw = (await res.json()) as DoorDashQuoteRaw;
       return { mode: 'live', quote: parseQuoteResponse(raw) };
     },
+
+    async acceptQuote(input: AcceptInput): Promise<AcceptOutcome> {
+      if (!config.credentials) {
+        if (mockMode === 'never') {
+          throw new Error(
+            'DoorDash credentials required when DOORDASH_MOCK_MODE=never',
+          );
+        }
+        return { mode: 'mock', delivery: mockAccept(input, config.now) };
+      }
+
+      const jwt = await mintDoorDashJWT(config.credentials, { now: config.now });
+      const body: Record<string, unknown> = {};
+      if (input.tip_cents != null) body.tip = input.tip_cents;
+      const res = await fetch(
+        `${baseUrl}/quotes/${encodeURIComponent(input.external_delivery_id)}/accept`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${jwt}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(body),
+        },
+      );
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(
+          `DoorDash /quotes/{id}/accept failed ${res.status}: ${text.slice(0, 500)}`,
+        );
+      }
+
+      const raw = (await res.json()) as DoorDashAcceptRaw;
+      return { mode: 'live', delivery: parseAcceptResponse(raw) };
+    },
   };
 }
 
@@ -84,6 +123,9 @@ interface DoorDashQuoteRaw {
 }
 
 function buildQuoteRequest(input: QuoteInput): Record<string, unknown> {
+  // Outgoing currency is uppercase ISO 4217 (DoorDash convention).
+  // We normalize storage / customer-facing values to lowercase
+  // (Stripe convention) — see parseQuoteResponse / parseAcceptResponse.
   const body: Record<string, unknown> = {
     external_delivery_id: input.external_delivery_id,
     pickup_address: input.pickup.address,
@@ -92,7 +134,7 @@ function buildQuoteRequest(input: QuoteInput): Record<string, unknown> {
     dropoff_address: input.dropoff.address,
     dropoff_phone_number: input.dropoff.phone_number,
     order_value: input.order_value_cents,
-    currency: input.currency ?? 'USD',
+    currency: (input.currency ?? 'USD').toUpperCase(),
   };
   if (input.pickup.instructions) body.pickup_instructions = input.pickup.instructions;
   if (input.dropoff.business_name) body.dropoff_business_name = input.dropoff.business_name;
@@ -103,14 +145,45 @@ function buildQuoteRequest(input: QuoteInput): Record<string, unknown> {
 }
 
 function parseQuoteResponse(raw: DoorDashQuoteRaw): QuoteResponse {
+  // Normalize currency to lowercase at the parse layer so downstream
+  // consumers (carrier_deliveries column, admin UI, accounting) all
+  // agree. DoorDash typically returns "USD"; our schema default is
+  // "usd". Stripe's convention is also lowercase — staying consistent.
   return {
     external_delivery_id: raw.external_delivery_id,
     fee_cents: raw.fee,
-    currency: raw.currency,
+    currency: raw.currency.toLowerCase(),
     delivery_status: raw.delivery_status,
     pickup_time_estimated: raw.pickup_time_estimated ?? null,
     dropoff_time_estimated: raw.dropoff_time_estimated ?? null,
     expires_at: raw.expires_at ?? null,
+  };
+}
+
+interface DoorDashAcceptRaw {
+  external_delivery_id: string;
+  currency: string;
+  delivery_status: string;
+  fee: number;
+  pickup_time_estimated?: string;
+  dropoff_time_estimated?: string;
+  tracking_url?: string;
+  dasher_name?: string;
+  dasher_phone_number?: string;
+}
+
+function parseAcceptResponse(raw: DoorDashAcceptRaw): AcceptResponse {
+  // Same currency normalization as parseQuoteResponse — see note there.
+  return {
+    external_delivery_id: raw.external_delivery_id,
+    fee_cents: raw.fee,
+    currency: raw.currency.toLowerCase(),
+    delivery_status: raw.delivery_status,
+    pickup_time_estimated: raw.pickup_time_estimated ?? null,
+    dropoff_time_estimated: raw.dropoff_time_estimated ?? null,
+    tracking_url: raw.tracking_url ?? null,
+    dasher_name: raw.dasher_name ?? null,
+    dasher_phone: raw.dasher_phone_number ?? null,
   };
 }
 
@@ -127,10 +200,33 @@ function mockQuote(input: QuoteInput, now?: () => number): QuoteResponse {
   return {
     external_delivery_id: input.external_delivery_id,
     fee_cents: 599,
-    currency: input.currency ?? 'USD',
+    currency: (input.currency ?? 'USD').toLowerCase(),
     delivery_status: 'quote',
     pickup_time_estimated: new Date(pickupMs).toISOString(),
     dropoff_time_estimated: new Date(dropoffMs).toISOString(),
     expires_at: new Date(expiresMs).toISOString(),
+  };
+}
+
+/**
+ * Deterministic mock accept. Mirrors mockQuote's fee (599) so PR A
+ * integration tests can assert exact totals without re-running quote.
+ * Dasher info stays null — populated later by webhook events in
+ * production; tests for the webhook path use simulated payloads.
+ */
+function mockAccept(input: AcceptInput, now?: () => number): AcceptResponse {
+  const nowMs = now?.() ?? Date.now();
+  const pickupMs = nowMs + 10 * 60 * 1000;
+  const dropoffMs = nowMs + 40 * 60 * 1000;
+  return {
+    external_delivery_id: input.external_delivery_id,
+    fee_cents: 599,
+    currency: 'usd',
+    delivery_status: 'accepted',
+    pickup_time_estimated: new Date(pickupMs).toISOString(),
+    dropoff_time_estimated: new Date(dropoffMs).toISOString(),
+    tracking_url: `https://mock.doordash.invalid/track/${input.external_delivery_id}`,
+    dasher_name: null,
+    dasher_phone: null,
   };
 }

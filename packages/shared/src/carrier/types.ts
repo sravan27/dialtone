@@ -70,6 +70,34 @@ export interface QuoteOutcome {
   quote: QuoteResponse;
 }
 
+export interface AcceptInput {
+  external_delivery_id: string;
+  /** Driver tip in cents — locked at acceptance per DoorDash Drive contract. */
+  tip_cents?: number;
+}
+
+export interface AcceptResponse {
+  external_delivery_id: string;
+  /** Carrier's actual delivery fee in cents — may differ from the quote. */
+  fee_cents: number;
+  currency: string;
+  /** Carrier-side status string (e.g. "accepted", "DASHER_CONFIRMED"). */
+  delivery_status: string;
+  pickup_time_estimated: string | null;
+  dropoff_time_estimated: string | null;
+  /** Public link the customer can open to watch the Dasher's progress. */
+  tracking_url: string | null;
+  /** Dasher info — typically `null` at accept time; populated by webhook events. */
+  dasher_name: string | null;
+  dasher_phone: string | null;
+}
+
+export interface AcceptOutcome {
+  mode: 'live' | 'mock';
+  delivery: AcceptResponse;
+}
+
 export interface CarrierProvider {
   quote(input: QuoteInput): Promise<QuoteOutcome>;
+  acceptQuote(input: AcceptInput): Promise<AcceptOutcome>;
 }

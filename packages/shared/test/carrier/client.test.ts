@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createDoorDashClient } from '../../src/carrier/doordash/client.ts';
-import type { QuoteInput } from '../../src/carrier/types.ts';
+import type { AcceptInput, QuoteInput } from '../../src/carrier/types.ts';
 
 const SAMPLE_INPUT: QuoteInput = {
   external_delivery_id: 'order_123',
@@ -32,7 +32,7 @@ describe('createDoorDashClient', () => {
       expect(outcome.mode).toBe('mock');
       expect(outcome.quote.external_delivery_id).toBe('order_123');
       expect(outcome.quote.fee_cents).toBe(599);
-      expect(outcome.quote.currency).toBe('USD');
+      expect(outcome.quote.currency).toBe('usd');
       expect(outcome.quote.delivery_status).toBe('quote');
       // Pickup +10m, dropoff +40m, expires +5m
       expect(outcome.quote.pickup_time_estimated).toBe(
@@ -46,10 +46,10 @@ describe('createDoorDashClient', () => {
       );
     });
 
-    it('respects explicit currency override', async () => {
+    it('respects explicit currency override, normalized to lowercase', async () => {
       const client = createDoorDashClient({ now: () => 1_700_000_000_000 });
       const outcome = await client.quote({ ...SAMPLE_INPUT, currency: 'CAD' });
-      expect(outcome.quote.currency).toBe('CAD');
+      expect(outcome.quote.currency).toBe('cad');
     });
 
     it('throws when mockMode=never and credentials missing', async () => {
@@ -160,6 +160,139 @@ describe('createDoorDashClient', () => {
       expect(outcome.quote.pickup_time_estimated).toBeNull();
       expect(outcome.quote.dropoff_time_estimated).toBeNull();
       expect(outcome.quote.expires_at).toBeNull();
+    });
+  });
+});
+
+// =====================================================================
+// acceptQuote — phase 3 PR A
+// =====================================================================
+
+const ACCEPT_INPUT: AcceptInput = {
+  external_delivery_id: 'order_accept_123',
+  tip_cents: 200,
+};
+
+describe('createDoorDashClient.acceptQuote', () => {
+  describe('mock mode', () => {
+    it('returns mode=mock with deterministic delivery state', async () => {
+      const fixedNow = 1_700_000_000_000;
+      const client = createDoorDashClient({ now: () => fixedNow });
+      const outcome = await client.acceptQuote(ACCEPT_INPUT);
+      expect(outcome.mode).toBe('mock');
+      expect(outcome.delivery.external_delivery_id).toBe('order_accept_123');
+      expect(outcome.delivery.fee_cents).toBe(599);
+      expect(outcome.delivery.delivery_status).toBe('accepted');
+      expect(outcome.delivery.tracking_url).toContain('order_accept_123');
+      // Dasher info isn't populated at accept time — webhook events will fill in.
+      expect(outcome.delivery.dasher_name).toBeNull();
+      expect(outcome.delivery.dasher_phone).toBeNull();
+    });
+
+    it('throws when mockMode=never and credentials missing', async () => {
+      const client = createDoorDashClient({ mockMode: 'never' });
+      await expect(client.acceptQuote(ACCEPT_INPUT)).rejects.toThrow(
+        /DoorDash credentials required/,
+      );
+    });
+  });
+
+  describe('live mode', () => {
+    const originalFetch = globalThis.fetch;
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+      vi.restoreAllMocks();
+    });
+
+    it('POSTs to /quotes/{id}/accept with tip + Bearer JWT, parses response', async () => {
+      const captured: Array<{ url: string; init: RequestInit }> = [];
+      globalThis.fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        captured.push({ url: String(url), init: init ?? {} });
+        return new Response(
+          JSON.stringify({
+            external_delivery_id: 'order_accept_123',
+            currency: 'USD',
+            delivery_status: 'accepted',
+            fee: 750,
+            pickup_time_estimated: '2026-05-23T20:00:00Z',
+            dropoff_time_estimated: '2026-05-23T20:30:00Z',
+            tracking_url: 'https://doordash.com/track/abc',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }) as unknown as typeof fetch;
+
+      const client = createDoorDashClient({
+        credentials: CREDS,
+        baseUrl: 'https://test.doordash.invalid/drive/v2',
+      });
+
+      const outcome = await client.acceptQuote(ACCEPT_INPUT);
+      expect(outcome.mode).toBe('live');
+      expect(outcome.delivery.fee_cents).toBe(750);
+      expect(outcome.delivery.tracking_url).toBe('https://doordash.com/track/abc');
+
+      expect(captured).toHaveLength(1);
+      expect(captured[0].url).toBe(
+        'https://test.doordash.invalid/drive/v2/quotes/order_accept_123/accept',
+      );
+      expect(captured[0].init.method).toBe('POST');
+      const headers = captured[0].init.headers as Record<string, string>;
+      expect(headers.Authorization).toMatch(/^Bearer /);
+      const body = JSON.parse(captured[0].init.body as string);
+      expect(body).toEqual({ tip: 200 });
+    });
+
+    it('omits tip from body when tip_cents is undefined', async () => {
+      const captured: Array<{ init: RequestInit }> = [];
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        captured.push({ init: init ?? {} });
+        return new Response(
+          JSON.stringify({
+            external_delivery_id: 'order_accept_123',
+            currency: 'USD',
+            delivery_status: 'accepted',
+            fee: 599,
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      const client = createDoorDashClient({ credentials: CREDS });
+      await client.acceptQuote({ external_delivery_id: 'order_accept_123' });
+      const body = JSON.parse(captured[0].init.body as string);
+      expect(body).toEqual({});
+    });
+
+    it('URL-encodes external_delivery_id with special chars', async () => {
+      const captured: Array<{ url: string }> = [];
+      globalThis.fetch = vi.fn(async (url) => {
+        captured.push({ url: String(url) });
+        return new Response(
+          JSON.stringify({
+            external_delivery_id: 'order with spaces',
+            currency: 'USD',
+            delivery_status: 'accepted',
+            fee: 599,
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      const client = createDoorDashClient({ credentials: CREDS });
+      await client.acceptQuote({ external_delivery_id: 'order with spaces' });
+      expect(captured[0].url).toContain('/quotes/order%20with%20spaces/accept');
+    });
+
+    it('throws on non-2xx with status + truncated body', async () => {
+      globalThis.fetch = vi.fn(async () => {
+        return new Response('quote_expired', { status: 409 });
+      }) as unknown as typeof fetch;
+
+      const client = createDoorDashClient({ credentials: CREDS });
+      await expect(client.acceptQuote(ACCEPT_INPUT)).rejects.toThrow(
+        /DoorDash \/quotes\/\{id\}\/accept failed 409: quote_expired/,
+      );
     });
   });
 });
