@@ -88,11 +88,20 @@ export async function acceptCarrierDelivery(
   // DoorDash holds a quote for ~5 minutes. Customers regularly take
   // longer than that between opening the SMS and tapping Pay, so accept
   // calls hitting an expired quote are routine. When that happens we
-  // transparently refresh the quote (same external_delivery_id — DoorDash
-  // overwrites the stale quote with a fresh one) and retry the accept
-  // exactly once. A second expiry indicates something else is broken;
-  // we don't loop. See #319.
+  // transparently refresh the quote and retry the accept exactly once.
+  //
+  // DoorDash does NOT permit re-quoting on the same `external_delivery_id`
+  // (`POST /quotes` returns `409 duplicate_delivery_id` when the id has
+  // already been used, regardless of whether the original quote
+  // expired). So the retry mints a fresh id (still tied to the same
+  // order via carrier_deliveries.order_id) for both the new quote AND
+  // the retry-accept call, and updates the row's external_delivery_id
+  // to match. carrier_webhook continues to find the row via this new
+  // id when DoorDash sends Dasher-state events. See #319 / #320.
+  //
+  // A second expiry indicates something else is broken; we don't loop.
   let outcome: Awaited<ReturnType<CarrierProvider['acceptQuote']>>;
+  let externalIdUsed = effectiveExternalId;
   try {
     outcome = await carrier.acceptQuote({
       external_delivery_id: effectiveExternalId,
@@ -100,14 +109,19 @@ export async function acceptCarrierDelivery(
     });
   } catch (err) {
     if (existing && isQuoteExpiredError(err)) {
+      // Mint a fresh id. Suffix the original order_id with the current
+      // millisecond timestamp — debug-friendly (you can grep for the
+      // order_id in DoorDash logs) and naturally unique within a single
+      // retry cycle.
+      externalIdUsed = `${order_id}_${Date.now()}`;
       const refreshInput = await buildQuoteInputForOrder(
         service,
         order_id,
-        effectiveExternalId,
+        externalIdUsed,
       );
       await carrier.quote(refreshInput);
       outcome = await carrier.acceptQuote({
-        external_delivery_id: effectiveExternalId,
+        external_delivery_id: externalIdUsed,
         tip_cents,
       });
       // Fee-delta note: the re-quote may return a slightly different fee
@@ -129,10 +143,14 @@ export async function acceptCarrierDelivery(
   const markedUpFeeCents = markupCents(actualFeeCents, markup_bps);
 
   if (existing) {
-    // UPDATE the existing 'quote' row to 'accepted'.
+    // UPDATE the existing 'quote' row to 'accepted'. external_delivery_id
+    // is included so a retry-path re-quote (above) gets persisted —
+    // future carrier_webhook events arrive with the new id and need to
+    // find the row.
     const { data: updated, error: updErr } = await service
       .from('carrier_deliveries')
       .update({
+        external_delivery_id: externalIdUsed,
         status: outcome.delivery.delivery_status,
         actual_fee_cents: actualFeeCents,
         marked_up_fee_cents: markedUpFeeCents,
