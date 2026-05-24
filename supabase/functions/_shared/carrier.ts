@@ -110,6 +110,16 @@ export async function acceptCarrierDelivery(
         external_delivery_id: effectiveExternalId,
         tip_cents,
       });
+      // Fee-delta note: the re-quote may return a slightly different fee
+      // than the original (DoorDash surge pricing can shift in the ~5-10
+      // minute window). carrier_deliveries.actual_fee_cents /
+      // marked_up_fee_cents below will be updated to the refreshed values,
+      // but orders.delivery_fee_cents — which the Stripe charge is based
+      // on — retains the original quoted amount. The delta is typically
+      // negligible; DialTone absorbs or pockets it. Reconcile via
+      // carrier_deliveries.marked_up_fee_cents vs orders.delivery_fee_cents
+      // if needed. Persisting expires_at and proactively refreshing on the
+      // payment page would eliminate this gap (#319 follow-up).
     } else {
       throw err;
     }
