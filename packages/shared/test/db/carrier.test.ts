@@ -907,7 +907,7 @@ describe('create_payment_session with carrier integration', () => {
     expect(orderRow?.total_cents).toBe(5009);
   });
 
-  it('flips the carrier_deliveries row from quote to accepted', async () => {
+  it('leaves carrier_deliveries at status=quote after create_payment_session (per #325 — accept moved to stripe_webhook)', async () => {
     const orderId = await seedPendingDeliveryOrder();
     createdOrderIds.push(orderId);
     await callFn('carrier_quote_for_order', { order_id: orderId });
@@ -918,13 +918,24 @@ describe('create_payment_session with carrier integration', () => {
       carrier_tip_cents: 150,
     });
 
+    // create_payment_session no longer triggers DoorDash accept — that
+    // moved into stripe_webhook so customer abandons don't commit the
+    // restaurant to a DoorDash cancel fee. The row stays at 'quote'.
     const { data: carrierRow } = await serviceClient
       .from('carrier_deliveries')
       .select('status, tip_cents')
       .eq('order_id', orderId)
       .single();
-    expect(carrierRow?.status).toBe('accepted');
-    expect(carrierRow?.tip_cents).toBe(150);
+    expect(carrierRow?.status).toBe('quote');
+
+    // The customer's driver tip IS persisted on the order row, so
+    // stripe_webhook can read it when accept does fire.
+    const { data: orderRow } = await serviceClient
+      .from('orders')
+      .select('carrier_tip_cents')
+      .eq('id', orderId)
+      .single();
+    expect(orderRow?.carrier_tip_cents).toBe(150);
   });
 
   it('rejects carrier_tip_cents > 0 on a pickup order with 422', async () => {
@@ -987,5 +998,159 @@ describe('create_payment_session with carrier integration', () => {
     expect(json.carrier_tip_cents).toBe(0);
     // subtotal 3400 + tax 250 + delivery_fee 399 (untouched - no quote run) + tip 300
     expect(json.total_cents).toBe(4349);
+  });
+});
+
+// =====================================================================
+// stripe_webhook + carrier accept — phase 3 PR after #325 inversion
+// =====================================================================
+
+describe('stripe_webhook checkout.session.completed → carrier accept', () => {
+  const createdOrderIds: string[] = [];
+  const createdEventIds: string[] = [];
+  afterEach(async () => {
+    if (createdEventIds.length > 0) {
+      await serviceClient
+        .from('payment_events')
+        .delete()
+        .in('stripe_event_id', createdEventIds);
+      createdEventIds.length = 0;
+    }
+    if (createdOrderIds.length > 0) {
+      await serviceClient
+        .from('sms_messages')
+        .delete()
+        .in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  it('flips carrier_deliveries from quote to accepted on checkout.session.completed', async () => {
+    const orderId = await seedPendingDeliveryOrder();
+    createdOrderIds.push(orderId);
+    await callFn('carrier_quote_for_order', { order_id: orderId });
+
+    // Customer goes through the receipt page, picks driver tip, the
+    // total + carrier_tip_cents are persisted on the order row.
+    await callFn('create_payment_session', {
+      order_id: orderId,
+      tip_cents: 0,
+      carrier_tip_cents: 250,
+    });
+
+    // Sanity: carrier_deliveries still 'quote' before webhook.
+    const { data: beforeRow } = await serviceClient
+      .from('carrier_deliveries')
+      .select('status')
+      .eq('order_id', orderId)
+      .single();
+    expect(beforeRow?.status).toBe('quote');
+
+    // Simulate Stripe firing checkout.session.completed.
+    const eventId = `evt-carrier-accept-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    createdEventIds.push(eventId);
+    const { status, json } = await callFn<{ status: string; handled: boolean }>(
+      'stripe_webhook',
+      {
+        id: eventId,
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: `cs_test_${orderId}`,
+            amount_total: 4299,
+            payment_intent: `pi_test_${orderId}`,
+            metadata: { order_id: orderId, restaurant_id: SUIS_SUSHI_ID },
+          },
+        },
+        created: Math.floor(Date.now() / 1000),
+        livemode: false,
+      },
+    );
+    expect(status).toBe(200);
+    expect(json.handled).toBe(true);
+
+    // Webhook should have flipped both order and carrier_delivery.
+    const { data: orderAfter } = await serviceClient
+      .from('orders')
+      .select('status')
+      .eq('id', orderId)
+      .single();
+    expect(orderAfter?.status).toBe('paid');
+
+    const { data: carrierAfter } = await serviceClient
+      .from('carrier_deliveries')
+      .select('status, tip_cents')
+      .eq('order_id', orderId)
+      .single();
+    expect(carrierAfter?.status).toBe('accepted');
+    // Driver tip was read from orders.carrier_tip_cents and baked into the accept.
+    expect(carrierAfter?.tip_cents).toBe(250);
+  });
+
+  it('no-ops when no carrier_deliveries row exists (pickup orders or pre-quote-flow legacy)', async () => {
+    // Pickup order — never gets a carrier_deliveries row.
+    const order_number = 95000 + Math.floor(Math.random() * 4000);
+    const payment_short_code = `t${Math.floor(Math.random() * 0xffffff).toString(36)}`;
+    const { data: pickupOrder } = await serviceClient
+      .from('orders')
+      .insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        order_number,
+        source: 'manual',
+        fulfillment: 'pickup',
+        status: 'pending_payment',
+        payment_method: 'card',
+        payment_short_code,
+        customer_phone: '+14155550199',
+        subtotal_cents: 3400,
+        tax_cents: 250,
+        delivery_fee_cents: 0,
+        total_cents: 3650,
+      })
+      .select('id')
+      .single();
+    if (!pickupOrder) throw new Error('seed pickup failed');
+    createdOrderIds.push(pickupOrder.id);
+    await serviceClient.from('order_items').insert({
+      order_id: pickupOrder.id,
+      restaurant_id: SUIS_SUSHI_ID,
+      menu_item_id: CALIFORNIA_ROLL_ID,
+      name: 'California Roll',
+      base_price_cents: 850,
+      quantity: 4,
+      line_total_cents: 3400,
+      sort_order: 0,
+    });
+
+    const eventId = `evt-noop-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    createdEventIds.push(eventId);
+    const { status, json } = await callFn<{ status: string; handled: boolean }>(
+      'stripe_webhook',
+      {
+        id: eventId,
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: `cs_test_${pickupOrder.id}`,
+            amount_total: 3650,
+            payment_intent: `pi_test_${pickupOrder.id}`,
+            metadata: { order_id: pickupOrder.id, restaurant_id: SUIS_SUSHI_ID },
+          },
+        },
+        created: Math.floor(Date.now() / 1000),
+        livemode: false,
+      },
+    );
+    expect(status).toBe(200);
+    expect(json.handled).toBe(true);
+
+    // Order is paid; no carrier_deliveries row was created (it's a pickup).
+    const { count } = await serviceClient
+      .from('carrier_deliveries')
+      .select('id', { count: 'exact', head: true })
+      .eq('order_id', pickupOrder.id);
+    expect(count).toBe(0);
   });
 });

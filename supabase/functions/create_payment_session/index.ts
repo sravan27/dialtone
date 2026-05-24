@@ -33,7 +33,6 @@
 
 import { z } from 'zod';
 
-import { acceptCarrierDelivery } from '../_shared/carrier.ts';
 import { optionalEnv } from '../_shared/env.ts';
 import {
   badRequest,
@@ -134,46 +133,14 @@ Deno.serve(async (req) => {
       .eq('status', 'pending_payment'); // optimistic guard against a webhook racing in
     if (patchErr) throw patchErr;
 
-    // Accept the carrier delivery (if one is queued) BEFORE the Stripe
-    // session is created. DoorDash locks the tip at accept; we need
-    // the customer's driver-tip choice baked in here. Failure of this
-    // step before the Stripe charge is preferable to a successful
-    // Stripe charge with no Dasher (which would require a refund).
-    if (order.fulfillment === 'delivery') {
-      const { data: existingCarrier, error: carrierLookupErr } = await client
-        .from('carrier_deliveries')
-        .select('id, status, external_delivery_id')
-        .eq('order_id', order_id)
-        .eq('provider', 'doordash')
-        .maybeSingle();
-      if (carrierLookupErr) throw carrierLookupErr;
-      if (existingCarrier) {
-        const { data: restaurantRow, error: restaurantErr } = await client
-          .from('restaurants')
-          .select('carrier_markup_bps')
-          .eq('id', order.restaurant_id)
-          .single();
-        if (restaurantErr) throw restaurantErr;
-        if (!restaurantRow) {
-          throw new Error(
-            `restaurant ${order.restaurant_id} not found for carrier markup lookup`,
-          );
-        }
-        await acceptCarrierDelivery(client, {
-          order_id,
-          // Re-use the persisted external_delivery_id; helper ignores
-          // this when an existing row is found and reuses the row's id.
-          external_delivery_id: existingCarrier.external_delivery_id,
-          tip_cents: carrier_tip_cents,
-          markup_bps: restaurantRow.carrier_markup_bps,
-        });
-      }
-      // If no carrier_deliveries row exists, the customer is paying for
-      // a delivery without a dispatched Dasher (e.g. the order was
-      // created before PR B page-mount wiring landed, or carrier_quote
-      // failed). Stripe still charges; admin can dispatch manually
-      // post-payment via the existing admin path.
-    }
+    // Note: DoorDash accept does NOT fire here. It fires from
+    // stripe_webhook on `checkout.session.completed` (post-charge),
+    // per the Phase 0 amendment + #325. Accepting pre-charge meant
+    // every abandoned Stripe checkout left the restaurant on the hook
+    // for a DoorDash cancellation fee — we now defer the commitment
+    // until after the customer actually pays. Quote-expiry retry
+    // (the only path that requires re-quoting) still runs from inside
+    // acceptCarrierDelivery — just invoked from the webhook handler now.
 
     // Reconstruct line items from the persisted cart so the customer
     // sees their order itemized in Stripe's confirmation UI.
