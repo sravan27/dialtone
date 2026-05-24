@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createDoorDashClient } from '../../src/carrier/doordash/client.ts';
+import {
+  createDoorDashClient,
+  isQuoteExpiredError,
+} from '../../src/carrier/doordash/client.ts';
 import type { AcceptInput, QuoteInput } from '../../src/carrier/types.ts';
 
 const SAMPLE_INPUT: QuoteInput = {
@@ -294,5 +297,52 @@ describe('createDoorDashClient.acceptQuote', () => {
         /DoorDash \/quotes\/\{id\}\/accept failed 409: quote_expired/,
       );
     });
+  });
+});
+
+// =====================================================================
+// isQuoteExpiredError — predicate for the retry path (#319)
+// =====================================================================
+
+describe('isQuoteExpiredError', () => {
+  it('matches the real DoorDash error shape produced by acceptQuote', () => {
+    // Exact string seen in production logs on 2026-05-24 — see #319 description.
+    const err = new Error(
+      'DoorDash /quotes/{id}/accept failed 400: {"code":"validation_error","message":"Quote Expired"}',
+    );
+    expect(isQuoteExpiredError(err)).toBe(true);
+  });
+
+  it('matches case-insensitively', () => {
+    expect(isQuoteExpiredError(new Error('quote expired'))).toBe(true);
+    expect(isQuoteExpiredError(new Error('QUOTE EXPIRED'))).toBe(true);
+    expect(isQuoteExpiredError(new Error('Quote expired in some context'))).toBe(true);
+  });
+
+  it('accepts non-Error inputs (string, unknown) without throwing', () => {
+    expect(
+      isQuoteExpiredError('something about quote expired in plain text'),
+    ).toBe(true);
+    expect(isQuoteExpiredError({ message: 'Quote Expired' })).toBe(false); // not Error, message coerces to "[object Object]"
+  });
+
+  it('returns false for unrelated DoorDash errors (no infinite retry)', () => {
+    expect(
+      isQuoteExpiredError(
+        new Error(
+          'DoorDash /quotes failed 400: {"code":"validation_error","field_errors":[{"field":"dropoff_phone_number","error":"Unknown phone number format..."}]}',
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      isQuoteExpiredError(new Error('DoorDash /quotes failed 500: internal server error')),
+    ).toBe(false);
+    expect(isQuoteExpiredError(new Error('network: ECONNREFUSED'))).toBe(false);
+  });
+
+  it('returns false for null / undefined / empty string', () => {
+    expect(isQuoteExpiredError(null)).toBe(false);
+    expect(isQuoteExpiredError(undefined)).toBe(false);
+    expect(isQuoteExpiredError('')).toBe(false);
   });
 });

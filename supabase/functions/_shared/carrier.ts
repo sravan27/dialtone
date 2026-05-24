@@ -25,9 +25,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import {
   createDoorDashClient,
+  isQuoteExpiredError,
   type DoorDashCredentials,
 } from '../../../packages/shared/src/carrier/doordash/client.ts';
-import type { CarrierProvider } from '../../../packages/shared/src/carrier/types.ts';
+import type {
+  CarrierProvider,
+  QuoteInput,
+} from '../../../packages/shared/src/carrier/types.ts';
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import { optionalEnv } from './env.ts';
 
@@ -80,10 +84,36 @@ export async function acceptCarrierDelivery(
 
   const carrier = makeCarrierClient();
   const effectiveExternalId = existing?.external_delivery_id ?? external_delivery_id;
-  const outcome = await carrier.acceptQuote({
-    external_delivery_id: effectiveExternalId,
-    tip_cents,
-  });
+
+  // DoorDash holds a quote for ~5 minutes. Customers regularly take
+  // longer than that between opening the SMS and tapping Pay, so accept
+  // calls hitting an expired quote are routine. When that happens we
+  // transparently refresh the quote (same external_delivery_id — DoorDash
+  // overwrites the stale quote with a fresh one) and retry the accept
+  // exactly once. A second expiry indicates something else is broken;
+  // we don't loop. See #319.
+  let outcome: Awaited<ReturnType<CarrierProvider['acceptQuote']>>;
+  try {
+    outcome = await carrier.acceptQuote({
+      external_delivery_id: effectiveExternalId,
+      tip_cents,
+    });
+  } catch (err) {
+    if (existing && isQuoteExpiredError(err)) {
+      const refreshInput = await buildQuoteInputForOrder(
+        service,
+        order_id,
+        effectiveExternalId,
+      );
+      await carrier.quote(refreshInput);
+      outcome = await carrier.acceptQuote({
+        external_delivery_id: effectiveExternalId,
+        tip_cents,
+      });
+    } else {
+      throw err;
+    }
+  }
 
   const actualFeeCents = outcome.delivery.fee_cents;
   const markedUpFeeCents = markupCents(actualFeeCents, markup_bps);
@@ -150,6 +180,115 @@ export async function acceptCarrierDelivery(
     throw insertErr;
   }
   return { mode: outcome.mode, delivery: inserted };
+}
+
+/**
+ * Reconstruct the QuoteInput shape from the order's persisted state.
+ * Used by the quote-expiry retry path in acceptCarrierDelivery (since
+ * at retry time we don't have the original QuoteInput in memory).
+ *
+ * Throws when any required field is missing — by the time we reach
+ * this path, a quote has already succeeded once for the same order,
+ * so missing fields would indicate a concurrent update or schema bug
+ * rather than a normal caller mistake.
+ */
+export async function buildQuoteInputForOrder(
+  service: SupabaseClient<Database>,
+  order_id: string,
+  external_delivery_id: string,
+): Promise<QuoteInput> {
+  const { data: order, error: orderErr } = await service
+    .from('orders')
+    .select(
+      'id, restaurant_id, location_id, customer_phone, customer_name, subtotal_cents, delivery_address_line1, delivery_address_line2, delivery_city, delivery_state, delivery_postal_code, delivery_instructions',
+    )
+    .eq('id', order_id)
+    .single();
+  if (orderErr) throw orderErr;
+  if (!order) throw new Error(`order ${order_id} not found during quote refresh`);
+
+  const [locationRes, restaurantRes] = await Promise.all([
+    service
+      .from('locations')
+      .select('address_line1, address_line2, city, state, postal_code')
+      .eq('id', order.location_id)
+      .eq('restaurant_id', order.restaurant_id)
+      .single(),
+    service
+      .from('restaurants')
+      .select('name, display_name, phone_number')
+      .eq('id', order.restaurant_id)
+      .single(),
+  ]);
+  if (locationRes.error) throw locationRes.error;
+  if (restaurantRes.error) throw restaurantRes.error;
+  const location = locationRes.data;
+  const restaurant = restaurantRes.data;
+
+  if (
+    !location.address_line1 ||
+    !location.city ||
+    !location.state ||
+    !location.postal_code
+  ) {
+    throw new Error(`location ${order.location_id} missing pickup address fields`);
+  }
+  if (!restaurant.phone_number) {
+    throw new Error(`restaurant ${order.restaurant_id} missing phone_number`);
+  }
+  if (
+    !order.delivery_address_line1 ||
+    !order.delivery_city ||
+    !order.delivery_state ||
+    !order.delivery_postal_code
+  ) {
+    throw new Error(`order ${order_id} missing dropoff address fields`);
+  }
+  if (!order.customer_phone) {
+    throw new Error(`order ${order_id} missing customer_phone`);
+  }
+
+  const pickupAddress = formatAddress(
+    location.address_line1,
+    location.address_line2,
+    location.city,
+    location.state,
+    location.postal_code,
+  );
+  const dropoffAddress = formatAddress(
+    order.delivery_address_line1,
+    order.delivery_address_line2,
+    order.delivery_city,
+    order.delivery_state,
+    order.delivery_postal_code,
+  );
+
+  return {
+    external_delivery_id,
+    pickup: {
+      address: pickupAddress,
+      business_name: restaurant.display_name ?? restaurant.name,
+      phone_number: restaurant.phone_number,
+    },
+    dropoff: {
+      address: dropoffAddress,
+      business_name: order.customer_name ?? undefined,
+      phone_number: order.customer_phone,
+      instructions: order.delivery_instructions ?? undefined,
+    },
+    order_value_cents: order.subtotal_cents,
+  };
+}
+
+function formatAddress(
+  line1: string,
+  line2: string | null,
+  city: string,
+  state: string,
+  postal: string,
+): string {
+  const head = line2 ? `${line1}, ${line2}` : line1;
+  return `${head}, ${city}, ${state} ${postal}`;
 }
 
 function makeCarrierClient(): CarrierProvider {

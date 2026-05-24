@@ -25,6 +25,30 @@ import { mintDoorDashJWT, type DoorDashCredentials } from './auth.ts';
 
 export const DOORDASH_API_BASE = 'https://openapi.doordash.com/drive/v2';
 
+/**
+ * Detect the DoorDash "Quote Expired" 4xx error surface. The client
+ * throws Error with the response body embedded in the message string
+ * (see the `if (!res.ok)` branches in this file). A case-insensitive
+ * substring match on "Quote Expired" is the cheapest reliable gate.
+ *
+ * Caller pattern (in `_shared/carrier.ts` acceptCarrierDelivery):
+ *
+ *   try { outcome = await carrier.acceptQuote(...); }
+ *   catch (err) {
+ *     if (isQuoteExpiredError(err)) {
+ *       await carrier.quote(refreshInput); // re-quote on same id
+ *       outcome = await carrier.acceptQuote(...); // retry once
+ *     } else throw err;
+ *   }
+ *
+ * Exported so the helper + a Vitest unit test both have access.
+ */
+export function isQuoteExpiredError(err: unknown): boolean {
+  if (!err) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /quote expired/i.test(msg);
+}
+
 export interface DoorDashClientConfig {
   /** When undefined, the client runs in mock mode (unless `mockMode='never'`). */
   credentials?: DoorDashCredentials;
