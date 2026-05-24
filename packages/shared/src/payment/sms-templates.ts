@@ -91,6 +91,37 @@ export function orderCompletedSms(input: { restaurant_name: string }): string {
   return `${input.restaurant_name}: thanks for ordering! See you next time.`;
 }
 
+// ---------------------------------------------------------------------
+// Carrier delivery status updates (Phase 3 PR C).
+// ---------------------------------------------------------------------
+// Fired from the carrier_webhook Edge Function when DoorDash advances
+// the delivery state. Kept compact + GSM-7 (hyphens not em dashes) so
+// they stay single-segment.
+//
+// We intentionally don't fire on every webhook event:
+//   - DASHER_CONFIRMED / DASHER_CONFIRMED_PICKUP_ARRIVAL → too noisy for
+//     the customer; they care about pickup + delivery, not Dasher
+//     dispatch internals.
+//   - DASHER_PICKED_UP → "on the way" (this template).
+//   - DASHER_DROPPED_OFF → "delivered" (this template).
+//   - DELIVERY_CANCELLED → handled by the admin cancellation path
+//     which already issues an SMS; no separate carrier message.
+
+export interface CarrierStatusSmsInput {
+  restaurant_name: string;
+  /** Optional ETA for the "on the way" template (e.g. "20 min"). */
+  eta_text?: string;
+}
+
+export function carrierPickedUpSms(input: CarrierStatusSmsInput): string {
+  const eta = input.eta_text ? ` ETA ~${input.eta_text}.` : '';
+  return `${input.restaurant_name}: your order is on the way!${eta}`;
+}
+
+export function carrierDeliveredSms(input: { restaurant_name: string }): string {
+  return `${input.restaurant_name}: your order has been delivered. Enjoy!`;
+}
+
 export interface OrderCancelledSmsInput {
   restaurant_name: string;
   order_number: number;

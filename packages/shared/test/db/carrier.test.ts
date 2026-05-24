@@ -535,7 +535,155 @@ describe('carrier_webhook', () => {
     expect(status).toBe(400);
     expect(json.status).toBe('bad_request');
   });
+
+  // -------------------------------------------------------------------
+  // PR C — customer SMS dispatch on state transitions
+  // -------------------------------------------------------------------
+
+  it('dispatches an "on the way" SMS on the first DASHER_PICKED_UP transition', async () => {
+    const orderId = await seedDeliveryOrder();
+    createdOrderIds.push(orderId);
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const externalId = `dd-sms-pickup-${Date.now()}`;
+    createdExternalIds.push(externalId);
+    await callFn(
+      'carrier_accept_quote',
+      { order_id: orderId, external_delivery_id: externalId },
+      `Bearer ${accessToken}`,
+    );
+
+    const before = await smsCountForOrder(orderId);
+    await callFn(
+      'carrier_webhook',
+      webhookPayload({
+        external_delivery_id: externalId,
+        event_name: 'DASHER_PICKED_UP',
+        updated_at: new Date(Date.now() + 60_000).toISOString(),
+        delivery_status: 'DASHER_PICKED_UP',
+      }),
+    );
+    const after = await smsLatestForOrder(orderId);
+    expect(after.count - before).toBe(1);
+    expect(after.lastBody).toContain("Sui's Sushi");
+    expect(after.lastBody).toContain('on the way');
+  });
+
+  it('dispatches a "delivered" SMS on DASHER_DROPPED_OFF transition', async () => {
+    const orderId = await seedDeliveryOrder();
+    createdOrderIds.push(orderId);
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const externalId = `dd-sms-dropoff-${Date.now()}`;
+    createdExternalIds.push(externalId);
+    await callFn(
+      'carrier_accept_quote',
+      { order_id: orderId, external_delivery_id: externalId },
+      `Bearer ${accessToken}`,
+    );
+
+    const before = await smsCountForOrder(orderId);
+    await callFn(
+      'carrier_webhook',
+      webhookPayload({
+        external_delivery_id: externalId,
+        event_name: 'DASHER_DROPPED_OFF',
+        updated_at: new Date(Date.now() + 120_000).toISOString(),
+        delivery_status: 'DASHER_DROPPED_OFF',
+      }),
+    );
+    const after = await smsLatestForOrder(orderId);
+    expect(after.count - before).toBe(1);
+    expect(after.lastBody).toContain('delivered');
+  });
+
+  it('does NOT dispatch SMS on DASHER_CONFIRMED (not in notify-trigger set)', async () => {
+    const orderId = await seedDeliveryOrder();
+    createdOrderIds.push(orderId);
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const externalId = `dd-sms-confirmed-${Date.now()}`;
+    createdExternalIds.push(externalId);
+    await callFn(
+      'carrier_accept_quote',
+      { order_id: orderId, external_delivery_id: externalId },
+      `Bearer ${accessToken}`,
+    );
+
+    const before = await smsCountForOrder(orderId);
+    await callFn(
+      'carrier_webhook',
+      webhookPayload({
+        external_delivery_id: externalId,
+        event_name: 'DASHER_CONFIRMED',
+        updated_at: new Date(Date.now() + 60_000).toISOString(),
+        delivery_status: 'DASHER_CONFIRMED',
+      }),
+    );
+    const after = await smsCountForOrder(orderId);
+    expect(after - before).toBe(0);
+  });
+
+  it('does NOT double-dispatch SMS when DASHER_PICKED_UP arrives twice (status already matches)', async () => {
+    const orderId = await seedDeliveryOrder();
+    createdOrderIds.push(orderId);
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const externalId = `dd-sms-dupe-${Date.now()}`;
+    createdExternalIds.push(externalId);
+    await callFn(
+      'carrier_accept_quote',
+      { order_id: orderId, external_delivery_id: externalId },
+      `Bearer ${accessToken}`,
+    );
+
+    const before = await smsCountForOrder(orderId);
+    // First event — fresh timestamp → fires SMS.
+    await callFn(
+      'carrier_webhook',
+      webhookPayload({
+        external_delivery_id: externalId,
+        event_name: 'DASHER_PICKED_UP',
+        updated_at: new Date(Date.now() + 60_000).toISOString(),
+        delivery_status: 'DASHER_PICKED_UP',
+      }),
+    );
+    // Second event — strictly newer timestamp, same status → state
+    // doesn't transition (already DASHER_PICKED_UP) → no second SMS.
+    await callFn(
+      'carrier_webhook',
+      webhookPayload({
+        external_delivery_id: externalId,
+        event_name: 'DASHER_PICKED_UP',
+        updated_at: new Date(Date.now() + 120_000).toISOString(),
+        delivery_status: 'DASHER_PICKED_UP',
+      }),
+    );
+    const after = await smsCountForOrder(orderId);
+    expect(after - before).toBe(1);
+  });
 });
+
+// Helpers shared with the SMS-dispatch tests above. Defined after the
+// describe block since they only depend on `serviceClient`.
+async function smsCountForOrder(order_id: string): Promise<number> {
+  const { count } = await serviceClient
+    .from('sms_messages')
+    .select('id', { count: 'exact', head: true })
+    .eq('order_id', order_id);
+  return count ?? 0;
+}
+
+async function smsLatestForOrder(
+  order_id: string,
+): Promise<{ count: number; lastBody: string | null }> {
+  const { data, count } = await serviceClient
+    .from('sms_messages')
+    .select('body, created_at', { count: 'exact' })
+    .eq('order_id', order_id)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  return {
+    count: count ?? 0,
+    lastBody: data?.[0]?.body ?? null,
+  };
+}
 
 // =====================================================================
 // carrier_quote_for_order — phase 3 PR B.1 (public-callable)
