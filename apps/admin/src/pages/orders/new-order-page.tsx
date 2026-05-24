@@ -168,13 +168,16 @@ export function NewOrderPage() {
 
   useEffect(() => { loadMenu(); }, [loadMenu]);
 
-  // #148 — per-item fulfillment eligibility. The menu loads once; when staff
-  // switch the fulfillment radio, re-derive the visible item map so items
-  // gated off the chosen path drop out of the picker. Mirrors the voice-side
-  // `normalizeMenu` filter so admin and voice enforce the same rule.
+  // #148 / #318 — per-item fulfillment eligibility. Re-derive the
+  // visible item map when staff switch the fulfillment radio so items
+  // gated off the chosen path drop out of the picker. Mirrors the
+  // voice-side `normalizeMenu` filter.
   const visibleItemsByCategory = useMemo(() => {
-    const isEligible = (item: MenuItem) =>
-      fulfillmentValue === 'dine_in' ? item.dine_in_eligible : item.pickup_eligible;
+    const isEligible = (item: MenuItem) => {
+      if (fulfillmentValue === 'dine_in') return item.dine_in_eligible;
+      if (fulfillmentValue === 'delivery') return item.delivery_eligible;
+      return item.pickup_eligible;
+    };
     const filtered: Record<string, MenuItem[]> = {};
     for (const [catId, items] of Object.entries(itemsByCategory)) {
       const kept = items.filter(isEligible);
@@ -195,10 +198,14 @@ export function NewOrderPage() {
       if (kept.length === prev.length) return prev;
       const removed = prev.filter((l) => !eligibleIds.has(l.menu_item_id));
       setValue('items', kept.map(toItemPayload), { shouldDirty: true, shouldValidate: true });
+      const fulfillmentLabel =
+        fulfillmentValue === 'dine_in'
+          ? 'dine-in'
+          : fulfillmentValue === 'delivery'
+            ? 'delivery'
+            : 'pickup';
       setRemovedNotice(
-        `Removed ${removed.map((l) => l.name).join(', ')} — not available for ${
-          fulfillmentValue === 'dine_in' ? 'dine-in' : 'pickup'
-        }.`,
+        `Removed ${removed.map((l) => l.name).join(', ')} — not available for ${fulfillmentLabel}.`,
       );
       return kept;
     });
@@ -282,6 +289,20 @@ export function NewOrderPage() {
             )
           : undefined,
         table_number: values.table_number?.trim() || undefined,
+        // #318 — bundle the flat delivery_* form fields into the
+        // delivery_address object shape admin_create_manual_order
+        // expects (matches DeliveryAddressSchema in its Edge Function).
+        delivery_address:
+          values.fulfillment === 'delivery'
+            ? {
+                line1: values.delivery_address_line1!,
+                line2: values.delivery_address_line2 || undefined,
+                city: values.delivery_city!,
+                state: values.delivery_state!,
+                postal_code: values.delivery_postal_code!,
+                instructions: values.delivery_instructions || undefined,
+              }
+            : undefined,
         items: lineItems.map(toItemPayload),
       }),
     });
@@ -412,6 +433,28 @@ export function NewOrderPage() {
                       <p className="text-xs text-stone-500">Plate for the dining room. Set a table number below.</p>
                     </div>
                   </label>
+                  {/* #318 — Delivery radio is gated on the location offering
+                      delivery. When location.delivery_enabled is false, the
+                      backend would reject delivery orders anyway, so we hide
+                      the option entirely instead of disabling. */}
+                  {location?.delivery_enabled && (
+                    <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-3 hover:border-white/20">
+                      <input
+                        type="radio"
+                        value="delivery"
+                        className="mt-1"
+                        {...register('fulfillment')}
+                      />
+                      <div>
+                        <p className="text-sm text-stone-800 dark:text-stone-200">🛵 Delivery</p>
+                        <p className="text-xs text-stone-500">
+                          Dispatched via DoorDash after the customer pays.
+                          Customer-facing delivery fee will reflect the
+                          real-time DoorDash quote.
+                        </p>
+                      </div>
+                    </label>
+                  )}
                 </div>
                 <FieldError message={errors.fulfillment?.message} />
                 {removedNotice && (
@@ -420,6 +463,72 @@ export function NewOrderPage() {
                   </p>
                 )}
               </div>
+
+              {/* #318 — delivery address. Rendered only when Delivery is
+                  picked. The four core fields are required (enforced by
+                  ManualOrderSchema.superRefine); line2 + instructions are
+                  optional. */}
+              {fulfillmentValue === 'delivery' && (
+                <div className="space-y-3 rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50/60 dark:bg-white/[0.02] p-3">
+                  <div className="text-xs font-medium uppercase tracking-wider text-stone-500">
+                    Delivery address
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="delivery_address_line1">Street address</Label>
+                    <Input
+                      id="delivery_address_line1"
+                      placeholder="123 Main St"
+                      {...register('delivery_address_line1')}
+                    />
+                    <FieldError message={errors.delivery_address_line1?.message} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="delivery_address_line2">Apt / suite (optional)</Label>
+                    <Input
+                      id="delivery_address_line2"
+                      placeholder="Apt 4B"
+                      {...register('delivery_address_line2')}
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_120px_120px]">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="delivery_city">City</Label>
+                      <Input id="delivery_city" {...register('delivery_city')} />
+                      <FieldError message={errors.delivery_city?.message} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="delivery_state">State</Label>
+                      <Input
+                        id="delivery_state"
+                        placeholder="GA"
+                        maxLength={2}
+                        {...register('delivery_state')}
+                      />
+                      <FieldError message={errors.delivery_state?.message} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="delivery_postal_code">Zip</Label>
+                      <Input
+                        id="delivery_postal_code"
+                        placeholder="30308"
+                        maxLength={10}
+                        {...register('delivery_postal_code')}
+                      />
+                      <FieldError message={errors.delivery_postal_code?.message} />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="delivery_instructions">
+                      Delivery instructions (optional)
+                    </Label>
+                    <Input
+                      id="delivery_instructions"
+                      placeholder="Leave at front desk"
+                      {...register('delivery_instructions')}
+                    />
+                  </div>
+                </div>
+              )}
               <div className="space-y-1.5">
                 <Label>Payment method</Label>
                 <div className="flex flex-col gap-2">

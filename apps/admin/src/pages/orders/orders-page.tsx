@@ -589,6 +589,7 @@ function OrderDetailPanel({
   onResendSms,
 }: OrderDetailPanelProps) {
   const [copied, setCopied] = useState(false);
+  const [shortCodeCopied, setShortCodeCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<ActionResult | null>(null);
 
@@ -651,6 +652,22 @@ function OrderDetailPanel({
     }
   };
 
+  // #328 — copy the full customer-facing receipt page URL so operators
+  // can paste it into Slack / chat. Same origin as the admin app
+  // (both apps live at admin[-staging].dialtone.menu), so
+  // `window.location.origin` is the correct base.
+  const copyShortCodeUrl = async () => {
+    if (!order.payment_short_code) return;
+    try {
+      const url = `${window.location.origin}/p/${order.payment_short_code}`;
+      await navigator.clipboard.writeText(url);
+      setShortCodeCopied(true);
+      setTimeout(() => setShortCodeCopied(false), 1500);
+    } catch (e) {
+      console.error('Copy failed', e);
+    }
+  };
+
   const isPending = order.status === 'pending_payment';
   const showCancel = canCancel && CANCELLABLE_STATUSES.includes(order.status);
 
@@ -684,6 +701,29 @@ function OrderDetailPanel({
               </svg>
             )}
           </button>
+          {/* #328 — payment link short code, with copy-to-clipboard.
+              Only shown while the order is pending payment; once paid,
+              the /p/<short_code> page no longer renders order data and
+              the link would be a dead end. */}
+          {isPending && order.payment_short_code && (
+            <button
+              onClick={copyShortCodeUrl}
+              className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-stone-500 transition-colors hover:text-stone-800 dark:text-stone-600 dark:hover:text-stone-400"
+              title={`Copy payment link: ${window.location.origin}/p/${order.payment_short_code}`}
+            >
+              <span>/p/{order.payment_short_code}</span>
+              {shortCodeCopied ? (
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-600 dark:text-emerald-400">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              ) : (
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+              )}
+            </button>
+          )}
         </div>
         <OrderStatusBadge status={order.status} size="lg" />
       </div>

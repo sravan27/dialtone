@@ -575,6 +575,114 @@ describe('ManualOrderSchema', () => {
     });
     expect(result.success).toBe(true);
   });
+
+  // #318 — delivery fulfillment branch
+  describe('delivery fulfillment', () => {
+    const validDeliveryAddress = {
+      delivery_address_line1: '123 Main St',
+      delivery_city: 'Atlanta',
+      delivery_state: 'GA',
+      delivery_postal_code: '30308',
+    };
+
+    it('accepts a delivery order with a complete address', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'delivery',
+        payment_method: 'card',
+        items: [baseItem],
+        ...validDeliveryAddress,
+        delivery_address_line2: 'Apt 4B',
+        delivery_instructions: 'Leave at door',
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it('accepts a delivery order without optional line2 + instructions', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'delivery',
+        payment_method: 'card',
+        items: [baseItem],
+        ...validDeliveryAddress,
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it('rejects a delivery order missing line1', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'delivery',
+        payment_method: 'card',
+        items: [baseItem],
+        delivery_city: 'Atlanta',
+        delivery_state: 'GA',
+        delivery_postal_code: '30308',
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        const issues = result.error.issues.map((i) => i.path.join('.'));
+        expect(issues).toContain('delivery_address_line1');
+      }
+    });
+
+    it('rejects a delivery order with an empty-string line1 (treats whitespace as missing)', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'delivery',
+        payment_method: 'card',
+        items: [baseItem],
+        ...validDeliveryAddress,
+        delivery_address_line1: '   ',
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it('rejects a delivery order missing multiple required fields with one issue per missing field', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'delivery',
+        payment_method: 'card',
+        items: [baseItem],
+        // No delivery_* fields at all.
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        const issues = result.error.issues
+          .filter((i) => i.path[0]?.toString().startsWith('delivery_'))
+          .map((i) => i.path.join('.'));
+        expect(issues).toEqual(
+          expect.arrayContaining([
+            'delivery_address_line1',
+            'delivery_city',
+            'delivery_state',
+            'delivery_postal_code',
+          ]),
+        );
+      }
+    });
+
+    it('does NOT require delivery_address fields for pickup orders', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'pickup',
+        payment_method: 'cash',
+        items: [baseItem],
+        // No delivery_* fields — and no error expected.
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it('does NOT require delivery_address fields for dine_in orders', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'dine_in',
+        payment_method: 'cash',
+        items: [baseItem],
+      });
+      expect(result.success).toBe(true);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
