@@ -13,6 +13,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  CALIFORNIA_ROLL_ID,
   RIVAL_RAMEN_ID,
   SUIS_SUSHI_ID,
   SUIS_SUSHI_LOCATION_ID,
@@ -533,5 +534,310 @@ describe('carrier_webhook', () => {
     );
     expect(status).toBe(400);
     expect(json.status).toBe('bad_request');
+  });
+});
+
+// =====================================================================
+// carrier_quote_for_order — phase 3 PR B.1 (public-callable)
+// =====================================================================
+
+async function seedPendingDeliveryOrder(): Promise<string> {
+  const order_number = 91000 + Math.floor(Math.random() * 8000);
+  const payment_short_code = `t${Math.floor(Math.random() * 0xffffff).toString(36)}`;
+  const { data, error } = await serviceClient
+    .from('orders')
+    .insert({
+      restaurant_id: SUIS_SUSHI_ID,
+      location_id: SUIS_SUSHI_LOCATION_ID,
+      order_number,
+      source: 'manual',
+      fulfillment: 'delivery',
+      status: 'pending_payment',
+      payment_method: 'card',
+      payment_short_code,
+      customer_phone: '+14155550199',
+      customer_name: 'Test',
+      delivery_address_line1: '300 W Adams St',
+      delivery_city: 'Chicago',
+      delivery_state: 'IL',
+      delivery_postal_code: '60606',
+      subtotal_cents: 3400,
+      tax_cents: 250,
+      delivery_fee_cents: 399,
+      total_cents: 4049,
+    })
+    .select('id')
+    .single();
+  if (error || !data)
+    throw new Error(`seedPendingDeliveryOrder failed: ${error?.message}`);
+  // Insert one order_items row so create_payment_session can build Stripe items.
+  const { error: itemErr } = await serviceClient.from('order_items').insert({
+    order_id: data.id,
+    restaurant_id: SUIS_SUSHI_ID,
+    menu_item_id: CALIFORNIA_ROLL_ID,
+    name: 'California Roll',
+    base_price_cents: 850,
+    quantity: 4,
+    line_total_cents: 3400,
+    sort_order: 0,
+  });
+  if (itemErr) throw new Error(`seed item insert failed: ${itemErr.message}`);
+  return data.id;
+}
+
+describe('carrier_quote_for_order', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  it('public-callable: inserts a carrier_deliveries quote row + updates orders.delivery_fee_cents', async () => {
+    const orderId = await seedPendingDeliveryOrder();
+    createdOrderIds.push(orderId);
+
+    const { status, json } = await callFn<{
+      status: string;
+      mode: string;
+      delivery: {
+        order_id: string;
+        provider: string;
+        status: string;
+        actual_fee_cents: number;
+        marked_up_fee_cents: number;
+        external_delivery_id: string;
+      };
+    }>('carrier_quote_for_order', { order_id: orderId });
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.mode).toBe('mock');
+    expect(json.delivery.order_id).toBe(orderId);
+    expect(json.delivery.provider).toBe('doordash');
+    expect(json.delivery.status).toBe('quote');
+    expect(json.delivery.actual_fee_cents).toBe(599);
+    // 599 cents * 1.10 = 658.9 → round → 659
+    expect(json.delivery.marked_up_fee_cents).toBe(659);
+    // external_delivery_id should be the order_id for stability.
+    expect(json.delivery.external_delivery_id).toBe(orderId);
+
+    const { data: orderRow } = await serviceClient
+      .from('orders')
+      .select('delivery_fee_cents')
+      .eq('id', orderId)
+      .single();
+    expect(orderRow?.delivery_fee_cents).toBe(659);
+  });
+
+  it('idempotent: second call returns the existing quote row with mode=replay', async () => {
+    const orderId = await seedPendingDeliveryOrder();
+    createdOrderIds.push(orderId);
+
+    const first = await callFn<{ delivery: { id: string } }>(
+      'carrier_quote_for_order',
+      { order_id: orderId },
+    );
+    const second = await callFn<{ mode: string; delivery: { id: string } }>(
+      'carrier_quote_for_order',
+      { order_id: orderId },
+    );
+    expect(second.json.mode).toBe('replay');
+    expect(second.json.delivery.id).toBe(first.json.delivery.id);
+
+    const { count } = await serviceClient
+      .from('carrier_deliveries')
+      .select('id', { count: 'exact', head: true })
+      .eq('order_id', orderId);
+    expect(count).toBe(1);
+  });
+
+  it('returns 404 when order does not exist', async () => {
+    const { status, json } = await callFn<{ status: string }>(
+      'carrier_quote_for_order',
+      { order_id: crypto.randomUUID() },
+    );
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+  });
+
+  it('returns 422 when order is pickup (not delivery)', async () => {
+    const order_number = 92000 + Math.floor(Math.random() * 8000);
+    const { data: order } = await serviceClient
+      .from('orders')
+      .insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        order_number,
+        source: 'manual',
+        fulfillment: 'pickup',
+        status: 'pending_payment',
+        payment_method: 'card',
+        payment_short_code: `t${Math.floor(Math.random() * 0xffffff).toString(36)}`,
+        customer_phone: '+14155550199',
+        customer_name: 'Test',
+        subtotal_cents: 3400,
+        tax_cents: 250,
+        delivery_fee_cents: 0,
+        total_cents: 3650,
+      })
+      .select('id')
+      .single();
+    if (order) createdOrderIds.push(order.id);
+
+    const { status, json } = await callFn<{ status: string; error?: string }>(
+      'carrier_quote_for_order',
+      { order_id: order!.id },
+    );
+    expect(status).toBe(422);
+    expect(json.status).toBe('validation_error');
+    expect(json.error).toBe('fulfillment_not_delivery');
+  });
+
+  it('returns 409 when order status is not pending_payment', async () => {
+    const orderId = await seedPendingDeliveryOrder();
+    createdOrderIds.push(orderId);
+    await serviceClient
+      .from('orders')
+      .update({ status: 'paid', paid_at: new Date().toISOString() })
+      .eq('id', orderId);
+
+    const { status, json } = await callFn<{ status: string; code?: string }>(
+      'carrier_quote_for_order',
+      { order_id: orderId },
+    );
+    expect(status).toBe(409);
+    expect(json.code).toBe('order_not_pending_payment');
+  });
+});
+
+// =====================================================================
+// create_payment_session + carrier integration — phase 3 PR B.1
+// =====================================================================
+
+describe('create_payment_session with carrier integration', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  it('persists carrier_tip_cents and includes Driver tip in the total', async () => {
+    const orderId = await seedPendingDeliveryOrder();
+    createdOrderIds.push(orderId);
+    // Pre-create a carrier quote so the accept path fires.
+    await callFn('carrier_quote_for_order', { order_id: orderId });
+
+    const { status, json } = await callFn<{
+      status: string;
+      total_cents: number;
+      tip_cents: number;
+      carrier_tip_cents: number;
+    }>('create_payment_session', {
+      order_id: orderId,
+      tip_cents: 500,
+      carrier_tip_cents: 200,
+    });
+
+    expect(status).toBe(200);
+    expect(json.tip_cents).toBe(500);
+    expect(json.carrier_tip_cents).toBe(200);
+    // subtotal 3400 + tax 250 + delivery_fee 659 (marked-up) + tip 500
+    //   + carrier_tip 200 = 5009
+    expect(json.total_cents).toBe(5009);
+
+    const { data: orderRow } = await serviceClient
+      .from('orders')
+      .select('tip_cents, carrier_tip_cents, total_cents')
+      .eq('id', orderId)
+      .single();
+    expect(orderRow?.tip_cents).toBe(500);
+    expect(orderRow?.carrier_tip_cents).toBe(200);
+    expect(orderRow?.total_cents).toBe(5009);
+  });
+
+  it('flips the carrier_deliveries row from quote to accepted', async () => {
+    const orderId = await seedPendingDeliveryOrder();
+    createdOrderIds.push(orderId);
+    await callFn('carrier_quote_for_order', { order_id: orderId });
+
+    await callFn('create_payment_session', {
+      order_id: orderId,
+      tip_cents: 0,
+      carrier_tip_cents: 150,
+    });
+
+    const { data: carrierRow } = await serviceClient
+      .from('carrier_deliveries')
+      .select('status, tip_cents')
+      .eq('order_id', orderId)
+      .single();
+    expect(carrierRow?.status).toBe('accepted');
+    expect(carrierRow?.tip_cents).toBe(150);
+  });
+
+  it('rejects carrier_tip_cents > 0 on a pickup order with 422', async () => {
+    const order_number = 93000 + Math.floor(Math.random() * 8000);
+    const { data: order } = await serviceClient
+      .from('orders')
+      .insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        order_number,
+        source: 'manual',
+        fulfillment: 'pickup',
+        status: 'pending_payment',
+        payment_method: 'card',
+        payment_short_code: `t${Math.floor(Math.random() * 0xffffff).toString(36)}`,
+        customer_phone: '+14155550199',
+        subtotal_cents: 3400,
+        tax_cents: 250,
+        delivery_fee_cents: 0,
+        total_cents: 3650,
+      })
+      .select('id')
+      .single();
+    if (order) createdOrderIds.push(order.id);
+    await serviceClient
+      .from('order_items')
+      .insert({
+        order_id: order!.id,
+        restaurant_id: SUIS_SUSHI_ID,
+        menu_item_id: CALIFORNIA_ROLL_ID,
+        name: 'California Roll',
+        base_price_cents: 850,
+        quantity: 4,
+        line_total_cents: 3400,
+        sort_order: 0,
+      });
+
+    const { status, json } = await callFn<{ status: string; error?: string }>(
+      'create_payment_session',
+      { order_id: order!.id, tip_cents: 0, carrier_tip_cents: 100 },
+    );
+    expect(status).toBe(422);
+    expect(json.error).toBe('carrier_tip_not_applicable');
+  });
+
+  it('backwards-compatible: omitting carrier_tip_cents still works', async () => {
+    const orderId = await seedPendingDeliveryOrder();
+    createdOrderIds.push(orderId);
+
+    const { status, json } = await callFn<{
+      status: string;
+      total_cents: number;
+      carrier_tip_cents: number;
+    }>('create_payment_session', {
+      order_id: orderId,
+      tip_cents: 300,
+    });
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.carrier_tip_cents).toBe(0);
+    // subtotal 3400 + tax 250 + delivery_fee 399 (untouched - no quote run) + tip 300
+    expect(json.total_cents).toBe(4349);
   });
 });

@@ -34,7 +34,15 @@ export interface EmbeddedCheckoutSessionInput {
   items: CheckoutLineInput[];
   tax_cents: number;
   delivery_fee_cents: number;
+  /** Restaurant tip (existing). */
   tip_cents: number;
+  /**
+   * Driver tip for carrier-fulfilled deliveries (Phase 3). Rendered as
+   * a separate "Driver tip" line item in Stripe Checkout so the
+   * customer sees the two tips itemized distinctly. Defaults to 0 when
+   * absent or for non-delivery orders.
+   */
+  carrier_tip_cents?: number;
   return_url: string;
 }
 

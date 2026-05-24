@@ -5,31 +5,35 @@
  * Flow:
  *
  *   1. Customer taps the SMS payment link → admin.dialtone.menu/p/<short_code>
- *   2. Page loads order summary, presents tip presets
- *   3. Customer picks tip + clicks "Continue to Pay"
- *   4. Page POSTs to this function with `{ order_id, tip_cents }`
- *   5. We update orders.tip_cents and total_cents, build a Stripe
- *      Embedded Checkout Session with a Tip line item, persist
+ *   2. Page loads order summary, presents tip presets (restaurant + driver)
+ *   3. Customer picks tip(s) + clicks "Continue to Pay"
+ *   4. Page POSTs to this function with `{ order_id, tip_cents,
+ *      carrier_tip_cents? }`
+ *   5. We update orders.tip_cents (+ carrier_tip_cents) and total_cents.
+ *      For delivery orders with a pending carrier_deliveries 'quote' row,
+ *      we also call DoorDash accept here (single Stripe charge with the
+ *      driver tip baked in per the Phase 0 amendment — DoorDash locks
+ *      the tip at accept; no post-accept update). DoorDash accept fires
+ *      BEFORE the Stripe session is created so a payment-side failure
+ *      doesn't leave us with a dispatched Dasher and no charge.
+ *   6. We build a Stripe Embedded Checkout Session with separate
+ *      Restaurant Tip / Driver Tip line items, persist
  *      stripe_checkout_session_id + stripe_payment_url, and return
- *      `{ client_secret, total_cents, tip_cents }`
- *   6. Page renders <EmbeddedCheckout> with the client_secret (#93)
+ *      `{ client_secret, total_cents, tip_cents, carrier_tip_cents }`
+ *   7. Page renders <EmbeddedCheckout> with the client_secret (#93)
  *
  * Auth model: PUBLIC (no JWT). The `order_id` is the secret — same
  * trust model as `stripe_webhook` and the `/orders/:id/{paid,cancel}`
- * routes. Anyone with the order_id can drive payment; the order_id
- * leaves our system only inside the SMS we send to the customer's
- * phone, which is treated as the auth medium.
+ * routes.
  *
- * Idempotency: the function is safe to re-call with a different
- * tip_cents — it patches the order row and creates a new Stripe
- * session each time. The previous session is orphaned harmlessly
- * (Stripe expires it after 24 hours). This matches the UX of "back
- * button on the page → change tip → continue" without forcing a
- * separate "update_payment_session" endpoint.
+ * Idempotency: safe to re-call with different tip amounts — patches
+ * the row + creates a new Stripe session each time. The carrier accept
+ * step is itself idempotent (see `acceptCarrierDelivery`).
  */
 
 import { z } from 'zod';
 
+import { acceptCarrierDelivery } from '../_shared/carrier.ts';
 import { optionalEnv } from '../_shared/env.ts';
 import {
   badRequest,
@@ -45,6 +49,13 @@ import { serviceClient } from '../_shared/supabase.ts';
 const RequestSchema = z.object({
   order_id: z.string().uuid(),
   tip_cents: z.number().int().min(0),
+  /**
+   * Driver tip for carrier-fulfilled deliveries. Optional + defaults to
+   * 0 — backwards-compatible with the pre-PR-B page that only sent
+   * `tip_cents`. The frontend (PR B.2) is what introduces the
+   * customer-facing driver-tip picker that populates this.
+   */
+  carrier_tip_cents: z.number().int().min(0).optional(),
 });
 
 Deno.serve(async (req) => {
@@ -57,15 +68,16 @@ Deno.serve(async (req) => {
       return badRequest('Invalid payload', parsed.error.flatten());
     }
     const { order_id, tip_cents } = parsed.data;
+    const carrier_tip_cents = parsed.data.carrier_tip_cents ?? 0;
 
     const client = serviceClient();
 
     // Fetch the order — need the totals to recompute, restaurant_id
-    // for branding metadata, and status to gate.
+    // for branding metadata + markup, and status to gate.
     const { data: order, error: orderErr } = await client
       .from('orders')
       .select(
-        'id, restaurant_id, customer_phone, status, subtotal_cents, tax_cents, delivery_fee_cents, payment_short_code',
+        'id, restaurant_id, customer_phone, fulfillment, status, subtotal_cents, tax_cents, delivery_fee_cents, payment_short_code',
       )
       .eq('id', order_id)
       .maybeSingle();
@@ -83,31 +95,88 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Server-side authoritative total. Mirror the rule in the finalize
-    // RPCs: total = subtotal + tax + delivery_fee + tip. Caller-supplied
-    // `tip_cents` is the only variable.
+    if (order.fulfillment !== 'delivery' && carrier_tip_cents > 0) {
+      // Non-delivery orders have no driver to tip. Surface as a clean
+      // validation error rather than silently dropping the value.
+      return jsonResponse(
+        {
+          status: 'validation_error',
+          error: 'carrier_tip_not_applicable',
+          message: 'Driver tip only applies to delivery orders.',
+        },
+        422,
+      );
+    }
+
+    // Server-side authoritative total = subtotal + tax + delivery_fee
+    // + restaurant tip + driver tip. Caller-supplied tip fields are
+    // the only variables.
     const totalCents =
       order.subtotal_cents +
       order.tax_cents +
       order.delivery_fee_cents +
-      tip_cents;
+      tip_cents +
+      carrier_tip_cents;
 
     // Patch the order row before creating the Stripe session so the
     // session line items + DB total stay consistent. If Stripe's call
-    // fails after this update, we leave the row with the new
-    // tip/total but no session — re-calling the endpoint with the
-    // same tip is idempotent and tries again.
+    // fails after this update, we leave the row with the new totals
+    // but no session — re-calling the endpoint is idempotent and
+    // tries again.
     const { error: patchErr } = await client
       .from('orders')
-      .update({ tip_cents, total_cents: totalCents })
+      .update({
+        tip_cents,
+        carrier_tip_cents: order.fulfillment === 'delivery' ? carrier_tip_cents : null,
+        total_cents: totalCents,
+      })
       .eq('id', order_id)
       .eq('status', 'pending_payment'); // optimistic guard against a webhook racing in
     if (patchErr) throw patchErr;
 
+    // Accept the carrier delivery (if one is queued) BEFORE the Stripe
+    // session is created. DoorDash locks the tip at accept; we need
+    // the customer's driver-tip choice baked in here. Failure of this
+    // step before the Stripe charge is preferable to a successful
+    // Stripe charge with no Dasher (which would require a refund).
+    if (order.fulfillment === 'delivery') {
+      const { data: existingCarrier, error: carrierLookupErr } = await client
+        .from('carrier_deliveries')
+        .select('id, status, external_delivery_id')
+        .eq('order_id', order_id)
+        .eq('provider', 'doordash')
+        .maybeSingle();
+      if (carrierLookupErr) throw carrierLookupErr;
+      if (existingCarrier) {
+        const { data: restaurantRow, error: restaurantErr } = await client
+          .from('restaurants')
+          .select('carrier_markup_bps')
+          .eq('id', order.restaurant_id)
+          .single();
+        if (restaurantErr) throw restaurantErr;
+        if (!restaurantRow) {
+          throw new Error(
+            `restaurant ${order.restaurant_id} not found for carrier markup lookup`,
+          );
+        }
+        await acceptCarrierDelivery(client, {
+          order_id,
+          // Re-use the persisted external_delivery_id; helper ignores
+          // this when an existing row is found and reuses the row's id.
+          external_delivery_id: existingCarrier.external_delivery_id,
+          tip_cents: carrier_tip_cents,
+          markup_bps: restaurantRow.carrier_markup_bps,
+        });
+      }
+      // If no carrier_deliveries row exists, the customer is paying for
+      // a delivery without a dispatched Dasher (e.g. the order was
+      // created before PR B page-mount wiring landed, or carrier_quote
+      // failed). Stripe still charges; admin can dispatch manually
+      // post-payment via the existing admin path.
+    }
+
     // Reconstruct line items from the persisted cart so the customer
-    // sees their order itemized in Stripe's confirmation UI. We trust
-    // the DB rows over anything the page might send — same single-
-    // source-of-truth rule as the finalize RPCs.
+    // sees their order itemized in Stripe's confirmation UI.
     const { data: itemRows, error: itemErr } = await client
       .from('order_items')
       .select('name, quantity, line_total_cents, sort_order')
@@ -148,13 +217,12 @@ Deno.serve(async (req) => {
       tax_cents: order.tax_cents,
       delivery_fee_cents: order.delivery_fee_cents,
       tip_cents,
+      carrier_tip_cents: carrier_tip_cents > 0 ? carrier_tip_cents : undefined,
       return_url: `${publicBaseUrl}/orders/${order_id}/paid?session_id={CHECKOUT_SESSION_ID}`,
     });
 
     // Persist session id + url so stripe_webhook can correlate the
-    // checkout.session.completed event back to the order, and so a
-    // page reload can re-mount the same EmbeddedCheckout component
-    // without re-creating a session if we add that optimization later.
+    // checkout.session.completed event back to the order.
     const { error: sessionPatchErr } = await client
       .from('orders')
       .update({
@@ -169,6 +237,7 @@ Deno.serve(async (req) => {
       client_secret: checkout.session.client_secret,
       total_cents: totalCents,
       tip_cents,
+      carrier_tip_cents,
       stripe_mode: checkout.mode,
     });
   } catch (e) {

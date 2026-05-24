@@ -136,6 +136,62 @@ export function PaymentPage() {
     };
   }, [shortCode]);
 
+  // Carrier quote for delivery orders (Phase 3 PR B.1). Fires once
+  // after the initial order load. Idempotent on the backend — if a
+  // carrier_deliveries row already exists for this order, we just get
+  // the existing fee back. On success, patch the local order with the
+  // marked-up delivery fee so the customer sees the actual DoorDash
+  // fee (instead of the static locations.delivery_fee_cents placeholder).
+  // Soft-fails: a carrier outage falls back to the static fee + admin
+  // can dispatch manually post-payment.
+  useEffect(() => {
+    if (
+      !order ||
+      order.fulfillment !== 'delivery' ||
+      order.status !== 'pending_payment'
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`${FUNCTIONS_URL}/carrier_quote_for_order`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ order_id: order.order_id }),
+        });
+        if (cancelled || !res.ok) {
+          if (!res.ok) {
+            console.warn(
+              '[payment_page] carrier_quote_for_order failed',
+              res.status,
+            );
+          }
+          return;
+        }
+        const json = (await res.json()) as {
+          status?: string;
+          delivery?: { marked_up_fee_cents: number | null };
+        };
+        if (cancelled) return;
+        const markedUp = json.delivery?.marked_up_fee_cents;
+        if (typeof markedUp === 'number' && markedUp !== order.delivery_fee_cents) {
+          setOrder((prev) =>
+            prev ? { ...prev, delivery_fee_cents: markedUp } : prev,
+          );
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.warn('[payment_page] carrier_quote_for_order error', err);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per loaded order
+  }, [order?.order_id, order?.fulfillment, order?.status]);
+
   // Computed tip cents based on the active preset + custom input.
   const tipCents = useMemo<number>(() => {
     if (!order) return 0;
