@@ -1154,3 +1154,162 @@ describe('stripe_webhook checkout.session.completed → carrier accept', () => {
     expect(count).toBe(0);
   });
 });
+
+// =====================================================================
+// admin_cancel_order — carrier cancel wiring (#324)
+// =====================================================================
+
+describe('admin_cancel_order with active carrier delivery', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient
+        .from('payment_events')
+        .delete()
+        .in('order_id', createdOrderIds);
+      await serviceClient
+        .from('sms_messages')
+        .delete()
+        .in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  it('cancels the DoorDash delivery alongside the order, surfacing the cancellation fee', async () => {
+    // Seed: accepted delivery order at status=paid (matches the post-
+    // checkout state where an admin would cancel).
+    const orderId = await seedPendingDeliveryOrder();
+    createdOrderIds.push(orderId);
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const externalId = `dd-admin-cancel-${Date.now()}`;
+    await callFn(
+      'carrier_accept_quote',
+      { order_id: orderId, external_delivery_id: externalId },
+      `Bearer ${accessToken}`,
+    );
+    // Flip the order to paid + give it a cash payment_method so we
+    // skip the Stripe refund path (which would need a real PI).
+    await serviceClient
+      .from('orders')
+      .update({
+        status: 'paid',
+        payment_method: 'cash',
+        paid_at: new Date().toISOString(),
+      })
+      .eq('id', orderId);
+
+    const { status, json } = await callFn<{
+      status: string;
+      order_id: string;
+      carrier_cancel?: {
+        mode: string;
+        cancellation_fee_cents: number | null;
+      };
+    }>('admin_cancel_order', { order_id: orderId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.carrier_cancel?.mode).toBe('mock');
+    expect(json.carrier_cancel?.cancellation_fee_cents).toBe(500);
+
+    // Order should be cancelled.
+    const { data: orderAfter } = await serviceClient
+      .from('orders')
+      .select('status')
+      .eq('id', orderId)
+      .single();
+    expect(orderAfter?.status).toBe('cancelled');
+
+    // Carrier delivery should be at DELIVERY_CANCELLED.
+    const { data: carrierAfter } = await serviceClient
+      .from('carrier_deliveries')
+      .select('status')
+      .eq('order_id', orderId)
+      .single();
+    expect(carrierAfter?.status).toBe('DELIVERY_CANCELLED');
+  });
+
+  it('returns carrier_cancel.mode=noop for pickup orders (no carrier_deliveries row)', async () => {
+    // Seed a paid pickup order — admin_cancel_order should still succeed
+    // but with carrier_cancel.mode='noop'.
+    const order_number = 96000 + Math.floor(Math.random() * 3000);
+    const { data: order } = await serviceClient
+      .from('orders')
+      .insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        order_number,
+        source: 'manual',
+        fulfillment: 'pickup',
+        status: 'paid',
+        payment_method: 'cash',
+        payment_short_code: `t${Math.floor(Math.random() * 0xffffff).toString(36)}`,
+        customer_phone: '+14155550199',
+        paid_at: new Date().toISOString(),
+        subtotal_cents: 3400,
+        tax_cents: 250,
+        delivery_fee_cents: 0,
+        total_cents: 3650,
+      })
+      .select('id')
+      .single();
+    if (!order) throw new Error('seed pickup failed');
+    createdOrderIds.push(order.id);
+    await serviceClient.from('order_items').insert({
+      order_id: order.id,
+      restaurant_id: SUIS_SUSHI_ID,
+      menu_item_id: CALIFORNIA_ROLL_ID,
+      name: 'California Roll',
+      base_price_cents: 850,
+      quantity: 4,
+      line_total_cents: 3400,
+      sort_order: 0,
+    });
+
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{
+      status: string;
+      carrier_cancel?: { mode: string; cancellation_fee_cents: number | null };
+    }>('admin_cancel_order', { order_id: order.id }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.carrier_cancel?.mode).toBe('noop');
+    expect(json.carrier_cancel?.cancellation_fee_cents).toBeNull();
+  });
+
+  it('is idempotent: cancelling an already-cancelled-carrier delivery is a noop on the carrier side', async () => {
+    const orderId = await seedPendingDeliveryOrder();
+    createdOrderIds.push(orderId);
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const externalId = `dd-admin-cancel-idem-${Date.now()}`;
+    await callFn(
+      'carrier_accept_quote',
+      { order_id: orderId, external_delivery_id: externalId },
+      `Bearer ${accessToken}`,
+    );
+    await serviceClient
+      .from('orders')
+      .update({
+        status: 'paid',
+        payment_method: 'cash',
+        paid_at: new Date().toISOString(),
+      })
+      .eq('id', orderId);
+    // Pre-flip the carrier row to terminal — admin_cancel_order should
+    // see this and treat the carrier side as noop.
+    await serviceClient
+      .from('carrier_deliveries')
+      .update({ status: 'DELIVERY_CANCELLED' })
+      .eq('order_id', orderId);
+
+    const { status, json } = await callFn<{
+      status: string;
+      carrier_cancel?: { mode: string; cancellation_fee_cents: number | null };
+    }>('admin_cancel_order', { order_id: orderId }, `Bearer ${accessToken}`);
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.carrier_cancel?.mode).toBe('noop');
+  });
+});

@@ -325,6 +325,94 @@ function makeCarrierClient(): CarrierProvider {
   return createDoorDashClient({ credentials, mockMode });
 }
 
+// =====================================================================
+// cancelCarrierDelivery (#324)
+// =====================================================================
+
+export type CancelCarrierMode = 'live' | 'mock' | 'noop';
+
+export interface CancelCarrierDeliveryOutcome {
+  mode: CancelCarrierMode;
+  /** The carrier_deliveries row after cancel (null when no row existed). */
+  delivery: Database['public']['Tables']['carrier_deliveries']['Row'] | null;
+  /** Cancellation fee assessed by DoorDash (cents), if returned. */
+  cancellation_fee_cents: number | null;
+}
+
+/**
+ * Terminal statuses where a re-cancel is a no-op.
+ *   DELIVERY_CANCELLED — already done
+ *   DASHER_DROPPED_OFF — delivery completed; can't cancel
+ *   DELIVERY_RETURNED  — returned to pickup; terminal
+ */
+const TERMINAL_CARRIER_STATUSES = new Set<string>([
+  'DELIVERY_CANCELLED',
+  'DASHER_DROPPED_OFF',
+  'DELIVERY_RETURNED',
+]);
+
+/**
+ * Cancel the active DoorDash delivery for an order. Called from
+ * `admin_cancel_order` when an operator cancels a delivery-bearing
+ * order. Idempotent:
+ *
+ *   - No carrier_deliveries row exists → returns `mode: 'noop'`,
+ *     delivery: null. Pickup / non-delivery orders take this branch.
+ *   - Row exists at a terminal status → returns `mode: 'noop'`,
+ *     delivery: existing. Already cancelled / delivered.
+ *   - Row exists at any other status → calls DoorDash cancel + UPDATEs
+ *     the row to 'DELIVERY_CANCELLED' + returns mode/fee from DoorDash.
+ *
+ * Caller-side error policy: this helper throws on DoorDash failure so
+ * the caller can decide whether to abort the order cancel or log and
+ * continue. `admin_cancel_order` chooses to continue — better to flip
+ * the order to cancelled and let an operator manually clean up
+ * DoorDash than to leave the customer in limbo.
+ */
+export async function cancelCarrierDelivery(
+  service: SupabaseClient<Database>,
+  order_id: string,
+): Promise<CancelCarrierDeliveryOutcome> {
+  const { data: existing, error: existingErr } = await service
+    .from('carrier_deliveries')
+    .select('*')
+    .eq('order_id', order_id)
+    .eq('provider', 'doordash')
+    .maybeSingle();
+  if (existingErr) throw existingErr;
+
+  if (!existing) {
+    return { mode: 'noop', delivery: null, cancellation_fee_cents: null };
+  }
+
+  if (TERMINAL_CARRIER_STATUSES.has(existing.status)) {
+    return { mode: 'noop', delivery: existing, cancellation_fee_cents: null };
+  }
+
+  const carrier = makeCarrierClient();
+  const outcome = await carrier.cancel({
+    external_delivery_id: existing.external_delivery_id,
+    reason: 'Admin cancelled the order',
+  });
+
+  const { data: updated, error: updErr } = await service
+    .from('carrier_deliveries')
+    .update({
+      status: outcome.cancellation.delivery_status,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', existing.id)
+    .select('*')
+    .single();
+  if (updErr) throw updErr;
+
+  return {
+    mode: outcome.mode,
+    delivery: updated,
+    cancellation_fee_cents: outcome.cancellation.cancellation_fee_cents,
+  };
+}
+
 function readDoorDashCredentials(): DoorDashCredentials | undefined {
   const developer_id = optionalEnv('DOORDASH_DEVELOPER_ID');
   const key_id = optionalEnv('DOORDASH_KEY_ID');

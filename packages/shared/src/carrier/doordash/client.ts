@@ -16,6 +16,9 @@ import type {
   AcceptInput,
   AcceptOutcome,
   AcceptResponse,
+  CancelInput,
+  CancelOutcome,
+  CancelResponse,
   CarrierProvider,
   QuoteInput,
   QuoteOutcome,
@@ -133,6 +136,48 @@ export function createDoorDashClient(
       const raw = (await res.json()) as DoorDashAcceptRaw;
       return { mode: 'live', delivery: parseAcceptResponse(raw) };
     },
+
+    async cancel(input: CancelInput): Promise<CancelOutcome> {
+      if (!config.credentials) {
+        if (mockMode === 'never') {
+          throw new Error(
+            'DoorDash credentials required when DOORDASH_MOCK_MODE=never',
+          );
+        }
+        return { mode: 'mock', cancellation: mockCancel(input) };
+      }
+
+      const jwt = await mintDoorDashJWT(config.credentials, { now: config.now });
+      // DoorDash's public docs don't document a cancel endpoint
+      // explicitly; this is the REST-conventional shape
+      // (`PUT /deliveries/{id}/cancel`) inferred from the create + get
+      // endpoints. If staging exercise against the sandbox returns a
+      // 404/405, swap to the actual shape DoorDash uses (likely
+      // `PATCH /deliveries/{id}` with a status field, or
+      // `POST /deliveries/{id}/cancel`).
+      const url = `${baseUrl}/deliveries/${encodeURIComponent(input.external_delivery_id)}/cancel`;
+      const body: Record<string, unknown> = {};
+      if (input.reason) body.cancellation_reason = input.reason;
+
+      const res = await fetch(url, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${jwt}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(
+          `DoorDash /deliveries/{id}/cancel failed ${res.status}: ${text.slice(0, 500)}`,
+        );
+      }
+
+      const raw = (await res.json()) as DoorDashCancelRaw;
+      return { mode: 'live', cancellation: parseCancelResponse(raw) };
+    },
   };
 }
 
@@ -208,6 +253,33 @@ function parseAcceptResponse(raw: DoorDashAcceptRaw): AcceptResponse {
     tracking_url: raw.tracking_url ?? null,
     dasher_name: raw.dasher_name ?? null,
     dasher_phone: raw.dasher_phone_number ?? null,
+  };
+}
+
+interface DoorDashCancelRaw {
+  external_delivery_id: string;
+  delivery_status?: string;
+  cancellation_fee?: number;
+}
+
+function parseCancelResponse(raw: DoorDashCancelRaw): CancelResponse {
+  return {
+    external_delivery_id: raw.external_delivery_id,
+    delivery_status: raw.delivery_status ?? 'DELIVERY_CANCELLED',
+    cancellation_fee_cents: typeof raw.cancellation_fee === 'number' ? raw.cancellation_fee : null,
+  };
+}
+
+/**
+ * Deterministic mock cancel. Returns a $5 fee — matches the magnitude
+ * we surface to admins via the fee-warning UI in #324 so tests can
+ * assert the value exactly.
+ */
+function mockCancel(input: CancelInput): CancelResponse {
+  return {
+    external_delivery_id: input.external_delivery_id,
+    delivery_status: 'DELIVERY_CANCELLED',
+    cancellation_fee_cents: 500,
   };
 }
 

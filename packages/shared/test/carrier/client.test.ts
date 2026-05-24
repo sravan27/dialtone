@@ -4,7 +4,7 @@ import {
   createDoorDashClient,
   isQuoteExpiredError,
 } from '../../src/carrier/doordash/client.ts';
-import type { AcceptInput, QuoteInput } from '../../src/carrier/types.ts';
+import type { AcceptInput, CancelInput, QuoteInput } from '../../src/carrier/types.ts';
 
 const SAMPLE_INPUT: QuoteInput = {
   external_delivery_id: 'order_123',
@@ -344,5 +344,122 @@ describe('isQuoteExpiredError', () => {
     expect(isQuoteExpiredError(null)).toBe(false);
     expect(isQuoteExpiredError(undefined)).toBe(false);
     expect(isQuoteExpiredError('')).toBe(false);
+  });
+});
+
+// =====================================================================
+// cancel() — #324
+// =====================================================================
+
+const CANCEL_INPUT: CancelInput = {
+  external_delivery_id: 'order_cancel_456',
+  reason: 'Admin cancelled the order',
+};
+
+describe('createDoorDashClient.cancel', () => {
+  describe('mock mode', () => {
+    it('returns mode=mock with DELIVERY_CANCELLED + $5 fee', async () => {
+      const client = createDoorDashClient();
+      const outcome = await client.cancel(CANCEL_INPUT);
+      expect(outcome.mode).toBe('mock');
+      expect(outcome.cancellation.external_delivery_id).toBe('order_cancel_456');
+      expect(outcome.cancellation.delivery_status).toBe('DELIVERY_CANCELLED');
+      expect(outcome.cancellation.cancellation_fee_cents).toBe(500);
+    });
+
+    it('throws when mockMode=never and credentials missing', async () => {
+      const client = createDoorDashClient({ mockMode: 'never' });
+      await expect(client.cancel(CANCEL_INPUT)).rejects.toThrow(
+        /DoorDash credentials required/,
+      );
+    });
+  });
+
+  describe('live mode', () => {
+    const originalFetch = globalThis.fetch;
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+      vi.restoreAllMocks();
+    });
+
+    it('PUTs to /deliveries/{id}/cancel with Bearer JWT + reason body, parses response', async () => {
+      const captured: Array<{ url: string; init: RequestInit }> = [];
+      globalThis.fetch = vi.fn(async (url, init) => {
+        captured.push({ url: String(url), init: init ?? {} });
+        return new Response(
+          JSON.stringify({
+            external_delivery_id: 'order_cancel_456',
+            delivery_status: 'DELIVERY_CANCELLED',
+            cancellation_fee: 500,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }) as unknown as typeof fetch;
+
+      const client = createDoorDashClient({
+        credentials: CREDS,
+        baseUrl: 'https://test.doordash.invalid/drive/v2',
+      });
+      const outcome = await client.cancel(CANCEL_INPUT);
+
+      expect(outcome.mode).toBe('live');
+      expect(outcome.cancellation.delivery_status).toBe('DELIVERY_CANCELLED');
+      expect(outcome.cancellation.cancellation_fee_cents).toBe(500);
+
+      expect(captured).toHaveLength(1);
+      expect(captured[0].url).toBe(
+        'https://test.doordash.invalid/drive/v2/deliveries/order_cancel_456/cancel',
+      );
+      expect(captured[0].init.method).toBe('PUT');
+      const headers = captured[0].init.headers as Record<string, string>;
+      expect(headers.Authorization).toMatch(/^Bearer /);
+      const body = JSON.parse(captured[0].init.body as string);
+      expect(body).toEqual({ cancellation_reason: 'Admin cancelled the order' });
+    });
+
+    it('omits reason from body when not supplied', async () => {
+      const captured: Array<{ init: RequestInit }> = [];
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        captured.push({ init: init ?? {} });
+        return new Response(
+          JSON.stringify({
+            external_delivery_id: 'order_cancel_456',
+            delivery_status: 'DELIVERY_CANCELLED',
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      const client = createDoorDashClient({ credentials: CREDS });
+      await client.cancel({ external_delivery_id: 'order_cancel_456' });
+      const body = JSON.parse(captured[0].init.body as string);
+      expect(body).toEqual({});
+    });
+
+    it('returns null cancellation_fee_cents when DoorDash omits the field', async () => {
+      globalThis.fetch = vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            external_delivery_id: 'order_cancel_456',
+            delivery_status: 'DELIVERY_CANCELLED',
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+      const client = createDoorDashClient({ credentials: CREDS });
+      const outcome = await client.cancel(CANCEL_INPUT);
+      expect(outcome.cancellation.cancellation_fee_cents).toBeNull();
+    });
+
+    it('throws on non-2xx with status + truncated body', async () => {
+      globalThis.fetch = vi.fn(async () => {
+        return new Response('delivery_already_completed', { status: 409 });
+      }) as unknown as typeof fetch;
+
+      const client = createDoorDashClient({ credentials: CREDS });
+      await expect(client.cancel(CANCEL_INPUT)).rejects.toThrow(
+        /DoorDash \/deliveries\/\{id\}\/cancel failed 409: delivery_already_completed/,
+      );
+    });
   });
 });

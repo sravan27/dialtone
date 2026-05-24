@@ -22,6 +22,15 @@ const CARRIER_PROVIDER_LABEL: Record<CarrierProvider, string> = {
   self_delivery: 'Self-delivery',
 };
 
+/** Terminal carrier_deliveries.status values where Cancel Order shouldn't
+ *  warn about a DoorDash fee — the delivery is already done. Mirrors
+ *  TERMINAL_CARRIER_STATUSES in supabase/functions/_shared/carrier.ts. */
+const CARRIER_TERMINAL_STATUSES = new Set<string>([
+  'DELIVERY_CANCELLED',
+  'DASHER_DROPPED_OFF',
+  'DELIVERY_RETURNED',
+]);
+
 /** Human-readable labels for DoorDash delivery_status values and our
  *  internal sentinels ('quote', 'accepted'). Unknown values fall through
  *  to the raw string so new DoorDash statuses surface immediately. */
@@ -270,7 +279,20 @@ export function OrdersPage() {
   // Action handlers. Cancel + resend payment link are stubbed until
   // #86 / #87 ship; resend SMS hits the live admin_resend_sms function.
   const handleCancel = async (order: Order): Promise<ActionResult> => {
-    if (!window.confirm(`Cancel order #${String(order.order_number).padStart(3, '0')}?`)) {
+    // #324: warn about the DoorDash cancellation fee when the order
+    // has a non-terminal carrier delivery. The fee is typically ~$5
+    // once a Dasher is dispatched and scales toward the full delivery
+    // fee after pickup — exact amount comes back in the response.
+    const carrierActive =
+      carrierDelivery !== null &&
+      !CARRIER_TERMINAL_STATUSES.has(carrierDelivery.status);
+    const orderTag = `#${String(order.order_number).padStart(3, '0')}`;
+    const confirmMsg = carrierActive
+      ? `Cancel order ${orderTag}?\n\n` +
+        `This order has an active DoorDash delivery. Cancelling will also cancel the delivery with DoorDash, which typically incurs a fee of around $5.00 once a Dasher is dispatched (more if the Dasher has already picked up the order). The actual fee will appear in the response.\n\n` +
+        `OK to cancel both the order AND the DoorDash delivery?`
+      : `Cancel order ${orderTag}?`;
+    if (!window.confirm(confirmMsg)) {
       return { ok: false, message: 'Cancel aborted.' };
     }
     const { data: sessionData } = await supabase.auth.getSession();
@@ -291,12 +313,28 @@ export function OrdersPage() {
         status: string;
         message?: string;
         refund?: { amount_cents: number } | null;
+        carrier_cancel?: {
+          mode: 'live' | 'mock' | 'noop' | 'error';
+          cancellation_fee_cents: number | null;
+        };
       };
       if (res.ok && json.status === 'ok') {
         const refundNote = json.refund
           ? ` Refund of ${formatCents(json.refund.amount_cents)} issued.`
           : '';
-        return { ok: true, message: `Order cancelled.${refundNote}` };
+        const carrierFeeNote =
+          json.carrier_cancel?.cancellation_fee_cents != null &&
+          json.carrier_cancel.cancellation_fee_cents > 0
+            ? ` DoorDash cancellation fee: ${formatCents(json.carrier_cancel.cancellation_fee_cents)}.`
+            : '';
+        const carrierErrNote =
+          json.carrier_cancel?.mode === 'error'
+            ? ' DoorDash cancel API call failed — please verify in the DoorDash dashboard and cancel manually if needed.'
+            : '';
+        return {
+          ok: true,
+          message: `Order cancelled.${refundNote}${carrierFeeNote}${carrierErrNote}`,
+        };
       }
       return { ok: false, message: json.message ?? `Cancel failed (${res.status}).` };
     } catch (e) {

@@ -97,7 +97,36 @@ export interface AcceptOutcome {
   delivery: AcceptResponse;
 }
 
+export interface CancelInput {
+  external_delivery_id: string;
+  /**
+   * Optional human-readable reason. Logged by DoorDash for support
+   * reconciliation but doesn't affect the cancel itself.
+   */
+  reason?: string;
+}
+
+export interface CancelResponse {
+  external_delivery_id: string;
+  /** Typically 'DELIVERY_CANCELLED' on a successful cancel. */
+  delivery_status: string;
+  /**
+   * Cancellation fee that DoorDash assessed for this cancel, in cents.
+   * `null` when DoorDash didn't include it in the response (which seems
+   * to be most sandbox cancels). Production behavior: free before the
+   * Dasher is dispatched; typically ~$5 once a Dasher is en route;
+   * scales toward the full delivery fee after pickup.
+   */
+  cancellation_fee_cents: number | null;
+}
+
+export interface CancelOutcome {
+  mode: 'live' | 'mock';
+  cancellation: CancelResponse;
+}
+
 export interface CarrierProvider {
   quote(input: QuoteInput): Promise<QuoteOutcome>;
   acceptQuote(input: AcceptInput): Promise<AcceptOutcome>;
+  cancel(input: CancelInput): Promise<CancelOutcome>;
 }
