@@ -265,9 +265,20 @@ interface DoorDashCancelRaw {
 function parseCancelResponse(raw: DoorDashCancelRaw): CancelResponse {
   return {
     external_delivery_id: raw.external_delivery_id,
-    delivery_status: raw.delivery_status ?? 'DELIVERY_CANCELLED',
+    // DoorDash's cancel endpoint returns 'cancelled' (lowercase) while
+    // their webhook payloads use 'DELIVERY_CANCELLED'. Normalize at the
+    // boundary so downstream terminal-state checks + admin UI label
+    // maps only need to know one canonical value. Discovered live in
+    // staging on 2026-05-24 against the real sandbox.
+    delivery_status: normalizeCancelStatus(raw.delivery_status),
     cancellation_fee_cents: typeof raw.cancellation_fee === 'number' ? raw.cancellation_fee : null,
   };
+}
+
+function normalizeCancelStatus(raw: string | undefined): string {
+  if (!raw) return 'DELIVERY_CANCELLED';
+  if (raw.toLowerCase() === 'cancelled') return 'DELIVERY_CANCELLED';
+  return raw;
 }
 
 /**

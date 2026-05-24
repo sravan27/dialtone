@@ -451,6 +451,45 @@ describe('createDoorDashClient.cancel', () => {
       expect(outcome.cancellation.cancellation_fee_cents).toBeNull();
     });
 
+    it('normalizes DoorDash sandbox "cancelled" (lowercase) to canonical DELIVERY_CANCELLED', async () => {
+      // Real production behavior on 2026-05-24: the sandbox cancel
+      // endpoint returns `delivery_status: "cancelled"` while DoorDash's
+      // webhook payloads use `DELIVERY_CANCELLED`. Normalize at the
+      // parse boundary so terminal-state checks + admin UI labels stay
+      // single-valued.
+      globalThis.fetch = vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            external_delivery_id: 'order_cancel_456',
+            delivery_status: 'cancelled',
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+      const client = createDoorDashClient({ credentials: CREDS });
+      const outcome = await client.cancel(CANCEL_INPUT);
+      expect(outcome.cancellation.delivery_status).toBe('DELIVERY_CANCELLED');
+    });
+
+    it('passes through unknown delivery_status values verbatim', async () => {
+      // Defensive: if DoorDash someday returns something we don't yet
+      // know about (e.g. "DELIVERY_PARTIALLY_CANCELLED"), pass it
+      // through so it's visible in admin logs rather than silently
+      // collapsing to DELIVERY_CANCELLED.
+      globalThis.fetch = vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            external_delivery_id: 'order_cancel_456',
+            delivery_status: 'DELIVERY_RETURNED',
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+      const client = createDoorDashClient({ credentials: CREDS });
+      const outcome = await client.cancel(CANCEL_INPUT);
+      expect(outcome.cancellation.delivery_status).toBe('DELIVERY_RETURNED');
+    });
+
     it('throws on non-2xx with status + truncated body', async () => {
       globalThis.fetch = vi.fn(async () => {
         return new Response('delivery_already_completed', { status: 409 });
