@@ -13,6 +13,31 @@ type Order = Database['public']['Tables']['orders']['Row'];
 type OrderStatus = Database['public']['Enums']['order_status'];
 type Fulfillment = Database['public']['Enums']['fulfillment_type'];
 type OrderItem = Database['public']['Tables']['order_items']['Row'];
+type CarrierDelivery = Database['public']['Tables']['carrier_deliveries']['Row'];
+type CarrierProvider = Database['public']['Enums']['carrier_provider'];
+
+const CARRIER_PROVIDER_LABEL: Record<CarrierProvider, string> = {
+  doordash: 'DoorDash',
+  uber_direct: 'Uber Direct',
+  self_delivery: 'Self-delivery',
+};
+
+/** Human-readable labels for DoorDash delivery_status values and our
+ *  internal sentinels ('quote', 'accepted'). Unknown values fall through
+ *  to the raw string so new DoorDash statuses surface immediately. */
+const CARRIER_DELIVERY_STATUS_LABEL: Record<string, string> = {
+  quote: 'Quoted',
+  accepted: 'Accepted',
+  DASHER_CONFIRMED: 'Dasher confirmed',
+  DASHER_CONFIRMED_PICKUP_ARRIVAL: 'Dasher at pickup',
+  DASHER_PICKED_UP: 'Picked up',
+  DASHER_CONFIRMED_DROPOFF_ARRIVAL: 'Dasher at dropoff',
+  DASHER_DROPPED_OFF: 'Delivered',
+  DELIVERY_CANCELLED: 'Cancelled',
+};
+function carrierStatusLabel(status: string) {
+  return CARRIER_DELIVERY_STATUS_LABEL[status] ?? status;
+}
 
 type ActionResult = { ok: true; message: string } | { ok: false; message: string };
 
@@ -128,6 +153,7 @@ export function OrdersPage() {
   const [statusFilter, setStatusFilter] = useState<FilterKey>('all');
   const [selected, setSelected] = useState<Order | null>(null);
   const [items, setItems] = useState<ItemWithModifiers[]>([]);
+  const [carrierDelivery, setCarrierDelivery] = useState<CarrierDelivery | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -194,13 +220,30 @@ export function OrdersPage() {
 
   // Load items + modifiers when an order is selected.
   useEffect(() => {
-    if (!selected) { setItems([]); return; }
+    if (!selected) {
+      setItems([]);
+      setCarrierDelivery(null);
+      return;
+    }
     supabase
       .from('order_items')
       .select('*, modifiers:order_item_modifiers(option_name)')
       .eq('order_id', selected.id)
       .order('sort_order')
       .then(({ data }) => setItems((data ?? []) as ItemWithModifiers[]));
+    // Carrier delivery — only fetched for delivery orders to keep the
+    // panel quiet for pickup/dine_in. RLS policy on carrier_deliveries
+    // scopes to active staff of the order's restaurant.
+    if (selected.fulfillment === 'delivery') {
+      supabase
+        .from('carrier_deliveries')
+        .select('provider, status, dasher_name, dasher_phone, pickup_eta, dropoff_eta, tracking_url, actual_fee_cents, marked_up_fee_cents')
+        .eq('order_id', selected.id)
+        .maybeSingle()
+        .then(({ data }) => setCarrierDelivery((data as CarrierDelivery | null) ?? null));
+    } else {
+      setCarrierDelivery(null);
+    }
   }, [selected]);
 
   const counts = useMemo(() => {
@@ -477,6 +520,7 @@ export function OrdersPage() {
         <OrderDetailPanel
           order={selected}
           items={items}
+          carrierDelivery={carrierDelivery}
           canCancel={canCancel}
           onCancel={handleCancel}
           onResendPaymentLink={handleResendPaymentLink}
@@ -490,6 +534,7 @@ export function OrdersPage() {
 interface OrderDetailPanelProps {
   order: Order | null;
   items: ItemWithModifiers[];
+  carrierDelivery: CarrierDelivery | null;
   canCancel: boolean;
   onCancel: (order: Order) => Promise<ActionResult>;
   onResendPaymentLink: (order: Order) => Promise<ActionResult>;
@@ -499,6 +544,7 @@ interface OrderDetailPanelProps {
 function OrderDetailPanel({
   order,
   items,
+  carrierDelivery,
   canCancel,
   onCancel,
   onResendPaymentLink,
@@ -667,11 +713,100 @@ function OrderDetailPanel({
             <span className="tabular-nums">{formatCents(order.tip_cents)}</span>
           </div>
         )}
+        {order.carrier_tip_cents != null && order.carrier_tip_cents > 0 && (
+          <div className="flex justify-between text-xs text-stone-600 dark:text-stone-400">
+            <span>Driver tip</span>
+            <span className="tabular-nums">{formatCents(order.carrier_tip_cents)}</span>
+          </div>
+        )}
         <div className="flex justify-between border-t border-stone-200 pt-2 text-sm font-medium text-stone-900 dark:border-stone-800 dark:text-stone-100">
           <span>Total</span>
           <span className="tabular-nums">{formatCents(order.total_cents)}</span>
         </div>
       </div>
+
+      {/* Carrier delivery (DoorDash). Only rendered when a
+          carrier_deliveries row exists for this order. */}
+      {carrierDelivery && (
+        <div className="border-t border-stone-200 px-5 py-4 dark:border-stone-800">
+          <div className="mb-2 flex items-center justify-between">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-stone-500">
+              Delivery via {CARRIER_PROVIDER_LABEL[carrierDelivery.provider]}
+            </div>
+            <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-700 dark:bg-stone-800 dark:text-stone-300">
+              {carrierStatusLabel(carrierDelivery.status)}
+            </span>
+          </div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+            {carrierDelivery.dasher_name && (
+              <>
+                <dt className="text-stone-500">Dasher</dt>
+                <dd className="text-right text-stone-800 dark:text-stone-200">
+                  {carrierDelivery.dasher_name}
+                </dd>
+              </>
+            )}
+            {carrierDelivery.dasher_phone && (
+              <>
+                <dt className="text-stone-500">Dasher phone</dt>
+                <dd className="text-right tabular-nums text-stone-800 dark:text-stone-200">
+                  <a href={`tel:${carrierDelivery.dasher_phone}`} className="hover:text-[var(--brand-primary)]">
+                    {formatPhoneE164(carrierDelivery.dasher_phone)}
+                  </a>
+                </dd>
+              </>
+            )}
+            {carrierDelivery.pickup_eta && (
+              <>
+                <dt className="text-stone-500">Pickup ETA</dt>
+                <dd className="text-right text-xs text-stone-700 dark:text-stone-300">
+                  {ROW_FORMATTER.format(new Date(carrierDelivery.pickup_eta))}
+                </dd>
+              </>
+            )}
+            {carrierDelivery.dropoff_eta && (
+              <>
+                <dt className="text-stone-500">Dropoff ETA</dt>
+                <dd className="text-right text-xs text-stone-700 dark:text-stone-300">
+                  {ROW_FORMATTER.format(new Date(carrierDelivery.dropoff_eta))}
+                </dd>
+              </>
+            )}
+            {carrierDelivery.tracking_url && (
+              <>
+                <dt className="text-stone-500">Tracking</dt>
+                <dd className="text-right text-xs">
+                  <a
+                    href={carrierDelivery.tracking_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[var(--brand-primary)] underline hover:opacity-80"
+                  >
+                    Open
+                  </a>
+                </dd>
+              </>
+            )}
+            {carrierDelivery.actual_fee_cents != null && (
+              <>
+                <dt className="text-stone-500">Carrier fee (raw)</dt>
+                <dd className="text-right tabular-nums text-stone-800 dark:text-stone-200">
+                  {formatCents(carrierDelivery.actual_fee_cents)}
+                </dd>
+              </>
+            )}
+            {carrierDelivery.marked_up_fee_cents != null &&
+              carrierDelivery.marked_up_fee_cents !== carrierDelivery.actual_fee_cents && (
+                <>
+                  <dt className="text-stone-500">Charged to customer</dt>
+                  <dd className="text-right tabular-nums text-stone-800 dark:text-stone-200">
+                    {formatCents(carrierDelivery.marked_up_fee_cents)}
+                  </dd>
+                </>
+              )}
+          </dl>
+        </div>
+      )}
 
       {/* Metadata */}
       <div className="border-t border-stone-200 px-5 py-4 dark:border-stone-800">
