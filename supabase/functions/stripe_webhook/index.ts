@@ -27,6 +27,7 @@ import type {
   StripeWebhookEvent,
 } from '../../../packages/shared/src/payment/index.ts';
 import { orderConfirmedSms } from '../../../packages/shared/src/payment/index.ts';
+import { acceptCarrierDelivery } from '../_shared/carrier.ts';
 import { optionalEnv } from '../_shared/env.ts';
 import { jsonResponse, serverError } from '../_shared/http.ts';
 import { serviceClient } from '../_shared/supabase.ts';
@@ -144,22 +145,32 @@ Deno.serve(async (req) => {
         .maybeSingle();
       if (error) throw error;
 
-      // Only dispatch confirmation SMS when this event actually flipped the
-      // status. updatedRows is null when zero rows matched (order already paid
-      // or further along), preventing a duplicate SMS on Stripe retries.
+      // Only run downstream side effects (SMS + carrier accept) when
+      // this event actually flipped the status. updatedRows is null when
+      // zero rows matched (order already paid or further along),
+      // preventing duplicates on Stripe retries.
       if (updatedRows) {
-        try {
-          const { data: orderRow } = await client
-            .from('orders')
-            .select(
-              'customer_phone, restaurant_id, total_cents, tip_cents, fulfillment, restaurants(name, display_name), order_items(is_alcohol)',
-            )
-            .eq('id', orderId)
-            .single();
-          if (orderRow?.customer_phone) {
-            const r = orderRow.restaurants as { name: string; display_name: string | null } | null;
-            const restaurantName = r?.display_name ?? r?.name ?? 'Your restaurant';
-            const items = (orderRow.order_items as { is_alcohol: boolean }[] | null) ?? [];
+        // Single fetch shared by both side-effect blocks below — pulls
+        // everything we need for the confirmation SMS AND the carrier
+        // accept (markup_bps + carrier_tip_cents).
+        const { data: orderRow } = await client
+          .from('orders')
+          .select(
+            'customer_phone, restaurant_id, total_cents, tip_cents, carrier_tip_cents, fulfillment, restaurants(name, display_name, carrier_markup_bps), order_items(is_alcohol)',
+          )
+          .eq('id', orderId)
+          .single();
+        const restaurantData = orderRow?.restaurants as
+          | { name: string; display_name: string | null; carrier_markup_bps: number }
+          | null;
+
+        // --- Customer confirmation SMS ---
+        if (orderRow?.customer_phone) {
+          try {
+            const restaurantName =
+              restaurantData?.display_name ?? restaurantData?.name ?? 'Your restaurant';
+            const items =
+              (orderRow.order_items as { is_alcohol: boolean }[] | null) ?? [];
             const hasAlcohol = items.some((i) => i.is_alcohol === true);
             await dispatchSms(client, {
               restaurant_id: orderRow.restaurant_id,
@@ -174,9 +185,47 @@ Deno.serve(async (req) => {
               purpose: 'order_confirmed',
               order_id: orderId,
             });
+          } catch (smsErr) {
+            console.error('[stripe_webhook] order_confirmed SMS failed (non-fatal)', smsErr);
           }
-        } catch (smsErr) {
-          console.error('[stripe_webhook] order_confirmed SMS failed (non-fatal)', smsErr);
+        }
+
+        // --- Carrier accept (post-charge, per #325) ---
+        // DoorDash accept moved here from create_payment_session: customer
+        // has now actually paid, so committing to a Dasher no longer means
+        // "potentially eat a $5 cancel fee on an abandoned cart". If the
+        // 5-min DoorDash quote expired during the gap, acceptCarrierDelivery
+        // re-quotes with a fresh external_delivery_id and retries once
+        // (#320 + #321). Accept failure is non-fatal — customer is paid,
+        // admin must reconcile (manual retry / refund / out-of-band
+        // dispatch). Future incident_events surface (#323) will capture
+        // these for in-product visibility.
+        if (orderRow?.fulfillment === 'delivery') {
+          try {
+            const { data: carrierRow } = await client
+              .from('carrier_deliveries')
+              .select('external_delivery_id, status')
+              .eq('order_id', orderId)
+              .eq('provider', 'doordash')
+              .maybeSingle();
+            if (carrierRow && carrierRow.status === 'quote') {
+              await acceptCarrierDelivery(client, {
+                order_id: orderId,
+                external_delivery_id: carrierRow.external_delivery_id,
+                tip_cents: orderRow.carrier_tip_cents ?? 0,
+                markup_bps: restaurantData?.carrier_markup_bps ?? 1000,
+              });
+            }
+            // No carrier row OR row past 'quote' → no-op. The former
+            // means the page-load quote step never ran (rare; e.g.
+            // legacy order created via direct admin path); the latter
+            // means accept has already happened (idempotent replay).
+          } catch (acceptErr) {
+            console.error(
+              '[stripe_webhook] carrier accept failed (non-fatal — customer paid, admin must reconcile)',
+              acceptErr,
+            );
+          }
         }
       }
     } else if (

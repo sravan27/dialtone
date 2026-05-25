@@ -130,6 +130,46 @@ describe('buildEmbeddedCheckoutSessionRequest', () => {
     ).toThrow(/tip_cents/);
   });
 
+  it('adds a Driver tip line item after Tip when carrier_tip_cents > 0', () => {
+    const req = buildEmbeddedCheckoutSessionRequest(
+      embeddedInput({
+        tax_cents: 100,
+        delivery_fee_cents: 599,
+        tip_cents: 200,
+        carrier_tip_cents: 150,
+      }),
+    );
+    // food + tax + delivery + restaurant tip + driver tip = 5 items
+    expect(req.line_items).toHaveLength(5);
+    expect(req.line_items[3]?.price_data.product_data.name).toBe('Tip');
+    expect(req.line_items[4]).toMatchObject({
+      price_data: { unit_amount: 150, product_data: { name: 'Driver tip' } },
+      quantity: 1,
+    });
+  });
+
+  it('omits the Driver tip line item when carrier_tip_cents is 0 or undefined', () => {
+    const reqZero = buildEmbeddedCheckoutSessionRequest(
+      embeddedInput({ carrier_tip_cents: 0 }),
+    );
+    expect(
+      reqZero.line_items.find((l) => l.price_data.product_data.name === 'Driver tip'),
+    ).toBeUndefined();
+    const reqUndef = buildEmbeddedCheckoutSessionRequest(embeddedInput());
+    expect(
+      reqUndef.line_items.find((l) => l.price_data.product_data.name === 'Driver tip'),
+    ).toBeUndefined();
+  });
+
+  it('rejects negative or non-integer carrier_tip_cents', () => {
+    expect(() =>
+      buildEmbeddedCheckoutSessionRequest(embeddedInput({ carrier_tip_cents: -50 })),
+    ).toThrow(/carrier_tip_cents/);
+    expect(() =>
+      buildEmbeddedCheckoutSessionRequest(embeddedInput({ carrier_tip_cents: 1.25 })),
+    ).toThrow(/carrier_tip_cents/);
+  });
+
   it('rejects empty items array', () => {
     expect(() => buildEmbeddedCheckoutSessionRequest(embeddedInput({ items: [] }))).toThrow(
       /items must be non-empty/,

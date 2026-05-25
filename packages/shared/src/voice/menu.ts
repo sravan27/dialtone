@@ -60,6 +60,10 @@ interface RawItem {
    * The cart snapshots the effective price at add_item_to_order time.
    */
   special_price_cents?: number | null;
+  /** #148 — per-item fulfillment eligibility. Default true on existing rows. */
+  dine_in_eligible?: boolean;
+  pickup_eligible?: boolean;
+  delivery_eligible?: boolean;
 }
 
 interface RawGroup {
@@ -143,6 +147,12 @@ export interface NormalizeMenuOptions {
   now?: Date;
   /** Restaurant IANA timezone; required to apply the per-category serving-hours gate. */
   timeZone?: string;
+  /**
+   * #148 — when set, items with `<fulfillment>_eligible = false` are
+   * excluded from the output. The agent literally can't see or add them.
+   * Omitting this option disables the filter (no items hidden by eligibility).
+   */
+  fulfillment?: import('./types.ts').Fulfillment;
 }
 
 export function normalizeMenu(raw: RawMenuData, options: NormalizeMenuOptions = {}): Menu {
@@ -198,6 +208,13 @@ export function normalizeMenu(raw: RawMenuData, options: NormalizeMenuOptions = 
   for (const it of raw.items) {
     if (!it.is_available || !it.is_active) continue;
     if (it.is_alcohol && !raw.alcohol_enabled) continue;
+    // #148 — per-item fulfillment eligibility filter. When a fulfillment is
+    // known, drop items that can't be ordered on that path. Default true on
+    // existing rows so the migration is safe (nothing disappears unless an
+    // operator explicitly unchecks an eligibility box).
+    if (options.fulfillment === 'pickup' && it.pickup_eligible === false) continue;
+    if (options.fulfillment === 'dine_in' && it.dine_in_eligible === false) continue;
+    if (options.fulfillment === 'delivery' && it.delivery_eligible === false) continue;
     // #245 — per-item pricing override. When special_price_cents is
     // set (DB check constraint guarantees it's < base_price_cents),
     // the effective price is the discount; original_price_cents
@@ -218,6 +235,9 @@ export function normalizeMenu(raw: RawMenuData, options: NormalizeMenuOptions = 
       sort_order: it.sort_order,
       is_available: it.is_available,
       is_alcohol: it.is_alcohol,
+      dine_in_eligible: it.dine_in_eligible ?? true,
+      pickup_eligible: it.pickup_eligible ?? true,
+      delivery_eligible: it.delivery_eligible ?? true,
       modifier_groups: groupsByItem.get(it.id) ?? [],
     });
     itemsByCategory.set(it.category_id, list);

@@ -1250,28 +1250,75 @@ describe('vapi_finalize_order', () => {
     });
   });
 
-  it('ignores fulfillment/delivery_address from the agent and finalizes as pickup (#147)', async () => {
-    // The voice path is pickup-only — the LLM cannot offer delivery
-    // because the prompt + tool schema don't expose it. Even if a
-    // stale Vapi run somehow passes `fulfillment: 'delivery'` /
-    // `delivery_address`, Zod's default-strip drops the unknown keys
-    // and the order finalizes as pickup with no delivery fee.
-    await startCall(callId);
-    await addCaliforniaRoll(1);
-    const { json } = await callFn<{
-      status: string;
-      totals: { subtotal_cents: number; delivery_fee_cents: number; total_cents: number };
-    }>('vapi_finalize_order', {
-      call_id: callId,
-      arguments: {
-        fulfillment: 'delivery',
-        customer_name: 'Delivered',
-        delivery_address: { line1: '500 W Fake St', city: 'Chicago', state: 'IL', postal_code: '60654' },
-      },
+  // #336 — voice delivery support. The unconditional pickup-only
+  // posture from #147 was reversed once Phase 3 DoorDash Drive shipped.
+  // Finalize now honors the LLM-supplied fulfillment + delivery_address
+  // and persists the dropoff fields on the order. Carrier fee is NOT
+  // computed here — it's added on /p/<short_code> when the customer
+  // opens the payment link (carrier_quote_for_order).
+  describe('delivery fulfillment (#336)', () => {
+    it('persists fulfillment=delivery + dropoff fields on the order and skips delivery_fee_cents at finalize time', async () => {
+      await startCall(callId);
+      await addCaliforniaRoll(1);
+
+      const { json } = await callFn<{
+        status: string;
+        order_id: string;
+        totals: { subtotal_cents: number; delivery_fee_cents: number; total_cents: number };
+      }>('vapi_finalize_order', {
+        call_id: callId,
+        arguments: {
+          fulfillment: 'delivery',
+          customer_name: 'Delivery Caller',
+          delivery_address: {
+            line1: '300 W Peachtree St NE',
+            line2: 'Apt 4B',
+            city: 'Atlanta',
+            state: 'GA',
+            postal_code: '30308',
+            instructions: 'leave at the door',
+          },
+        },
+      });
+
+      expect(json.status).toBe('ok');
+      // Carrier fee is computed on /p/<short_code>, not at finalize.
+      // Voice-path total stays at subtotal + tax.
+      expect(json.totals.delivery_fee_cents).toBe(0);
+      expect(json.totals.total_cents).toBe(999 + 102);
+
+      const { data: order } = await serviceClient
+        .from('orders')
+        .select(
+          'fulfillment, delivery_address_line1, delivery_address_line2, delivery_city, delivery_state, delivery_postal_code, delivery_instructions',
+        )
+        .eq('id', json.order_id)
+        .single();
+      expect(order?.fulfillment).toBe('delivery');
+      expect(order?.delivery_address_line1).toBe('300 W Peachtree St NE');
+      expect(order?.delivery_address_line2).toBe('Apt 4B');
+      expect(order?.delivery_city).toBe('Atlanta');
+      expect(order?.delivery_state).toBe('GA');
+      expect(order?.delivery_postal_code).toBe('30308');
+      expect(order?.delivery_instructions).toBe('leave at the door');
     });
-    expect(json.status).toBe('ok');
-    expect(json.totals.delivery_fee_cents).toBe(0);
-    expect(json.totals.total_cents).toBe(999 + 102);
+
+    it('returns validation_error=delivery_address_required when fulfillment=delivery without an address', async () => {
+      await startCall(callId);
+      await addCaliforniaRoll(1);
+
+      const { json } = await callFn<{ status: string; error?: string; message?: string }>(
+        'vapi_finalize_order',
+        {
+          call_id: callId,
+          arguments: { fulfillment: 'delivery', customer_name: 'Forgot Address' },
+        },
+      );
+
+      expect(json.status).toBe('validation_error');
+      expect(json.error).toBe('delivery_address_required');
+      expect(json.message).toMatch(/delivery address/i);
+    });
   });
 });
 

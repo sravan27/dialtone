@@ -50,22 +50,33 @@ describe('renderPrompt — branching sections', () => {
     expect(renderPrompt(baseContext({ is_currently_open: false }))).toContain('Currently CLOSED');
   });
 
-  it('declares pickup-only fulfillment with no delivery copy (#147)', () => {
-    // Voice agent is pickup-only as of #147. The Restaurant context line
-    // and the prompt body must NEVER advertise delivery, regardless of
-    // delivery_enabled — the gate now lives in admin Manual Order, not
-    // the LLM. delivery_enabled / delivery_radius / delivery_minimum
-    // remain on PromptContext so the producer in _shared/context.ts
-    // doesn't have to special-case voice (admin reads the same
-    // restaurant row); the prompt template just doesn't reference them.
+  it('gates delivery offer on delivery_enabled (#336)', () => {
+    // #336 reversed the unconditional pickup-only assertion from #147
+    // once Phase 3 DoorDash Drive shipped. The Restaurant context +
+    // Taking-the-order step now offer delivery when delivery_enabled
+    // is true and fall back to the original pickup/dine-in-only copy
+    // when false. Same prompt powers both branches; gate is a Mustache
+    // {{#delivery_enabled}}/{{^delivery_enabled}} section pair.
     const enabled = renderPrompt(baseContext({ delivery_enabled: true }));
-    expect(enabled).toContain('pickup only via the phone agent');
-    expect(enabled).not.toContain('available within 5 miles');
-    expect(enabled).not.toContain('pickup or delivery');
+    expect(enabled).toContain('pickup, dine-in, or delivery');
+    expect(enabled).toContain('Is this for pickup, dine-in, or delivery?');
+    // Per-restaurant address collection guidance must surface when ON.
+    expect(enabled).toContain('collect the dropoff address BEFORE');
+    expect(enabled).toContain('read the WHOLE');
+    expect(enabled).toContain('delivery fee is calculated when the customer opens the payment link');
+    // finalize_order step calls out passing delivery_address.
+    expect(enabled).toContain("'delivery_address'");
+    expect(enabled).toContain('delivery_address_required');
+    // No falsy-branch refusal copy when delivery is on.
+    expect(enabled).not.toContain("we're not taking delivery orders over the phone");
 
     const disabled = renderPrompt(baseContext({ delivery_enabled: false }));
-    expect(disabled).toContain('pickup only via the phone agent');
-    expect(disabled).not.toContain('pickup or delivery');
+    expect(disabled).toContain('pickup or dine-in via the phone agent');
+    expect(disabled).toContain('Are you ordering for pickup or to dine in?');
+    expect(disabled).toContain("we're not taking delivery orders over the phone");
+    // No address-collection or delivery_address copy on the OFF branch.
+    expect(disabled).not.toContain('collect the dropoff address');
+    expect(disabled).not.toContain("'delivery_address'");
   });
 
   it('includes reservations block and tools hint when reservations_enabled', () => {

@@ -78,6 +78,10 @@ export const MenuItemSchema = z
      * the schema only validates the numeric form.
      */
     special_price_cents: z.number().int().positive().nullable().optional(),
+    // #148 — per-item fulfillment eligibility. At least one must be true.
+    dine_in_eligible: z.boolean(),
+    pickup_eligible: z.boolean(),
+    delivery_eligible: z.boolean(),
   })
   .refine(
     (v) =>
@@ -85,6 +89,13 @@ export const MenuItemSchema = z
     {
       message: 'Special price must be lower than the regular price',
       path: ['special_price_cents'],
+    },
+  )
+  .refine(
+    (v) => v.dine_in_eligible || v.pickup_eligible || v.delivery_eligible,
+    {
+      message: 'Item must be available for at least one fulfillment type',
+      path: ['dine_in_eligible'],
     },
   );
 
@@ -190,9 +201,8 @@ export const ManualOrderItemSchema = z.object({
 /**
  * Manual order entry form.
  *
- * Pickup-only for v1 — delivery flows through the voice agent and gets
- * full radius / fee / minimum-order enforcement there. Manual delivery
- * can be reintroduced once the admin UI mirrors the same validation.
+ * Supports pickup and dine_in. Delivery requires radius / fee / minimum-order
+ * enforcement that isn't yet in the admin UI — keep it out of the picker for v1.
  *
  * Payment method is required in M7:
  *   - `cash` — paid at counter; server writes `status='paid'`,
@@ -219,9 +229,21 @@ export const ManualOrderSchema = z.object({
     })
     .refine((s) => /^\d{10}$/.test(s), 'Enter a 10-digit US phone number'),
   customer_name: z.string().max(200).optional(),
-  fulfillment: z.literal('pickup'),
+  fulfillment: z.enum(['pickup', 'dine_in', 'delivery']),
   payment_method: z.enum(['cash', 'card']),
   notes: z.string().max(1000).optional(),
+  // #318 — delivery address. Required iff fulfillment='delivery'.
+  // The schema-level fields are non-required so RHF can hold partial
+  // input while the operator switches fulfillment types; the
+  // superRefine at the bottom enforces full presence when delivery
+  // is selected. Backend (`admin_create_manual_order`) already
+  // requires all four fields on the delivery path.
+  delivery_address_line1: z.string().max(200).optional(),
+  delivery_address_line2: z.string().max(200).optional(),
+  delivery_city: z.string().max(100).optional(),
+  delivery_state: z.string().max(40).optional(),
+  delivery_postal_code: z.string().max(20).optional(),
+  delivery_instructions: z.string().max(500).optional(),
   // #149 dine-in / pre-order metadata (parity with the voice path).
   // `target_serve_time` lets staff schedule a pickup time for a real
   // pre-order; the backend writes it to `orders.target_serve_time`,
@@ -242,6 +264,26 @@ export const ManualOrderSchema = z.object({
   // undefined before POSTing.
   table_number: z.string().max(40).optional(),
   items: z.array(ManualOrderItemSchema).min(1, 'Add at least one item'),
+}).superRefine((data, ctx) => {
+  // #318 — when delivery is selected, the four core address fields
+  // must all be present. line2 + instructions stay optional.
+  if (data.fulfillment !== 'delivery') return;
+  const required: Array<keyof ManualOrderValues> = [
+    'delivery_address_line1',
+    'delivery_city',
+    'delivery_state',
+    'delivery_postal_code',
+  ];
+  for (const field of required) {
+    const value = data[field as keyof typeof data];
+    if (typeof value !== 'string' || value.trim() === '') {
+      ctx.addIssue({
+        code: 'custom',
+        path: [field],
+        message: 'Required for delivery orders.',
+      });
+    }
+  }
 });
 
 export type ManualOrderValues = z.infer<typeof ManualOrderSchema>;

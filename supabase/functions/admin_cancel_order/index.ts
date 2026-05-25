@@ -32,6 +32,7 @@ import { z } from 'zod';
 
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import { orderCancelledSms } from '../../../packages/shared/src/payment/index.ts';
+import { cancelCarrierDelivery } from '../_shared/carrier.ts';
 import { requireEnv } from '../_shared/env.ts';
 import {
   badRequest,
@@ -76,7 +77,7 @@ Deno.serve(async (req) => {
     const { data: order, error: orderErr } = await service
       .from('orders')
       .select(
-        'id, restaurant_id, customer_phone, status, payment_method, order_number, total_cents, stripe_payment_intent_id',
+        'id, restaurant_id, customer_phone, status, payment_method, order_number, total_cents, stripe_payment_intent_id, fulfillment',
       )
       .eq('id', order_id)
       .maybeSingle();
@@ -116,6 +117,29 @@ Deno.serve(async (req) => {
         },
         409,
       );
+    }
+
+    // Cancel the active DoorDash delivery (if any) BEFORE the Stripe
+    // refund + order flip. Non-fatal — if DoorDash cancel fails (5xx,
+    // network blip, terminal-state, undocumented endpoint surprise),
+    // we still want to flip the order to cancelled and refund. Admin
+    // can manually cancel on the DoorDash dashboard if needed. The
+    // cancellation fee, when DoorDash returns one, rides through to
+    // the response so the operator sees what was assessed. See #324.
+    let carrierCancelMode: 'live' | 'mock' | 'noop' | 'error' = 'noop';
+    let carrierCancellationFeeCents: number | null = null;
+    if (order.fulfillment === 'delivery') {
+      try {
+        const outcome = await cancelCarrierDelivery(service, order.id);
+        carrierCancelMode = outcome.mode;
+        carrierCancellationFeeCents = outcome.cancellation_fee_cents;
+      } catch (carrierErr) {
+        carrierCancelMode = 'error';
+        console.error(
+          '[admin_cancel_order] carrier cancel failed (non-fatal — order still cancelled, manual DoorDash cleanup needed)',
+          carrierErr,
+        );
+      }
     }
 
     // Refund path: only paid card orders. Pending_payment never charged
@@ -202,6 +226,10 @@ Deno.serve(async (req) => {
       order_id: order.id,
       refund,
       sms_outcome: smsOutcome,
+      carrier_cancel: {
+        mode: carrierCancelMode,
+        cancellation_fee_cents: carrierCancellationFeeCents,
+      },
     });
   } catch (e) {
     return serverError('admin_cancel_order_failed', e);

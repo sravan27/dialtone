@@ -1,0 +1,21 @@
+-- 0035_rls_payment_short_codes.sql
+--
+-- M11 security verification (#258-A): the RLS coverage audit found that
+-- public.payment_short_codes_reserved — created in 0017_payment_funnel_foundation.sql
+-- — was never given `enable row level security`. Supabase grants anon and
+-- authenticated the default table privileges, so with RLS off the table
+-- was readable by any anonymous client, leaking every allocated payment
+-- short code. Those codes are the access secret for the /p/<code>
+-- tip-selection page (get_order_for_payment(p_short_code)), so an
+-- enumerable table defeats their unguessability.
+--
+-- The table is written only by generate_payment_short_code() (SECURITY
+-- DEFINER, granted to service_role only) and is never read by client
+-- code. Enabling RLS with no policies makes it service-role-only —
+-- matching the sibling utility tables restaurant_order_counters (0016)
+-- and cron_state (0033), both of which use the same no-policy pattern.
+--
+-- service_role and the SECURITY DEFINER function owner bypass RLS, so
+-- short-code allocation continues to work unchanged.
+
+alter table public.payment_short_codes_reserved enable row level security;

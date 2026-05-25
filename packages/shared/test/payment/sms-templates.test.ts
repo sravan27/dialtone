@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  carrierDeliveredSms,
+  carrierPickedUpSms,
   orderCancelledSms,
   orderCompletedSms,
   orderConfirmedSms,
@@ -241,5 +243,34 @@ describe('orderCancelledSms', () => {
       .toContain('#100');
     expect(orderCancelledSms({ restaurant_name: 'X', order_number: 9999, refund_issued: false }))
       .toContain('#9999');
+  });
+});
+
+describe('carrier delivery SMS templates', () => {
+  it('carrierPickedUpSms — short, single-segment, includes restaurant name', () => {
+    const body = carrierPickedUpSms({ restaurant_name: "Sui's Sushi" });
+    expect(body).toContain("Sui's Sushi");
+    expect(body).toContain('on the way');
+    expect(body.length).toBeLessThanOrEqual(160);
+    // GSM-7-safe: no em dashes, no fancy quotes.
+    expect(body).not.toMatch(/[—‘’“”]/);
+  });
+
+  it('carrierPickedUpSms appends ETA when provided', () => {
+    const body = carrierPickedUpSms({ restaurant_name: 'X', eta_text: '15 min' });
+    expect(body).toContain('ETA ~15 min');
+  });
+
+  it('carrierPickedUpSms omits ETA when not provided', () => {
+    const body = carrierPickedUpSms({ restaurant_name: 'X' });
+    expect(body).not.toContain('ETA');
+  });
+
+  it('carrierDeliveredSms — short, single-segment, includes restaurant name', () => {
+    const body = carrierDeliveredSms({ restaurant_name: "Sui's Sushi" });
+    expect(body).toContain("Sui's Sushi");
+    expect(body).toContain('delivered');
+    expect(body.length).toBeLessThanOrEqual(160);
+    expect(body).not.toMatch(/[—‘’“”]/);
   });
 });

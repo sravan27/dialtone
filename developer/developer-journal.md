@@ -1028,6 +1028,36 @@ Add `DIALTONE_DEBUG_MODE=true` to `supabase/.env.local` (local) or to the Supaba
 All four bypasses are read-only from a data-model perspective — no order rows, payment rows, or schema state is altered. The voice ID bypass is the only one that changes Vapi's TTS output; all others affect what the agent is told, not what gets persisted. Revert is instant: remove the env var.
 
 
+## May 24, 2026 — Phase 3 carrier delivery UI complete (PRs #315, #316)
+
+Phase 3 PR B series landed, completing the customer-facing driver-tip flow and the admin carrier-delivery panel. #315 and #316 were reviewed and squash-merged today; #315 had a post-review follow-up fix that shipped in the same session.
+
+**What shipped:**
+
+| # | Title | Notes |
+|---|---|---|
+| #315 | receipt-page quote + accept-on-pay backend (Phase 3 PR B.1) | `carrier_quote_for_order` Edge Function (public, `order_id`-as-secret auth model matching `create_payment_session`) fetches a DoorDash quote on page load and patches `orders.delivery_fee_cents` to the marked-up value. `_shared/carrier.ts` extracted `acceptCarrierDelivery` shared helper — addresses the TOCTOU issue from the PR #314 review; handles no-row / quote-row / already-accepted via 23505 re-select. `create_payment_session` gains optional `carrier_tip_cents` (default 0, backwards-compatible) and fires `acceptCarrierDelivery` before Stripe session creation so a failed DoorDash dispatch surfaces as a retryable 500 rather than a silent post-payment gap. 9 new integration tests. Review note: `carrier_quote_for_order` must be deployed with `--no-verify-jwt`; not in the original PR description — called out and noted for deployment checklist. |
+| #316 | driver-tip UI + admin order-detail carrier panel (Phase 3 PR B.2) | Extracted inline `TipPicker` JSX into `apps/admin/src/components/tip-picker.tsx` — pure presentational, parent-owned state, `idPrefix` prop prevents duplicate `aria-label` on the two instances. Second "Tip your driver?" picker renders only when `hasCarrierDelivery === true` (set when `carrier_quote_for_order` returns a `delivery` object). Both pickers must be acknowledged before `canContinue`. `carrier_tip_cents` only sent to `create_payment_session` when `hasCarrierDelivery`. Admin `OrderDetailPanel` gains a "Delivery via DoorDash" section: status badge, Dasher name/phone (tel: link), pickup/dropoff ETAs, tracking link, raw vs marked-up fee breakdown. Review follow-ups applied before merge: `CARRIER_DELIVERY_STATUS_LABEL` map for human-readable status badges (covering `quote` → `accepted` → `DASHER_CONFIRMED` → `DASHER_CONFIRMED_PICKUP_ARRIVAL` → `DASHER_PICKED_UP` → `DASHER_CONFIRMED_DROPOFF_ARRIVAL` → `DASHER_DROPPED_OFF` / `DELIVERY_CANCELLED`); `select('*')` narrowed to the 9 columns the panel reads. 560/560 unit tests green. |
+
+**Patterns / conventions established:**
+
+- **`_shared/carrier.ts` is the single accept path.** `acceptCarrierDelivery(service, input)` owns the quote→accepted DB transition for both admin (`carrier_accept_quote`) and customer (`create_payment_session`). The TOCTOU race that was open after PR #314 is closed: 23505 on the INSERT path triggers a re-select that returns the winning row as `mode: 'replay'`. Future carrier operations that need to touch `carrier_deliveries` status should route through this module.
+- **Accept-before-Stripe ordering is load-bearing.** `create_payment_session` calls `acceptCarrierDelivery` *before* `stripe.checkout.sessions.create`. A failed DoorDash accept is a retryable pre-charge error; a successful Stripe charge with no dispatched Dasher requires a refund and manual recovery. This ordering must be preserved in any future `create_payment_session` refactor.
+- **`order_id` as `external_delivery_id`.** The DoorDash delivery is keyed on the DialTone order UUID, creating a stable cross-system identifier for quote → accept → webhook reconciliation. DoorDash's idempotency contract is anchored on this value — don't change it post-accept.
+- **`hasCarrierDelivery` gates both UI and payload.** The driver-tip picker only renders when `carrier_quote_for_order` returns successfully, and `carrier_tip_cents` is only included in the `create_payment_session` POST when that flag is true. If DoorDash is down on page load, the UI degrades gracefully: restaurant-tip only, static delivery fee, no carrier dispatch at quote time (admin can dispatch manually).
+- **Status label maps for raw enum strings.** `CARRIER_DELIVERY_STATUS_LABEL` in `orders-page.tsx` is the pattern: `Record<string, string>` with a fallthrough to the raw value. This keeps the admin panel readable for known states while staying resilient to new DoorDash status values appearing before the label map is updated.
+
+**Phase 3 status after this session:**
+
+- ✅ A — #314: `carrier_accept_quote` + `carrier_webhook` + migration
+- ✅ B.1 — #315: `carrier_quote_for_order` + `create_payment_session` carrier integration
+- ✅ B.2 — #316: `<TipPicker>` + driver-tip UI + admin carrier panel
+- ⏭ C — customer SMS templates on webhook state transitions (next)
+
+Issue #310 stays open until Phase C merges; staging soak + prod release after that.
+
+---
+
 ## May 11, 2026 — Admin Orders redesign ships + payment polish
 
 Long session, eight PRs landed and four follow-up issues filed. The Admin Orders redesign project (project #2, issues #83–#88) shipped end-to-end, then a few related polish items.

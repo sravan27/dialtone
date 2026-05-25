@@ -13,6 +13,40 @@ type Order = Database['public']['Tables']['orders']['Row'];
 type OrderStatus = Database['public']['Enums']['order_status'];
 type Fulfillment = Database['public']['Enums']['fulfillment_type'];
 type OrderItem = Database['public']['Tables']['order_items']['Row'];
+type CarrierDelivery = Database['public']['Tables']['carrier_deliveries']['Row'];
+type CarrierProvider = Database['public']['Enums']['carrier_provider'];
+
+const CARRIER_PROVIDER_LABEL: Record<CarrierProvider, string> = {
+  doordash: 'DoorDash',
+  uber_direct: 'Uber Direct',
+  self_delivery: 'Self-delivery',
+};
+
+/** Terminal carrier_deliveries.status values where Cancel Order shouldn't
+ *  warn about a DoorDash fee — the delivery is already done. Mirrors
+ *  TERMINAL_CARRIER_STATUSES in supabase/functions/_shared/carrier.ts. */
+const CARRIER_TERMINAL_STATUSES = new Set<string>([
+  'DELIVERY_CANCELLED',
+  'DASHER_DROPPED_OFF',
+  'DELIVERY_RETURNED',
+]);
+
+/** Human-readable labels for DoorDash delivery_status values and our
+ *  internal sentinels ('quote', 'accepted'). Unknown values fall through
+ *  to the raw string so new DoorDash statuses surface immediately. */
+const CARRIER_DELIVERY_STATUS_LABEL: Record<string, string> = {
+  quote: 'Quoted',
+  accepted: 'Accepted',
+  DASHER_CONFIRMED: 'Dasher confirmed',
+  DASHER_CONFIRMED_PICKUP_ARRIVAL: 'Dasher at pickup',
+  DASHER_PICKED_UP: 'Picked up',
+  DASHER_CONFIRMED_DROPOFF_ARRIVAL: 'Dasher at dropoff',
+  DASHER_DROPPED_OFF: 'Delivered',
+  DELIVERY_CANCELLED: 'Cancelled',
+};
+function carrierStatusLabel(status: string) {
+  return CARRIER_DELIVERY_STATUS_LABEL[status] ?? status;
+}
 
 type ActionResult = { ok: true; message: string } | { ok: false; message: string };
 
@@ -64,8 +98,7 @@ const FILTERS: { key: FilterKey; label: string }[] = [
 ];
 
 const FULFILLMENT_ICON: Record<Fulfillment, string> = {
-  pickup: '🛍',
-  delivery: '🛵',
+  pickup: '🛍',  dine_in: '🍽',  delivery: '🛵',
 };
 
 const GRID_TEMPLATE = '70px 1fr 50px 90px 140px 110px';
@@ -129,6 +162,7 @@ export function OrdersPage() {
   const [statusFilter, setStatusFilter] = useState<FilterKey>('all');
   const [selected, setSelected] = useState<Order | null>(null);
   const [items, setItems] = useState<ItemWithModifiers[]>([]);
+  const [carrierDelivery, setCarrierDelivery] = useState<CarrierDelivery | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -193,16 +227,37 @@ export function OrdersPage() {
     return () => { void supabase.removeChannel(channel); };
   }, [restaurantId, tz, today]);
 
+  const refreshCarrierDelivery = useCallback(async (orderId: string) => {
+    const { data } = await supabase
+      .from('carrier_deliveries')
+      .select('provider, status, dasher_name, dasher_phone, pickup_eta, dropoff_eta, tracking_url, actual_fee_cents, marked_up_fee_cents')
+      .eq('order_id', orderId)
+      .maybeSingle();
+    setCarrierDelivery((data as CarrierDelivery | null) ?? null);
+  }, []);
+
   // Load items + modifiers when an order is selected.
   useEffect(() => {
-    if (!selected) { setItems([]); return; }
+    if (!selected) {
+      setItems([]);
+      setCarrierDelivery(null);
+      return;
+    }
     supabase
       .from('order_items')
       .select('*, modifiers:order_item_modifiers(option_name)')
       .eq('order_id', selected.id)
       .order('sort_order')
       .then(({ data }) => setItems((data ?? []) as ItemWithModifiers[]));
-  }, [selected]);
+    // Carrier delivery — only fetched for delivery orders to keep the
+    // panel quiet for pickup/dine_in. RLS policy on carrier_deliveries
+    // scopes to active staff of the order's restaurant.
+    if (selected.fulfillment === 'delivery') {
+      void refreshCarrierDelivery(selected.id);
+    } else {
+      setCarrierDelivery(null);
+    }
+  }, [selected, refreshCarrierDelivery]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: orders.length };
@@ -228,7 +283,20 @@ export function OrdersPage() {
   // Action handlers. Cancel + resend payment link are stubbed until
   // #86 / #87 ship; resend SMS hits the live admin_resend_sms function.
   const handleCancel = async (order: Order): Promise<ActionResult> => {
-    if (!window.confirm(`Cancel order #${String(order.order_number).padStart(3, '0')}?`)) {
+    // #324: warn about the DoorDash cancellation fee when the order
+    // has a non-terminal carrier delivery. The fee is typically ~$5
+    // once a Dasher is dispatched and scales toward the full delivery
+    // fee after pickup — exact amount comes back in the response.
+    const carrierActive =
+      carrierDelivery !== null &&
+      !CARRIER_TERMINAL_STATUSES.has(carrierDelivery.status);
+    const orderTag = `#${String(order.order_number).padStart(3, '0')}`;
+    const confirmMsg = carrierActive
+      ? `Cancel order ${orderTag}?\n\n` +
+        `This order has an active DoorDash delivery. Cancelling will also cancel the delivery with DoorDash, which typically incurs a fee of around $5.00 once a Dasher is dispatched (more if the Dasher has already picked up the order). The actual fee will appear in the response.\n\n` +
+        `OK to cancel both the order AND the DoorDash delivery?`
+      : `Cancel order ${orderTag}?`;
+    if (!window.confirm(confirmMsg)) {
       return { ok: false, message: 'Cancel aborted.' };
     }
     const { data: sessionData } = await supabase.auth.getSession();
@@ -249,12 +317,28 @@ export function OrdersPage() {
         status: string;
         message?: string;
         refund?: { amount_cents: number } | null;
+        carrier_cancel?: {
+          mode: 'live' | 'mock' | 'noop' | 'error';
+          cancellation_fee_cents: number | null;
+        };
       };
       if (res.ok && json.status === 'ok') {
         const refundNote = json.refund
           ? ` Refund of ${formatCents(json.refund.amount_cents)} issued.`
           : '';
-        return { ok: true, message: `Order cancelled.${refundNote}` };
+        const carrierFeeNote =
+          json.carrier_cancel?.cancellation_fee_cents != null &&
+          json.carrier_cancel.cancellation_fee_cents > 0
+            ? ` DoorDash cancellation fee: ${formatCents(json.carrier_cancel.cancellation_fee_cents)}.`
+            : '';
+        const carrierErrNote =
+          json.carrier_cancel?.mode === 'error'
+            ? ' DoorDash cancel API call failed — please verify in the DoorDash dashboard and cancel manually if needed.'
+            : '';
+        return {
+          ok: true,
+          message: `Order cancelled.${refundNote}${carrierFeeNote}${carrierErrNote}`,
+        };
       }
       return { ok: false, message: json.message ?? `Cancel failed (${res.status}).` };
     } catch (e) {
@@ -286,6 +370,45 @@ export function OrdersPage() {
     } catch (e) {
       console.error('[orders] resend payment link failed', e);
       return { ok: false, message: 'Resend failed — network or server error.' };
+    }
+  };
+
+  // #329 — recover from post-charge carrier accept failures. Stuck shape:
+  // order.status='paid' + fulfillment='delivery' + (no carrier_deliveries
+  // row OR carrier_deliveries.status='quote'). Hits the admin retry
+  // function which builds a fresh quote (if needed) and re-runs accept.
+  const handleRetryCarrierDispatch = async (order: Order): Promise<ActionResult> => {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) {
+      return { ok: false, message: 'Not signed in. Please sign in again.' };
+    }
+    try {
+      const res = await fetch(`${FUNCTIONS_URL}/admin_retry_carrier_dispatch`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ order_id: order.id }),
+      });
+      const json = (await res.json()) as {
+        status: string;
+        message?: string;
+        mode?: 'live' | 'mock' | 'replay' | 'no_op';
+      };
+      if (res.ok && json.status === 'ok') {
+        await refreshCarrierDelivery(order.id);
+        const msg =
+          json.mode === 'no_op'
+            ? 'Delivery is already past the quote stage — no retry needed.'
+            : 'DoorDash delivery accepted.';
+        return { ok: true, message: msg };
+      }
+      return { ok: false, message: json.message ?? `Retry failed (${res.status}).` };
+    } catch (e) {
+      console.error('[orders] retry carrier dispatch failed', e);
+      return { ok: false, message: 'Retry failed — network or server error.' };
     }
   };
 
@@ -478,10 +601,12 @@ export function OrdersPage() {
         <OrderDetailPanel
           order={selected}
           items={items}
+          carrierDelivery={carrierDelivery}
           canCancel={canCancel}
           onCancel={handleCancel}
           onResendPaymentLink={handleResendPaymentLink}
           onResendSms={handleResendSms}
+          onRetryCarrierDispatch={handleRetryCarrierDispatch}
         />
       </aside>
     </div>
@@ -491,21 +616,26 @@ export function OrdersPage() {
 interface OrderDetailPanelProps {
   order: Order | null;
   items: ItemWithModifiers[];
+  carrierDelivery: CarrierDelivery | null;
   canCancel: boolean;
   onCancel: (order: Order) => Promise<ActionResult>;
   onResendPaymentLink: (order: Order) => Promise<ActionResult>;
   onResendSms: (order: Order) => Promise<ActionResult>;
+  onRetryCarrierDispatch: (order: Order) => Promise<ActionResult>;
 }
 
 function OrderDetailPanel({
   order,
   items,
+  carrierDelivery,
   canCancel,
   onCancel,
   onResendPaymentLink,
   onResendSms,
+  onRetryCarrierDispatch,
 }: OrderDetailPanelProps) {
   const [copied, setCopied] = useState(false);
+  const [shortCodeCopied, setShortCodeCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<ActionResult | null>(null);
 
@@ -568,8 +698,35 @@ function OrderDetailPanel({
     }
   };
 
+  // #328 — copy the full customer-facing receipt page URL so operators
+  // can paste it into Slack / chat. Same origin as the admin app
+  // (both apps live at admin[-staging].dialtone.menu), so
+  // `window.location.origin` is the correct base.
+  const copyShortCodeUrl = async () => {
+    if (!order.payment_short_code) return;
+    try {
+      const url = `${window.location.origin}/p/${order.payment_short_code}`;
+      await navigator.clipboard.writeText(url);
+      setShortCodeCopied(true);
+      setTimeout(() => setShortCodeCopied(false), 1500);
+    } catch (e) {
+      console.error('Copy failed', e);
+    }
+  };
+
   const isPending = order.status === 'pending_payment';
   const showCancel = canCancel && CANCELLABLE_STATUSES.includes(order.status);
+
+  // #329 — stuck-state detection. After Stripe webhook flips the order to
+  // 'paid', stripe_webhook calls acceptCarrierDelivery; if that throws,
+  // the order stays at paid + delivery with either no carrier_deliveries
+  // row (page-load quote never ran) or status='quote' (accept failed).
+  // Either shape means the customer paid but DoorDash never confirmed —
+  // surface a Retry banner so staff can recover without a manual SQL fix.
+  const carrierDispatchStuck =
+    order.status === 'paid' &&
+    order.fulfillment === 'delivery' &&
+    (carrierDelivery === null || carrierDelivery.status === 'quote');
 
   return (
     <div className="overflow-hidden rounded-xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
@@ -586,10 +743,11 @@ function OrderDetailPanel({
           </div>
           <button
             onClick={copyOrderId}
-            className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-stone-500 transition-colors hover:text-stone-800 dark:text-stone-600 dark:hover:text-stone-400"
+            className="mt-1 inline-flex items-center gap-1 text-[11px] text-stone-500 transition-colors hover:text-stone-800 dark:text-stone-600 dark:hover:text-stone-400"
             title={`Copy full ID: ${order.id}`}
           >
-            <span>{order.id.slice(0, 8)}…</span>
+            <span className="font-sans">ID:</span>
+            <span className="font-mono">{order.id.slice(0, 8)}…</span>
             {copied ? (
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-600 dark:text-emerald-400">
                 <polyline points="20 6 9 17 4 12" />
@@ -601,6 +759,30 @@ function OrderDetailPanel({
               </svg>
             )}
           </button>
+          {/* #328 — payment link short code, with copy-to-clipboard.
+              Only shown while the order is pending payment; once paid,
+              the /p/<short_code> page no longer renders order data and
+              the link would be a dead end. */}
+          {isPending && order.payment_short_code && (
+            <button
+              onClick={copyShortCodeUrl}
+              className="mt-1 inline-flex items-center gap-1 text-[11px] text-stone-500 transition-colors hover:text-stone-800 dark:text-stone-600 dark:hover:text-stone-400"
+              title={`Copy payment link: ${window.location.origin}/p/${order.payment_short_code}`}
+            >
+              <span className="font-sans">Link:</span>
+              <span className="font-mono">/p/{order.payment_short_code}</span>
+              {shortCodeCopied ? (
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-600 dark:text-emerald-400">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              ) : (
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+              )}
+            </button>
+          )}
         </div>
         <OrderStatusBadge status={order.status} size="lg" />
       </div>
@@ -668,11 +850,112 @@ function OrderDetailPanel({
             <span className="tabular-nums">{formatCents(order.tip_cents)}</span>
           </div>
         )}
+        {order.carrier_tip_cents != null && order.carrier_tip_cents > 0 && (
+          <div className="flex justify-between text-xs text-stone-600 dark:text-stone-400">
+            <span>Driver tip</span>
+            <span className="tabular-nums">{formatCents(order.carrier_tip_cents)}</span>
+          </div>
+        )}
         <div className="flex justify-between border-t border-stone-200 pt-2 text-sm font-medium text-stone-900 dark:border-stone-800 dark:text-stone-100">
           <span>Total</span>
           <span className="tabular-nums">{formatCents(order.total_cents)}</span>
         </div>
       </div>
+
+      {/* #329 — stuck-state banner for paid delivery orders where the
+          post-charge carrier accept never landed. Replaces the carrier
+          section (which would otherwise be empty / stuck at 'Quoted'). */}
+      {carrierDispatchStuck && (
+        <CarrierDispatchStuckBanner
+          order={order}
+          busy={busy}
+          onRetry={() => runAction(onRetryCarrierDispatch)}
+        />
+      )}
+
+      {/* Carrier delivery (DoorDash). Only rendered when a
+          carrier_deliveries row exists for this order, and we're not
+          in the stuck-state above (the banner replaces it). */}
+      {carrierDelivery && !carrierDispatchStuck && (
+        <div className="border-t border-stone-200 px-5 py-4 dark:border-stone-800">
+          <div className="mb-2 flex items-center justify-between">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-stone-500">
+              Delivery via {CARRIER_PROVIDER_LABEL[carrierDelivery.provider]}
+            </div>
+            <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-700 dark:bg-stone-800 dark:text-stone-300">
+              {carrierStatusLabel(carrierDelivery.status)}
+            </span>
+          </div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+            {carrierDelivery.dasher_name && (
+              <>
+                <dt className="text-stone-500">Dasher</dt>
+                <dd className="text-right text-stone-800 dark:text-stone-200">
+                  {carrierDelivery.dasher_name}
+                </dd>
+              </>
+            )}
+            {carrierDelivery.dasher_phone && (
+              <>
+                <dt className="text-stone-500">Dasher phone</dt>
+                <dd className="text-right tabular-nums text-stone-800 dark:text-stone-200">
+                  <a href={`tel:${carrierDelivery.dasher_phone}`} className="hover:text-[var(--brand-primary)]">
+                    {formatPhoneE164(carrierDelivery.dasher_phone)}
+                  </a>
+                </dd>
+              </>
+            )}
+            {carrierDelivery.pickup_eta && (
+              <>
+                <dt className="text-stone-500">Pickup ETA</dt>
+                <dd className="text-right text-xs text-stone-700 dark:text-stone-300">
+                  {ROW_FORMATTER.format(new Date(carrierDelivery.pickup_eta))}
+                </dd>
+              </>
+            )}
+            {carrierDelivery.dropoff_eta && (
+              <>
+                <dt className="text-stone-500">Dropoff ETA</dt>
+                <dd className="text-right text-xs text-stone-700 dark:text-stone-300">
+                  {ROW_FORMATTER.format(new Date(carrierDelivery.dropoff_eta))}
+                </dd>
+              </>
+            )}
+            {carrierDelivery.tracking_url && (
+              <>
+                <dt className="text-stone-500">Tracking</dt>
+                <dd className="text-right text-xs">
+                  <a
+                    href={carrierDelivery.tracking_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[var(--brand-primary)] underline hover:opacity-80"
+                  >
+                    Open
+                  </a>
+                </dd>
+              </>
+            )}
+            {carrierDelivery.actual_fee_cents != null && (
+              <>
+                <dt className="text-stone-500">Carrier fee (raw)</dt>
+                <dd className="text-right tabular-nums text-stone-800 dark:text-stone-200">
+                  {formatCents(carrierDelivery.actual_fee_cents)}
+                </dd>
+              </>
+            )}
+            {carrierDelivery.marked_up_fee_cents != null &&
+              carrierDelivery.marked_up_fee_cents !== carrierDelivery.actual_fee_cents && (
+                <>
+                  <dt className="text-stone-500">Charged to customer</dt>
+                  <dd className="text-right tabular-nums text-stone-800 dark:text-stone-200">
+                    {formatCents(carrierDelivery.marked_up_fee_cents)}
+                  </dd>
+                </>
+              )}
+          </dl>
+        </div>
+      )}
 
       {/* Metadata */}
       <div className="border-t border-stone-200 px-5 py-4 dark:border-stone-800">
@@ -691,7 +974,9 @@ function OrderDetailPanel({
           </dd>
 
           <dt className="text-stone-500">Type</dt>
-          <dd className="text-right capitalize text-stone-800 dark:text-stone-200">{order.fulfillment}</dd>
+          <dd className="text-right capitalize text-stone-800 dark:text-stone-200">
+            {order.fulfillment === 'dine_in' ? 'Dine-in' : order.fulfillment.charAt(0).toUpperCase() + order.fulfillment.slice(1)}
+          </dd>
 
           <dt className="text-stone-500">Source</dt>
           <dd className="text-right capitalize text-stone-800 dark:text-stone-200">{order.source}</dd>
@@ -793,6 +1078,54 @@ function OrderDetailPanel({
             Cancel order
           </button>
         )}
+      </div>
+    </div>
+  );
+}
+
+function CarrierDispatchStuckBanner({
+  order,
+  busy,
+  onRetry,
+}: {
+  order: Order;
+  busy: boolean;
+  onRetry: () => void | Promise<void>;
+}) {
+  const orderTag = `#${String(order.order_number).padStart(3, '0')}`;
+  return (
+    <div
+      role="alert"
+      className="border-t border-amber-200 bg-amber-50 px-5 py-4 dark:border-amber-900/50 dark:bg-amber-950/30"
+    >
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium text-amber-900 dark:text-amber-100">
+            DoorDash dispatch needs retry
+          </div>
+          <p className="mt-1 text-xs text-amber-800 dark:text-amber-200/90">
+            Order {orderTag} was paid, but DoorDash never confirmed the
+            delivery. The kitchen will still see this order; tap Retry to
+            ask DoorDash again. Safe to retry — duplicate dispatches are
+            prevented server-side.
+          </p>
+          <div className="mt-3">
+            <button
+              onClick={() => void onRetry()}
+              disabled={busy}
+              className="inline-flex min-h-9 items-center rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-amber-700 dark:hover:bg-amber-600"
+            >
+              Retry DoorDash dispatch
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

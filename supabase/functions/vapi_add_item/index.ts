@@ -56,7 +56,7 @@ Deno.serve(async (req) => {
       client
         .from('menu_items')
         .select(
-          'id, restaurant_id, category_id, name, description, base_price_cents, special_price_cents, sort_order, is_available, is_active, is_alcohol',
+          'id, restaurant_id, category_id, name, description, base_price_cents, special_price_cents, sort_order, is_available, is_active, is_alcohol, dine_in_eligible, pickup_eligible, delivery_eligible',
         )
         .eq('id', args.menu_item_id)
         .eq('restaurant_id', state.restaurant_id)
@@ -93,6 +93,28 @@ Deno.serve(async (req) => {
         error: 'alcohol_not_enabled',
         message: "That item isn't on the menu right now.",
       });
+    }
+
+    // #148 — belt-and-suspenders fulfillment eligibility check. Same
+    // rationale as the alcohol guard: normalizeMenu already filtered
+    // ineligible items from get_menu, so this branch is normally
+    // unreachable. It fires if the agent fabricates an ID, replays a
+    // stale menu, or calls add_item before a fulfillment was set (in
+    // which case state.fulfillment is null and we skip the check).
+    if (state.fulfillment) {
+      const eligible =
+        state.fulfillment === 'pickup'
+          ? (itemRes.data.pickup_eligible ?? true)
+          : state.fulfillment === 'dine_in'
+            ? (itemRes.data.dine_in_eligible ?? true)
+            : (itemRes.data.delivery_eligible ?? true);
+      if (!eligible) {
+        return jsonResponse({
+          status: 'validation_error',
+          error: 'not_eligible_for_fulfillment',
+          message: "That item isn't available for this order type.",
+        });
+      }
     }
 
     const groupIds = groupsRes.data.map((g) => g.id);

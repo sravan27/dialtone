@@ -9,13 +9,17 @@ import { z } from 'zod';
 import { filterMenuByCategory, normalizeMenu } from '../../../packages/shared/src/voice/menu.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
-import { loadCallState } from '../_shared/call-state.ts';
+import { loadCallState, saveCallState } from '../_shared/call-state.ts';
 
 const RequestSchema = z.object({
   call_id: z.string().min(1),
   arguments: z
     .object({
       category: z.string().optional(),
+      // #148 — when passed, normalizeMenu filters items where
+      // <fulfillment>_eligible = false, and the value is persisted to
+      // call state so vapi_add_item can enforce it belt-and-suspenders.
+      fulfillment: z.enum(['pickup', 'dine_in', 'delivery']).optional(),
     })
     .optional(),
 });
@@ -27,10 +31,17 @@ Deno.serve(async (req) => {
 
     const { call_id } = parsed.data;
     const category = parsed.data.arguments?.category;
+    const fulfillment = parsed.data.arguments?.fulfillment;
 
     const client = serviceClient();
     const state = await loadCallState(client, call_id);
     if (!state) return notFound(`No active call ${call_id}`);
+
+    // #148 — persist chosen fulfillment to call state so vapi_add_item
+    // can check eligibility without requiring the agent to re-pass it.
+    if (fulfillment && fulfillment !== state.fulfillment) {
+      await saveCallState(client, call_id, { ...state, fulfillment });
+    }
 
     const [restaurant, cats, items, groups, opts] = await Promise.all([
       client
@@ -45,7 +56,7 @@ Deno.serve(async (req) => {
       client
         .from('menu_items')
         .select(
-          'id, category_id, name, description, base_price_cents, special_price_cents, sort_order, is_available, is_active, is_alcohol',
+          'id, category_id, name, description, base_price_cents, special_price_cents, sort_order, is_available, is_active, is_alcohol, dine_in_eligible, pickup_eligible, delivery_eligible',
         )
         .eq('restaurant_id', state.restaurant_id),
       client
@@ -77,7 +88,7 @@ Deno.serve(async (req) => {
           modifier_groups: groups.data,
           modifier_options: opts.data,
         },
-        { now: new Date(), timeZone: restaurant.data.timezone },
+        { now: new Date(), timeZone: restaurant.data.timezone, fulfillment: fulfillment ?? state.fulfillment ?? undefined },
       ),
       category,
     );

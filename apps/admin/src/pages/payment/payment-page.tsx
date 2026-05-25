@@ -21,6 +21,7 @@ import {
   tipCentsForPreset,
   type TipPresetKey,
 } from '../../lib/tip';
+import { TipPicker } from '../../components/tip-picker';
 
 // Stripe.js singleton — loadStripe is documented to be called at module
 // scope so the same Promise is reused across re-renders. Returning null
@@ -102,6 +103,13 @@ export function PaymentPage() {
   const [loadState, setLoadState] = useState<'loading' | 'not_found' | 'ready'>('loading');
   const [tipPreset, setTipPreset] = useState<TipPresetKey | null>(null);
   const [customTipInput, setCustomTipInput] = useState('');
+  // Driver-tip state for carrier delivery (Phase 3 PR B.2). Independent
+  // of the restaurant-tip state per Phase 0 decision 3.
+  const [carrierTipPreset, setCarrierTipPreset] = useState<TipPresetKey | null>(
+    null,
+  );
+  const [carrierCustomTipInput, setCarrierCustomTipInput] = useState('');
+  const [hasCarrierDelivery, setHasCarrierDelivery] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
@@ -136,6 +144,67 @@ export function PaymentPage() {
     };
   }, [shortCode]);
 
+  // Carrier quote for delivery orders (Phase 3 PR B.1). Fires once
+  // after the initial order load. Idempotent on the backend — if a
+  // carrier_deliveries row already exists for this order, we just get
+  // the existing fee back. On success, patch the local order with the
+  // marked-up delivery fee so the customer sees the actual DoorDash
+  // fee (instead of the static locations.delivery_fee_cents placeholder).
+  // Soft-fails: a carrier outage falls back to the static fee + admin
+  // can dispatch manually post-payment.
+  useEffect(() => {
+    if (
+      !order ||
+      order.fulfillment !== 'delivery' ||
+      order.status !== 'pending_payment'
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`${FUNCTIONS_URL}/carrier_quote_for_order`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ order_id: order.order_id }),
+        });
+        if (cancelled || !res.ok) {
+          if (!res.ok) {
+            console.warn(
+              '[payment_page] carrier_quote_for_order failed',
+              res.status,
+            );
+          }
+          return;
+        }
+        const json = (await res.json()) as {
+          status?: string;
+          delivery?: { marked_up_fee_cents: number | null };
+        };
+        if (cancelled) return;
+        // A carrier_deliveries row exists for this order — surface the
+        // driver-tip section in the UI.
+        if (json.status === 'ok' && json.delivery) {
+          setHasCarrierDelivery(true);
+        }
+        const markedUp = json.delivery?.marked_up_fee_cents;
+        if (typeof markedUp === 'number' && markedUp !== order.delivery_fee_cents) {
+          setOrder((prev) =>
+            prev ? { ...prev, delivery_fee_cents: markedUp } : prev,
+          );
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.warn('[payment_page] carrier_quote_for_order error', err);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per loaded order
+  }, [order?.order_id, order?.fulfillment, order?.status]);
+
   // Computed tip cents based on the active preset + custom input.
   const tipCents = useMemo<number>(() => {
     if (!order) return 0;
@@ -152,16 +221,47 @@ export function PaymentPage() {
     [tipPreset, customTipInput],
   );
 
+  // Driver-tip cents — same shape as restaurant tip, computed against
+  // the food subtotal (not delivery fee). Phase 0 decision 3: two
+  // independent pickers, same UI primitive.
+  const carrierTipCents = useMemo<number>(() => {
+    if (!order || !hasCarrierDelivery) return 0;
+    if (carrierTipPreset === null || carrierTipPreset === 'none') return 0;
+    if (carrierTipPreset === 'custom') {
+      return parseCustomTipDollars(carrierCustomTipInput) ?? 0;
+    }
+    return tipCentsForPreset(
+      order.subtotal_cents,
+      TIP_PRESET_PERCENTS[carrierTipPreset],
+    );
+  }, [order, hasCarrierDelivery, carrierTipPreset, carrierCustomTipInput]);
+
+  const carrierCustomTipParsed = useMemo<number | null>(
+    () =>
+      carrierTipPreset === 'custom'
+        ? parseCustomTipDollars(carrierCustomTipInput)
+        : null,
+    [carrierTipPreset, carrierCustomTipInput],
+  );
+
   // Continue is enabled only when the customer made an explicit choice
   // (any preset including None, or a parseable custom amount). This
   // forces them to acknowledge the tip step rather than slip past it.
-  const canContinue =
-    !!order &&
-    (tipPreset === '15' ||
-      tipPreset === '18' ||
-      tipPreset === '20' ||
-      tipPreset === 'none' ||
-      (tipPreset === 'custom' && customTipParsed !== null));
+  // For delivery + carrier orders, both pickers must be acknowledged.
+  const restaurantTipPicked =
+    tipPreset === '15' ||
+    tipPreset === '18' ||
+    tipPreset === '20' ||
+    tipPreset === 'none' ||
+    (tipPreset === 'custom' && customTipParsed !== null);
+  const carrierTipPicked =
+    !hasCarrierDelivery ||
+    carrierTipPreset === '15' ||
+    carrierTipPreset === '18' ||
+    carrierTipPreset === '20' ||
+    carrierTipPreset === 'none' ||
+    (carrierTipPreset === 'custom' && carrierCustomTipParsed !== null);
+  const canContinue = !!order && restaurantTipPicked && carrierTipPicked;
 
   // Branding-derived values + Google Font injection. Mirrors the
   // post-payment landing page (`order-result-page.tsx`) so the two
@@ -296,7 +396,11 @@ export function PaymentPage() {
       const res = await fetch(`${FUNCTIONS_URL}/create_payment_session`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ order_id: order.order_id, tip_cents: tipCents }),
+        body: JSON.stringify({
+          order_id: order.order_id,
+          tip_cents: tipCents,
+          ...(hasCarrierDelivery ? { carrier_tip_cents: carrierTipCents } : {}),
+        }),
       });
       const json = (await res.json()) as
         | { status: 'ok'; client_secret: string; total_cents: number; tip_cents: number }
@@ -318,7 +422,7 @@ export function PaymentPage() {
   };
 
   const taxAndFees = order.tax_cents + order.delivery_fee_cents;
-  const totalWithTip = order.subtotal_cents + taxAndFees + tipCents;
+  const totalWithTip = order.subtotal_cents + taxAndFees + tipCents + carrierTipCents;
 
   return (
     <PageShell
@@ -375,75 +479,35 @@ export function PaymentPage() {
         ))}
       </div>
 
-      {/* Tip selector */}
-      <div style={{ borderTop: '1px solid #EEE7DC', paddingTop: '1rem', marginBottom: '1.5rem' }}>
-        <div style={{ fontSize: '0.85rem', color: '#374151', marginBottom: '0.6rem', fontWeight: 500 }}>
-          Add a tip?
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem' }}>
-          {(['15', '18', '20'] as const).map((p) => {
-            const cents = tipCentsForPreset(order.subtotal_cents, TIP_PRESET_PERCENTS[p]);
-            const active = tipPreset === p;
-            return (
-              <TipButton
-                key={p}
-                active={active}
-                primary={primary}
-                onClick={() => setTipPreset(p)}
-              >
-                <div style={{ fontWeight: 600 }}>{p}%</div>
-                <div style={{ fontSize: '0.75rem', opacity: 0.8 }}>
-                  {formatCentsAsDollars(cents)}
-                </div>
-              </TipButton>
-            );
-          })}
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginTop: '0.5rem' }}>
-          <TipButton
-            active={tipPreset === 'custom'}
-            primary={primary}
-            onClick={() => setTipPreset('custom')}
-          >
-            Custom
-          </TipButton>
-          <TipButton
-            active={tipPreset === 'none'}
-            primary={primary}
-            onClick={() => setTipPreset('none')}
-          >
-            None
-          </TipButton>
-        </div>
-
-        {tipPreset === 'custom' && (
-          <div style={{ marginTop: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <span style={{ color: '#6B7280' }}>$</span>
-            <input
-              type="text"
-              inputMode="decimal"
-              autoFocus
-              value={customTipInput}
-              onChange={(e) => setCustomTipInput(e.target.value)}
-              placeholder="0.00"
-              aria-label="Custom tip amount in dollars"
-              style={{
-                flex: 1,
-                // 16px font-size on iOS prevents the auto-zoom-on-focus
-                // behavior that throws the layout off when the keyboard
-                // opens. Combined with the larger vertical padding to
-                // clear the 44px tap-target floor.
-                minHeight: 44,
-                padding: '0.85rem 0.75rem',
-                borderRadius: 8,
-                border: '1px solid #D1D5DB',
-                fontSize: '1rem',
-                fontFamily: 'inherit',
-              }}
-            />
-          </div>
-        )}
+      {/* Restaurant tip selector */}
+      <div style={{ borderTop: '1px solid #EEE7DC', paddingTop: '1rem', marginBottom: hasCarrierDelivery ? '1.25rem' : '1.5rem' }}>
+        <TipPicker
+          label="Add a tip?"
+          subtotalCents={order.subtotal_cents}
+          primary={primary}
+          preset={tipPreset}
+          customInput={customTipInput}
+          onPresetChange={setTipPreset}
+          onCustomInputChange={setCustomTipInput}
+          idPrefix="tip"
+        />
       </div>
+
+      {/* Driver tip selector (delivery + carrier only) */}
+      {hasCarrierDelivery && (
+        <div style={{ borderTop: '1px solid #EEE7DC', paddingTop: '1rem', marginBottom: '1.5rem' }}>
+          <TipPicker
+            label="Tip your driver?"
+            subtotalCents={order.subtotal_cents}
+            primary={primary}
+            preset={carrierTipPreset}
+            customInput={carrierCustomTipInput}
+            onPresetChange={setCarrierTipPreset}
+            onCustomInputChange={setCarrierCustomTipInput}
+            idPrefix="driver-tip"
+          />
+        </div>
+      )}
 
       {/* Totals breakdown */}
       <div style={{ borderTop: '1px solid #EEE7DC', paddingTop: '1rem', fontSize: '0.9rem', color: '#374151' }}>
@@ -456,6 +520,9 @@ export function PaymentPage() {
         )}
         {tipCents > 0 && (
           <Row label="Tip" value={formatCentsAsDollars(tipCents)} />
+        )}
+        {carrierTipCents > 0 && (
+          <Row label="Driver tip" value={formatCentsAsDollars(carrierTipCents)} />
         )}
         <Row
           label={<strong>Total</strong>}
@@ -588,44 +655,6 @@ function PageShell({
         </main>
       </div>
     </>
-  );
-}
-
-function TipButton({
-  active,
-  primary,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  primary: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      style={{
-        // 48px min-height clears iOS's 44px guideline with margin —
-        // tap targets in a tip grid must be unambiguously hit-able
-        // on a 375px phone where they're already laid out 3-up.
-        minHeight: 48,
-        padding: '0.65rem 0.5rem',
-        borderRadius: 10,
-        border: active ? `2px solid ${primary}` : '1px solid #D1D5DB',
-        background: active ? hexToRgba(primary, 0.08) : '#FFFFFF',
-        color: active ? primary : '#374151',
-        fontSize: '0.9rem',
-        fontFamily: 'inherit',
-        cursor: 'pointer',
-        textAlign: 'center',
-        lineHeight: 1.2,
-        transition: 'border-color 120ms ease, background-color 120ms ease',
-      }}
-    >
-      {children}
-    </button>
   );
 }
 

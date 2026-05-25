@@ -277,6 +277,52 @@ describe('knowledge_reindex', () => {
 });
 
 // ===========================================================================
+// Admin Q&A preview — knowledge_preview
+//
+// Same retrieval path as vapi_lookup_knowledge, but JWT-gated and scoped
+// by the caller's staff row instead of a voice_calls row. #258 (M11
+// security verification) flagged this function as the one cross-tenant
+// Edge Function with no 403 integration coverage.
+// ===========================================================================
+
+describe('knowledge_preview', () => {
+  it('returns 401 without auth', async () => {
+    const res = await callFn('knowledge_preview', {
+      restaurant_id: SUIS_SUSHI_ID,
+      question: 'do you have parking',
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it('returns 403 when staff is not assigned to the restaurant', async () => {
+    // Cross-tenant guard (#258): Rival's owner cannot preview Sui's KB.
+    const res = await callFn(
+      'knowledge_preview',
+      { restaurant_id: SUIS_SUSHI_ID, question: 'do you have parking' },
+      `Bearer ${rivalToken}`,
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("returns results for the caller's own restaurant", async () => {
+    // Proves the 403 above is a tenant boundary, not a broken function.
+    const res = await callFn<{
+      status: string;
+      results: unknown[];
+      debug: { embedding_mode: string };
+    }>(
+      'knowledge_preview',
+      { restaurant_id: SUIS_SUSHI_ID, question: 'is the salmon gluten free' },
+      `Bearer ${suisToken}`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.json.status).toBe('ok');
+    expect(Array.isArray(res.json.results)).toBe(true);
+    expect(res.json.debug.embedding_mode).toBeTruthy();
+  });
+});
+
+// ===========================================================================
 // Lookup retrieval — runs through vapi_lookup_knowledge
 // ===========================================================================
 

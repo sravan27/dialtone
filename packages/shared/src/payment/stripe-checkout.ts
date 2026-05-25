@@ -80,6 +80,27 @@ export function buildEmbeddedCheckoutSessionRequest(
     });
   }
 
+  // Driver tip (Phase 3) — separate line so the customer sees both
+  // tips itemized in Stripe's confirmation UI. We don't fold it into
+  // `tip_cents` because that's allocated to the restaurant; the
+  // driver tip rides through to DoorDash via carrier_accept_quote.
+  const carrierTipCents = input.carrier_tip_cents ?? 0;
+  if (!Number.isInteger(carrierTipCents) || carrierTipCents < 0) {
+    throw new Error(
+      'buildEmbeddedCheckoutSessionRequest: carrier_tip_cents must be a non-negative integer when supplied',
+    );
+  }
+  if (carrierTipCents > 0) {
+    line_items.push({
+      price_data: {
+        currency: 'usd' as const,
+        unit_amount: carrierTipCents,
+        product_data: { name: 'Driver tip' },
+      },
+      quantity: 1,
+    });
+  }
+
   return {
     mode: 'payment',
     ui_mode: 'embedded_page',
