@@ -6,12 +6,16 @@
  * `finalize_voice_order()` SQL, and return the readback text the agent
  * speaks verbatim.
  *
- * #147 — voice path is pickup-only. The agent never offers delivery
- * over the phone (admin Manual Order still creates delivery orders for
- * staff-handled channels), so `fulfillment` is hardcoded to 'pickup'
- * here. Any `delivery_address` / `fulfillment` keys the LLM might pass
- * are silently stripped by Zod's default-strip behavior — fail-open to
- * pickup is the right shape since the agent has no path to delivery.
+ * #336 — voice delivery support. The agent collects pickup/dine-in/
+ * delivery early in the call (persisted via `vapi_get_menu`) and, for
+ * delivery, the dropoff address is gathered + readback-confirmed and
+ * passed inline at finalize time as `arguments.delivery_address`. The
+ * earlier hardcoded pickup-only behavior (issue #147) was removed once
+ * Phase 3 DoorDash Drive shipped — the post-payment receipt page
+ * (`carrier_quote_for_order`) is the authoritative coverage check, not
+ * the voice agent. Carrier fee is NOT included in the totals computed
+ * here; it's added at /p/<short_code> when the customer opens the
+ * payment link.
  *
  * Payment-funnel delta (issue #90): Stripe Checkout Session creation
  * is deferred to `create_payment_session` (#91), invoked by the
@@ -42,10 +46,31 @@ import {
 // to catch obvious LLM hallucinations (e.g. "555-1212").
 const E164 = /^\+\d{8,15}$/;
 
+// #336 — delivery address shape. The four core fields are required when
+// fulfillment='delivery'; line2 and instructions are always optional.
+// Mirrors the JSONB shape `finalize_voice_order` already pulls keys out
+// of (`->>'line1'` etc — migration 0024). Phone-grade STT mangles ZIPs
+// and unit numbers regularly, so the prompt requires explicit readback
+// confirmation BEFORE invoking finalize; the schema is just the floor.
+const DeliveryAddressSchema = z.object({
+  line1: z.string().min(1),
+  line2: z.string().optional(),
+  city: z.string().min(1),
+  state: z.string().min(1),
+  postal_code: z.string().min(1),
+  instructions: z.string().optional(),
+});
+
 const RequestSchema = z.object({
   call_id: z.string().min(1),
   arguments: z.object({
     customer_name: z.string().min(1),
+    // #336 — fulfillment may also come in via call state (set by
+    // vapi_get_menu on the first menu lookup). Either source is fine;
+    // resolveVoiceFulfillment below prefers the args value (more
+    // recent caller intent) and falls back to state, then 'pickup'.
+    fulfillment: z.enum(['pickup', 'dine_in', 'delivery']).optional(),
+    delivery_address: DeliveryAddressSchema.optional(),
     sms_phone: z.string().regex(E164).optional(),
     // #149 — optional pre-order metadata. The agent passes
     // target_serve_time when the caller mentions a specific time
@@ -65,14 +90,21 @@ const RequestSchema = z.object({
   }),
 });
 
-/** #147/#148 — voice path takes pickup or dine_in orders only. Defaults to
- * 'pickup' for backward compat with calls that started before fulfillment
- * was tracked in call state (vapi_get_menu stores it on the first get_menu
- * call that includes a fulfillment argument). */
-function resolveVoiceFulfillment(stateFulfillment: string | null | undefined): 'pickup' | 'dine_in' | 'delivery' {
-  if (stateFulfillment === 'dine_in') return 'dine_in';
-  // delivery is not offered by the voice agent (#147) — treat as pickup if
-  // somehow set (defensive, should never happen in practice).
+type VoiceFulfillment = 'pickup' | 'dine_in' | 'delivery';
+
+/** #336 — args take precedence over call state (more recent caller
+ *  intent). State value is preserved as a fallback for backward compat
+ *  with old call flows where the LLM relies on vapi_get_menu's earlier
+ *  fulfillment hint rather than passing it at finalize. Defaults to
+ *  'pickup' if neither is set. */
+function resolveVoiceFulfillment(
+  argsFulfillment: VoiceFulfillment | undefined,
+  stateFulfillment: string | null | undefined,
+): VoiceFulfillment {
+  if (argsFulfillment === 'pickup' || argsFulfillment === 'dine_in' || argsFulfillment === 'delivery') {
+    return argsFulfillment;
+  }
+  if (stateFulfillment === 'dine_in' || stateFulfillment === 'delivery') return stateFulfillment;
   return 'pickup';
 }
 const ESTIMATED_READY_MINUTES = 20;
@@ -151,7 +183,24 @@ Deno.serve(async (req) => {
       }
     }
 
-    const fulfillment = resolveVoiceFulfillment(state.fulfillment);
+    const fulfillment = resolveVoiceFulfillment(args.fulfillment, state.fulfillment);
+
+    // #336 — delivery requires the dropoff address inline. Surfacing
+    // this as `validation_error` rather than a generic 400 lets the
+    // prompt's recovery handler ask the caller for the missing fields
+    // and retry, instead of dropping the order. Coverage is NOT
+    // checked here — DoorDash quote on /p/<short_code> is the source
+    // of truth (out-of-radius surfaces there with a fall-back-to-
+    // pickup option).
+    if (fulfillment === 'delivery' && !args.delivery_address) {
+      return jsonResponse({
+        status: 'validation_error',
+        error: 'delivery_address_required',
+        message:
+          'Please provide your delivery address, including your house or apartment number, street and zipcode.',
+      });
+    }
+
     const totals = computeTotals(
       state.cart,
       fulfillment,
@@ -200,7 +249,7 @@ Deno.serve(async (req) => {
       p_tax_cents: totals.tax_cents,
       p_delivery_fee_cents: totals.delivery_fee_cents,
       p_total_cents: totals.total_cents,
-      p_delivery_address: {},
+      p_delivery_address: args.delivery_address ?? {},
       p_items: itemsPayload,
     });
     if (rpcErr) throw rpcErr;

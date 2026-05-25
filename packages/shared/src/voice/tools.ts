@@ -93,11 +93,40 @@ const cancelOrder: ToolSchema = {
 const finalizeOrder: ToolSchema = {
   name: 'finalize_order',
   description:
-    'Finalize the order as pickup. Call when the customer is done adding items. Writes the order to the database, creates a payment link, and returns the text to read back to the customer for confirmation. Voice agent only takes pickup orders — delivery is not offered over the phone.',
+    'Finalize the order. Call when the customer is done adding items. Writes the order to the database, creates a payment link, and returns the text to read back to the customer for confirmation. For delivery orders pass the collected dropoff address as `delivery_address`; for pickup or dine-in orders omit it.',
   parameters: {
     type: 'object',
     properties: {
       customer_name: { type: 'string', description: 'Name to put on the order.' },
+      fulfillment: {
+        type: 'string',
+        enum: ['pickup', 'dine_in', 'delivery'],
+        description:
+          "How the caller wants the order. Pass the value the caller chose earlier in the call (asked once near the start). Omit to inherit whatever was set on get_menu; defaults to 'pickup' if neither was set. When 'delivery' is passed you MUST also pass delivery_address with the four required address fields.",
+      },
+      delivery_address: {
+        type: 'object',
+        description:
+          "Dropoff address for delivery orders, collected verbally and confirmed via readback before finalize. REQUIRED when fulfillment is 'delivery'; omit otherwise. Coverage is not pre-checked during the call — the payment page surfaces an out-of-radius error if DoorDash can't deliver. The fee is calculated when the customer opens the payment link, not now.",
+        properties: {
+          line1: {
+            type: 'string',
+            description: "Street address with number, e.g. '300 W Peachtree St NE'.",
+          },
+          line2: {
+            type: 'string',
+            description: 'Optional apartment, suite, or unit identifier.',
+          },
+          city: { type: 'string', description: "City, e.g. 'Atlanta'." },
+          state: { type: 'string', description: "Two-letter state code, e.g. 'GA'." },
+          postal_code: { type: 'string', description: "ZIP code, e.g. '30308'." },
+          instructions: {
+            type: 'string',
+            description: "Optional dropoff instructions, e.g. 'leave at the door, code 4242'.",
+          },
+        },
+        required: ['line1', 'city', 'state', 'postal_code'],
+      },
       sms_phone: {
         type: 'string',
         description:
