@@ -157,13 +157,15 @@ Tracked here so a future agent can pick up without re-discovering. All are pre-l
         'Used by pg_cron to invoke Edge Functions'
       );
       select vault.create_secret(
-        '<legacy-service-role-JWT-from-Dashboard-Settings-API>',
+        '<current-service_role-key-from-Dashboard-Settings-API>',
         'service_role_key',
-        'Used by pg_cron to authenticate Edge Function calls'
+        'pg_cron → Edge Function auth — must match runtime SUPABASE_SERVICE_ROLE_KEY'
       );
       ```
 
-      Use the **legacy** `service_role` JWT (Dashboard → Settings → API → "Legacy anon, service_role API keys" tab). The new `sb_secret_*` format does NOT match what Supabase injects into the Edge Function runtime as `SUPABASE_SERVICE_ROLE_KEY`.
+      **Use the `sb_secret_*` key from the "Publishable and secret API keys" tab, NOT the legacy JWT from the "Legacy anon, service_role API keys" tab.** Verified live 2026-05-25 on both prod and staging: Supabase Cloud injects the `sb_secret_*` value into the Edge Function runtime as `SUPABASE_SERVICE_ROLE_KEY`, regardless of whether the legacy JWT tab is still enabled. Storing the legacy `eyJ...` JWT in Vault produces 401 on every cron tick because the function's constant-time `Bearer ${SUPABASE_SERVICE_ROLE_KEY}` comparison fails. (Earlier versions of this note said the opposite, based on Supabase's older runtime injection behavior — the platform changed under us; the corrected guidance is in effect.)
+
+      If the cron is 401ing in either env, the diagnostic is: copy the `sb_secret_*` from Settings → API and run `select vault.update_secret((select id from vault.secrets where name = 'service_role_key'), '<paste-sb_secret_value>');` Wait ~60s and re-check `select status_code from net._http_response order by created desc limit 5;` — should flip to 200s.
    3. Re-apply the migrations (`migrate.yml` workflow) so the `cron.schedule(...)` blocks register against the now-present `cron` schema. Both migrations currently use `current_setting('app.*', true)` references — these are inert when Vault is the active path; the live cron jobs in cloud should be re-scheduled with `(select decrypted_secret from vault.decrypted_secrets where name = '...')` references via SQL Editor as a one-time fix. Long-term TODO: bake the Vault reference pattern into the migrations themselves so source-of-truth matches cloud state.
    4. Verify with `select status_code from net._http_response order by created desc limit 3;` — expect 200s within ~60s for `dispatch_reservation_reminders` (every minute) once a cron tick lands.
 
@@ -171,7 +173,7 @@ Tracked here so a future agent can pick up without re-discovering. All are pre-l
 
 5. **Deploy workflow doesn't push migrations to cloud.** `.github/workflows/deploy.yml` ships admin + kitchen + Edge Functions but does NOT run `pnpm supabase db push --linked`. M10 (PR #14) merged with migration `0012_m10_knowledge_rpcs.sql` and the new Edge Function code went live, but the `knowledge_replace_chunks` and `knowledge_lookup` RPCs never landed in cloud — discovered when `knowledge_reindex` returned a generic 500 (OpenAI embed succeeded; the RPC call hit "function does not exist").
 
-  **Latest status (May 8, 2026):** The same drift pattern hit M11 migration `0015_m11_suis_menu_backfill.sql` in staging (feature code deployed, DB change missing). Staging was fixed by running `.github/workflows/migrate.yml` with `environment=staging`; remote migration list now shows `0015` applied. **Production migration `0015` is still pending** — run `.github/workflows/migrate.yml` with `environment=production` before expecting the Sui's Sushi menu backfill in prod.
+  **Latest status (May 25, 2026):** Both envs are caught up to migration `0036_carrier_deliveries.sql`. Confirmed live by `select version, name from supabase_migrations.schema_migrations order by version desc limit 5` against prod (returned 0036/0035/0034/0033/0032). Earlier drift on `0015_m11_suis_menu_backfill.sql` (called out in the May 8 version of this note) was resolved by running `.github/workflows/migrate.yml` with `environment=production` at some point between then and now. The drift-detection ritual still applies: any PR that adds a migration file requires an explicit `migrate.yml` run for both envs before code deploy, since `deploy.yml` does NOT auto-apply schema changes.
 
   For any PR that adds a file under `supabase/migrations/`, run `.github/workflows/migrate.yml` explicitly (staging first, prod second) and verify with `pnpm supabase migration list --linked` that local/remote are aligned.
 
