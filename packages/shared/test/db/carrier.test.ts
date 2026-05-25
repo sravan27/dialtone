@@ -1313,3 +1313,155 @@ describe('admin_cancel_order with active carrier delivery', () => {
     expect(json.carrier_cancel?.mode).toBe('noop');
   });
 });
+
+// =====================================================================
+// admin_retry_carrier_dispatch — #329
+//
+// Recovery endpoint for paid delivery orders where the post-charge
+// carrier accept never landed. Three helper branches exercised:
+//   1. No carrier_deliveries row → builds quote, accepts (mode=mock).
+//   2. Row at status='quote' → accepts existing quote (mode=mock).
+//   3. Row at any post-quote state → returns mode=no_op, no DoorDash call.
+// =====================================================================
+
+describe('admin_retry_carrier_dispatch', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  it('case 1: no carrier_deliveries row → builds quote + accepts (mock)', async () => {
+    const orderId = await seedDeliveryOrder();
+    createdOrderIds.push(orderId);
+    // seedDeliveryOrder leaves status='paid' already.
+
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{
+      status: string;
+      mode: string;
+      delivery: CarrierDeliveryRow;
+    }>('admin_retry_carrier_dispatch', { order_id: orderId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.mode).toBe('mock');
+    expect(json.delivery.status).toBe('accepted');
+    expect(json.delivery.actual_fee_cents).toBe(599);
+    expect(json.delivery.external_delivery_id).toContain('_retry_');
+
+    // Exactly one carrier_deliveries row exists for the order.
+    const { count } = await serviceClient
+      .from('carrier_deliveries')
+      .select('id', { count: 'exact', head: true })
+      .eq('order_id', orderId);
+    expect(count).toBe(1);
+  });
+
+  it('case 2: existing quote row → accepts the existing quote (mock)', async () => {
+    const orderId = await seedDeliveryOrder();
+    createdOrderIds.push(orderId);
+
+    // Pre-seed a 'quote' row — mirrors the state after a page-load
+    // quote succeeded but the post-charge accept failed.
+    const existingExternalId = `dd-quote-${Date.now()}`;
+    await serviceClient.from('carrier_deliveries').insert({
+      order_id: orderId,
+      provider: 'doordash',
+      external_delivery_id: existingExternalId,
+      status: 'quote',
+      actual_fee_cents: 599,
+      marked_up_fee_cents: 659,
+      tip_cents: 0,
+      currency: 'usd',
+    });
+
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{
+      status: string;
+      mode: string;
+      delivery: CarrierDeliveryRow;
+    }>('admin_retry_carrier_dispatch', { order_id: orderId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.mode).toBe('mock');
+    expect(json.delivery.status).toBe('accepted');
+    // Persisted external_delivery_id is reused (no new id minted).
+    expect(json.delivery.external_delivery_id).toBe(existingExternalId);
+
+    const { count } = await serviceClient
+      .from('carrier_deliveries')
+      .select('id', { count: 'exact', head: true })
+      .eq('order_id', orderId);
+    expect(count).toBe(1);
+  });
+
+  it('case 3: row already past quote → returns mode=no_op without re-calling DoorDash', async () => {
+    const orderId = await seedDeliveryOrder();
+    createdOrderIds.push(orderId);
+
+    // Pre-seed an 'accepted' row — the previous accept succeeded after
+    // all, or a webhook reconciled state. Retry must be a no-op.
+    const existingExternalId = `dd-accepted-${Date.now()}`;
+    await serviceClient.from('carrier_deliveries').insert({
+      order_id: orderId,
+      provider: 'doordash',
+      external_delivery_id: existingExternalId,
+      status: 'accepted',
+      actual_fee_cents: 599,
+      marked_up_fee_cents: 659,
+      tip_cents: 200,
+      currency: 'usd',
+    });
+
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{
+      status: string;
+      mode: string;
+      delivery: CarrierDeliveryRow;
+    }>('admin_retry_carrier_dispatch', { order_id: orderId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.mode).toBe('no_op');
+    expect(json.delivery.external_delivery_id).toBe(existingExternalId);
+    expect(json.delivery.status).toBe('accepted');
+  });
+
+  it('rejects unauthenticated callers with 401', async () => {
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_retry_carrier_dispatch',
+      { order_id: '00000000-0000-0000-0000-000000000000' },
+    );
+    expect(status).toBe(401);
+    expect(json.status).toBe('unauthorized');
+  });
+
+  it('returns 404 when order_id does not exist', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string; error?: string }>(
+      'admin_retry_carrier_dispatch',
+      { order_id: crypto.randomUUID() },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+    expect(json.error).toBe('order_not_found');
+  });
+
+  it('returns 403 when caller is staff of a different restaurant', async () => {
+    const orderId = await seedDeliveryOrder({ restaurant_id: SUIS_SUSHI_ID });
+    createdOrderIds.push(orderId);
+    const accessToken = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_retry_carrier_dispatch',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+  });
+});

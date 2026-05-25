@@ -227,6 +227,15 @@ export function OrdersPage() {
     return () => { void supabase.removeChannel(channel); };
   }, [restaurantId, tz, today]);
 
+  const refreshCarrierDelivery = useCallback(async (orderId: string) => {
+    const { data } = await supabase
+      .from('carrier_deliveries')
+      .select('provider, status, dasher_name, dasher_phone, pickup_eta, dropoff_eta, tracking_url, actual_fee_cents, marked_up_fee_cents')
+      .eq('order_id', orderId)
+      .maybeSingle();
+    setCarrierDelivery((data as CarrierDelivery | null) ?? null);
+  }, []);
+
   // Load items + modifiers when an order is selected.
   useEffect(() => {
     if (!selected) {
@@ -244,16 +253,11 @@ export function OrdersPage() {
     // panel quiet for pickup/dine_in. RLS policy on carrier_deliveries
     // scopes to active staff of the order's restaurant.
     if (selected.fulfillment === 'delivery') {
-      supabase
-        .from('carrier_deliveries')
-        .select('provider, status, dasher_name, dasher_phone, pickup_eta, dropoff_eta, tracking_url, actual_fee_cents, marked_up_fee_cents')
-        .eq('order_id', selected.id)
-        .maybeSingle()
-        .then(({ data }) => setCarrierDelivery((data as CarrierDelivery | null) ?? null));
+      void refreshCarrierDelivery(selected.id);
     } else {
       setCarrierDelivery(null);
     }
-  }, [selected]);
+  }, [selected, refreshCarrierDelivery]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: orders.length };
@@ -366,6 +370,45 @@ export function OrdersPage() {
     } catch (e) {
       console.error('[orders] resend payment link failed', e);
       return { ok: false, message: 'Resend failed — network or server error.' };
+    }
+  };
+
+  // #329 — recover from post-charge carrier accept failures. Stuck shape:
+  // order.status='paid' + fulfillment='delivery' + (no carrier_deliveries
+  // row OR carrier_deliveries.status='quote'). Hits the admin retry
+  // function which builds a fresh quote (if needed) and re-runs accept.
+  const handleRetryCarrierDispatch = async (order: Order): Promise<ActionResult> => {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) {
+      return { ok: false, message: 'Not signed in. Please sign in again.' };
+    }
+    try {
+      const res = await fetch(`${FUNCTIONS_URL}/admin_retry_carrier_dispatch`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ order_id: order.id }),
+      });
+      const json = (await res.json()) as {
+        status: string;
+        message?: string;
+        mode?: 'live' | 'mock' | 'replay' | 'no_op';
+      };
+      if (res.ok && json.status === 'ok') {
+        await refreshCarrierDelivery(order.id);
+        const msg =
+          json.mode === 'no_op'
+            ? 'Delivery is already past the quote stage — no retry needed.'
+            : 'DoorDash delivery accepted.';
+        return { ok: true, message: msg };
+      }
+      return { ok: false, message: json.message ?? `Retry failed (${res.status}).` };
+    } catch (e) {
+      console.error('[orders] retry carrier dispatch failed', e);
+      return { ok: false, message: 'Retry failed — network or server error.' };
     }
   };
 
@@ -563,6 +606,7 @@ export function OrdersPage() {
           onCancel={handleCancel}
           onResendPaymentLink={handleResendPaymentLink}
           onResendSms={handleResendSms}
+          onRetryCarrierDispatch={handleRetryCarrierDispatch}
         />
       </aside>
     </div>
@@ -577,6 +621,7 @@ interface OrderDetailPanelProps {
   onCancel: (order: Order) => Promise<ActionResult>;
   onResendPaymentLink: (order: Order) => Promise<ActionResult>;
   onResendSms: (order: Order) => Promise<ActionResult>;
+  onRetryCarrierDispatch: (order: Order) => Promise<ActionResult>;
 }
 
 function OrderDetailPanel({
@@ -587,6 +632,7 @@ function OrderDetailPanel({
   onCancel,
   onResendPaymentLink,
   onResendSms,
+  onRetryCarrierDispatch,
 }: OrderDetailPanelProps) {
   const [copied, setCopied] = useState(false);
   const [shortCodeCopied, setShortCodeCopied] = useState(false);
@@ -670,6 +716,17 @@ function OrderDetailPanel({
 
   const isPending = order.status === 'pending_payment';
   const showCancel = canCancel && CANCELLABLE_STATUSES.includes(order.status);
+
+  // #329 — stuck-state detection. After Stripe webhook flips the order to
+  // 'paid', stripe_webhook calls acceptCarrierDelivery; if that throws,
+  // the order stays at paid + delivery with either no carrier_deliveries
+  // row (page-load quote never ran) or status='quote' (accept failed).
+  // Either shape means the customer paid but DoorDash never confirmed —
+  // surface a Retry banner so staff can recover without a manual SQL fix.
+  const carrierDispatchStuck =
+    order.status === 'paid' &&
+    order.fulfillment === 'delivery' &&
+    (carrierDelivery === null || carrierDelivery.status === 'quote');
 
   return (
     <div className="overflow-hidden rounded-xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
@@ -805,9 +862,21 @@ function OrderDetailPanel({
         </div>
       </div>
 
+      {/* #329 — stuck-state banner for paid delivery orders where the
+          post-charge carrier accept never landed. Replaces the carrier
+          section (which would otherwise be empty / stuck at 'Quoted'). */}
+      {carrierDispatchStuck && (
+        <CarrierDispatchStuckBanner
+          order={order}
+          busy={busy}
+          onRetry={() => runAction(onRetryCarrierDispatch)}
+        />
+      )}
+
       {/* Carrier delivery (DoorDash). Only rendered when a
-          carrier_deliveries row exists for this order. */}
-      {carrierDelivery && (
+          carrier_deliveries row exists for this order, and we're not
+          in the stuck-state above (the banner replaces it). */}
+      {carrierDelivery && !carrierDispatchStuck && (
         <div className="border-t border-stone-200 px-5 py-4 dark:border-stone-800">
           <div className="mb-2 flex items-center justify-between">
             <div className="text-[10px] font-medium uppercase tracking-wider text-stone-500">
@@ -1009,6 +1078,54 @@ function OrderDetailPanel({
             Cancel order
           </button>
         )}
+      </div>
+    </div>
+  );
+}
+
+function CarrierDispatchStuckBanner({
+  order,
+  busy,
+  onRetry,
+}: {
+  order: Order;
+  busy: boolean;
+  onRetry: () => void | Promise<void>;
+}) {
+  const orderTag = `#${String(order.order_number).padStart(3, '0')}`;
+  return (
+    <div
+      role="alert"
+      className="border-t border-amber-200 bg-amber-50 px-5 py-4 dark:border-amber-900/50 dark:bg-amber-950/30"
+    >
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium text-amber-900 dark:text-amber-100">
+            DoorDash dispatch needs retry
+          </div>
+          <p className="mt-1 text-xs text-amber-800 dark:text-amber-200/90">
+            Order {orderTag} was paid, but DoorDash never confirmed the
+            delivery. The kitchen will still see this order; tap Retry to
+            ask DoorDash again. Safe to retry — duplicate dispatches are
+            prevented server-side.
+          </p>
+          <div className="mt-3">
+            <button
+              onClick={() => void onRetry()}
+              disabled={busy}
+              className="inline-flex min-h-9 items-center rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-amber-700 dark:hover:bg-amber-600"
+            >
+              Retry DoorDash dispatch
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

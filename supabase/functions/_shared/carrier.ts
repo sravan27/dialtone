@@ -3,15 +3,21 @@
  *
  * `acceptCarrierDelivery` is the single source of truth for converting
  * a `carrier_deliveries` row from status 'quote' to 'accepted'. It's
- * called from two places:
+ * called from three places:
  *
  *   - `carrier_accept_quote` Edge Function — admin-driven dispatch
- *     (e.g. operator clicks "Dispatch DoorDash" on the manual order
- *     page in PR B.2).
- *   - `create_payment_session` — customer-driven flow on /p/<short_code>
- *     when the customer clicks "Continue to Pay" after picking tips.
- *     Tip is locked into the DoorDash accept call here per the Phase 0
- *     amendment ("tip on receipt page before pay, single Stripe charge").
+ *     (operator clicks "Dispatch DoorDash" on the manual order page).
+ *   - `stripe_webhook` — customer-driven flow, fires from the
+ *     `checkout.session.completed` handler AFTER Stripe confirms the
+ *     charge. The accept call commits DoorDash to a Dasher (~$5
+ *     cancellation fee if the order is later cancelled), so it must
+ *     run post-charge — otherwise an abandoned Stripe Checkout would
+ *     leave the restaurant owing DoorDash with no offsetting customer
+ *     payment. `create_payment_session` deliberately does NOT call this
+ *     (was inverted in #326, was the wrong shape in original PR B.1).
+ *   - `retryCarrierDispatch` (via `admin_retry_carrier_dispatch`) —
+ *     admin recovery path when the webhook-driven accept above failed
+ *     to land.
  *
  * Idempotency contract:
  *   - If no carrier_deliveries row exists: INSERTs at status='accepted'.
@@ -423,4 +429,132 @@ function readDoorDashCredentials(): DoorDashCredentials | undefined {
 
 function markupCents(actualCents: number, markupBps: number): number {
   return Math.round((actualCents * (10000 + markupBps)) / 10000);
+}
+
+// =====================================================================
+// retryCarrierDispatch (#329) — admin-driven recovery for stuck paid
+// delivery orders where carrier_accept never succeeded post-charge.
+// =====================================================================
+
+export type RetryCarrierDispatchMode = 'live' | 'mock' | 'replay' | 'no_op';
+
+export interface RetryCarrierDispatchOutcome {
+  mode: RetryCarrierDispatchMode;
+  delivery: Database['public']['Tables']['carrier_deliveries']['Row'];
+}
+
+/**
+ * Recover from a stuck-state paid delivery order — the inverted accept
+ * flow (#326) fires acceptCarrierDelivery from stripe_webhook. When
+ * that fails (carrier_accept threw, the webhook rolled back, or the
+ * quote expired in the customer-took-forever-to-pay edge case beyond
+ * the single retry built into acceptCarrierDelivery), the order is
+ * paid but no Dasher is dispatched. Admin retry handles three cases:
+ *
+ *   1. No carrier_deliveries row exists at all (rare — means the
+ *      page-load quote on /p/<short_code> didn't run or failed
+ *      silently). Builds a fresh quote then accepts.
+ *   2. Row exists at status='quote' (most common stuck state — accept
+ *      didn't fire or failed post-charge). Just calls acceptCarrierDelivery,
+ *      which transparently re-quotes if the original is expired.
+ *   3. Row exists at any post-quote state (already accepted, in-flight,
+ *      terminal). Returns mode='no_op' — nothing to retry.
+ *
+ * Throws on:
+ *   - Order not found, or not in status='paid', or not fulfillment='delivery'.
+ *     These are bad inputs from the caller, not retry-recoverable.
+ *   - DoorDash hard failures from acceptCarrierDelivery (non-expiry 4xx).
+ *
+ * Auth + tenant scoping is the Edge Function's responsibility — this
+ * helper assumes the caller has already verified the operator is
+ * authorized to act on the order.
+ */
+export async function retryCarrierDispatch(
+  service: SupabaseClient<Database>,
+  order_id: string,
+): Promise<RetryCarrierDispatchOutcome> {
+  const { data: order, error: orderErr } = await service
+    .from('orders')
+    .select(
+      'id, restaurant_id, status, fulfillment, carrier_tip_cents, restaurants!inner(carrier_markup_bps)',
+    )
+    .eq('id', order_id)
+    .maybeSingle();
+  if (orderErr) throw orderErr;
+  if (!order) throw new Error(`order ${order_id} not found`);
+  if (order.status !== 'paid') {
+    throw new Error(
+      `order ${order_id} status is '${order.status}', not 'paid' — cannot retry dispatch`,
+    );
+  }
+  if (order.fulfillment !== 'delivery') {
+    throw new Error(
+      `order ${order_id} fulfillment is '${order.fulfillment}', not 'delivery'`,
+    );
+  }
+
+  const markup_bps = order.restaurants.carrier_markup_bps;
+
+  // Look up existing carrier_deliveries row to decide which branch we're in.
+  const { data: existing, error: existingErr } = await service
+    .from('carrier_deliveries')
+    .select('*')
+    .eq('order_id', order_id)
+    .eq('provider', 'doordash')
+    .maybeSingle();
+  if (existingErr) throw existingErr;
+
+  // Case 3: row exists at any post-quote state. Nothing to retry.
+  if (existing && existing.status !== 'quote') {
+    return { mode: 'no_op', delivery: existing };
+  }
+
+  let externalDeliveryId: string;
+  if (existing) {
+    // Case 2: reuse the persisted external_delivery_id.
+    externalDeliveryId = existing.external_delivery_id;
+  } else {
+    // Case 1: no row exists — build a fresh quote first so DoorDash
+    // has a quote on file to accept against. Identical shape to what
+    // carrier_quote_for_order does on /p/<short_code> page load.
+    externalDeliveryId = `${order_id}_retry_${Date.now()}`;
+    const quoteInput = await buildQuoteInputForOrder(
+      service,
+      order_id,
+      externalDeliveryId,
+    );
+    const carrier = makeCarrierClient();
+    const quoteOutcome = await carrier.quote(quoteInput);
+    const actualFee = quoteOutcome.quote.fee_cents;
+    const markedUpFee = markupCents(actualFee, markup_bps);
+
+    const { error: insertErr } = await service
+      .from('carrier_deliveries')
+      .insert({
+        order_id,
+        provider: 'doordash',
+        external_delivery_id: externalDeliveryId,
+        status: 'quote',
+        actual_fee_cents: actualFee,
+        marked_up_fee_cents: markedUpFee,
+        tip_cents: 0,
+        currency: quoteOutcome.quote.currency,
+        pickup_eta: quoteOutcome.quote.pickup_time_estimated,
+        dropoff_eta: quoteOutcome.quote.dropoff_time_estimated,
+        raw_payload: quoteOutcome.quote as unknown as Database['public']['Tables']['carrier_deliveries']['Insert']['raw_payload'],
+      });
+    if (insertErr) throw insertErr;
+  }
+
+  // Both case 1 + case 2 land here — accept against the persisted id.
+  // acceptCarrierDelivery handles the UPDATE-existing-quote-row path
+  // AND the quote-expiry retry (mints a fresh id internally if needed).
+  const outcome = await acceptCarrierDelivery(service, {
+    order_id,
+    external_delivery_id: externalDeliveryId,
+    tip_cents: order.carrier_tip_cents ?? 0,
+    markup_bps,
+  });
+
+  return { mode: outcome.mode, delivery: outcome.delivery };
 }
