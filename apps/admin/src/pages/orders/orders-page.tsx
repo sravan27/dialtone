@@ -686,10 +686,11 @@ function OrderDetailPanel({
           </div>
           <button
             onClick={copyOrderId}
-            className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-stone-500 transition-colors hover:text-stone-800 dark:text-stone-600 dark:hover:text-stone-400"
+            className="mt-1 inline-flex items-center gap-1 text-[11px] text-stone-500 transition-colors hover:text-stone-800 dark:text-stone-600 dark:hover:text-stone-400"
             title={`Copy full ID: ${order.id}`}
           >
-            <span>{order.id.slice(0, 8)}…</span>
+            <span className="font-sans">ID:</span>
+            <span className="font-mono">{order.id.slice(0, 8)}…</span>
             {copied ? (
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-600 dark:text-emerald-400">
                 <polyline points="20 6 9 17 4 12" />
@@ -708,10 +709,11 @@ function OrderDetailPanel({
           {isPending && order.payment_short_code && (
             <button
               onClick={copyShortCodeUrl}
-              className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-stone-500 transition-colors hover:text-stone-800 dark:text-stone-600 dark:hover:text-stone-400"
+              className="mt-1 inline-flex items-center gap-1 text-[11px] text-stone-500 transition-colors hover:text-stone-800 dark:text-stone-600 dark:hover:text-stone-400"
               title={`Copy payment link: ${window.location.origin}/p/${order.payment_short_code}`}
             >
-              <span>/p/{order.payment_short_code}</span>
+              <span className="font-sans">Link:</span>
+              <span className="font-mono">/p/{order.payment_short_code}</span>
               {shortCodeCopied ? (
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-600 dark:text-emerald-400">
                   <polyline points="20 6 9 17 4 12" />
