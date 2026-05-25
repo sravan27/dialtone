@@ -19,8 +19,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import {
   LOCAL_SERVICE_ROLE_KEY,
+  RIVAL_RAMEN_ID,
   SUIS_SUSHI_ID,
   SUIS_SUSHI_LOCATION_ID,
+  anonClient,
   serviceClient,
 } from './helpers';
 
@@ -715,5 +717,240 @@ describe('dispatch_reservation_reminders', () => {
       .single();
     expect(after?.status).toBe('confirmed');
     expect(after?.reminded_at).toBeNull();
+  });
+});
+
+// =====================================================================
+// admin_create_manual_reservation — #344
+//
+// Admin-side parallel to vapi_create_reservation. Same lock + availability
+// semantics; takes explicit context params instead of pulling from a
+// voice_calls row. Auth-first (JWT staff scope) like admin_create_manual_order.
+// =====================================================================
+
+async function adminAccessTokenFor(email: string): Promise<string> {
+  const { data, error } = await anonClient.auth.signInWithPassword({
+    email,
+    password: 'DevPassword1!',
+  });
+  if (error || !data.session) {
+    throw new Error(`adminAccessTokenFor(${email}) failed: ${error?.message ?? 'no session'}`);
+  }
+  return data.session.access_token;
+}
+
+describe('admin_create_manual_reservation', () => {
+  const createdPhones: string[] = [];
+
+  afterEach(async () => {
+    if (createdPhones.length > 0) {
+      await serviceClient
+        .from('reservations')
+        .delete()
+        .in('customer_phone', createdPhones);
+      createdPhones.length = 0;
+    }
+  });
+
+  it('creates a confirmed reservation and dispatches confirmation SMS by default', async () => {
+    const token = await adminAccessTokenFor('staff@suissushi.test');
+    const phone = uniquePhone();
+    createdPhones.push(phone);
+    const slot = localDateTimeFromNow(6);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id: string;
+      requested_for_display: string;
+      sms_dispatched: boolean;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Manual Caller',
+        customer_phone: phone,
+      },
+      { authorization: `Bearer ${token}` },
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.reservation_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(json.sms_dispatched).toBe(true);
+
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .select('status, customer_phone, customer_name, party_size, vapi_call_id, duration_minutes')
+      .eq('id', json.reservation_id)
+      .single();
+    expect(row?.status).toBe('confirmed');
+    expect(row?.customer_phone).toBe(phone);
+    expect(row?.customer_name).toBe('Manual Caller');
+    expect(row?.party_size).toBe(2);
+    // No voice call ID — this is the admin-source distinguishing field.
+    expect(row?.vapi_call_id).toBeNull();
+    expect(row?.duration_minutes).toBe(90);
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, to_number, body')
+      .eq('to_number', phone)
+      .eq('purpose', 'reservation_confirmation')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+    expect(sms?.body).toContain('reservation confirmed');
+  });
+
+  it('skips the confirmation SMS when skip_sms=true', async () => {
+    const token = await adminAccessTokenFor('staff@suissushi.test');
+    const phone = uniquePhone();
+    createdPhones.push(phone);
+    const slot = localDateTimeFromNow(7);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id: string;
+      sms_dispatched: boolean;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'No-SMS Caller',
+        customer_phone: phone,
+        skip_sms: true,
+      },
+      { authorization: `Bearer ${token}` },
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.sms_dispatched).toBe(false);
+
+    // No reservation_confirmation row for this phone.
+    const { count } = await serviceClient
+      .from('sms_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('to_number', phone)
+      .eq('purpose', 'reservation_confirmation');
+    expect(count).toBe(0);
+  });
+
+  it('rejects unauthenticated callers with 401', async () => {
+    const slot = localDateTimeFromNow(8);
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Unauth',
+        customer_phone: uniquePhone(),
+      },
+    );
+    expect(status).toBe(401);
+    expect(json.status).toBe('unauthorized');
+  });
+
+  it('returns 403 when caller is staff of a different restaurant', async () => {
+    const token = await adminAccessTokenFor('owner@rivalramen.test');
+    const slot = localDateTimeFromNow(9);
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Cross-Tenant Attempt',
+        customer_phone: uniquePhone(),
+      },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+  });
+
+  it('returns 404 when location_id does not belong to the target restaurant', async () => {
+    // Rival Ramen owner uses their own restaurant_id but Sui's location_id.
+    // Staff check passes (owner@rivalramen IS Rival staff) but the location
+    // lookup filters on (id=Sui-loc, restaurant_id=Rival) and returns nothing.
+    const token = await adminAccessTokenFor('owner@rivalramen.test');
+    const slot = localDateTimeFromNow(10);
+    const { status, json } = await callFn<{ status: string; error?: string }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: RIVAL_RAMEN_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Wrong Location',
+        customer_phone: uniquePhone(),
+      },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+    expect(json.error).toBe('location_not_found');
+  });
+
+  it('returns 409 slot_unavailable when the slot is taken', async () => {
+    // Mirrors the voice-path conflict test: squeeze tables to one, occupy it,
+    // then try to book the same slot via admin path.
+    const { data: tablesAll } = await serviceClient
+      .from('dining_tables')
+      .select('id, capacity, tags, is_active')
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+    const keep = tablesAll!.find((t) => t.capacity >= 2 && t.is_active && t.tags.length === 0)!;
+    const others = tablesAll!.filter((t) => t.id !== keep.id);
+    const occupierPhone = uniquePhone();
+    createdPhones.push(occupierPhone);
+    const slot = localDateTimeFromNow(11);
+
+    try {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: false })
+        .in('id', others.map((t) => t.id));
+
+      await serviceClient.from('reservations').insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        customer_phone: occupierPhone,
+        customer_name: 'Squatter',
+        party_size: 2,
+        requested_for: slot.iso,
+        duration_minutes: 90,
+        status: 'confirmed',
+      });
+
+      const token = await adminAccessTokenFor('staff@suissushi.test');
+      const { status, json } = await callFn<{ status: string; error?: string }>(
+        'admin_create_manual_reservation',
+        {
+          restaurant_id: SUIS_SUSHI_ID,
+          location_id: SUIS_SUSHI_LOCATION_ID,
+          requested_for: slot.iso,
+          party_size: 2,
+          customer_name: 'Late Caller',
+          customer_phone: uniquePhone(),
+        },
+        { authorization: `Bearer ${token}` },
+      );
+      expect(status).toBe(409);
+      expect(json.error).toBe('slot_unavailable');
+    } finally {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: true })
+        .in('id', others.map((t) => t.id));
+    }
   });
 });

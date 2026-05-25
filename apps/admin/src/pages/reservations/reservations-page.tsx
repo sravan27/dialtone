@@ -11,9 +11,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { Database } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
+import { canCreateReservations } from '../../lib/role';
 import { dayGroupLabel, formatTimeInTz } from '../../lib/format';
 import { Button } from '../../components/ui/button';
 import { Spinner } from '../../components/ui/spinner';
@@ -64,8 +66,9 @@ interface BoardError {
 }
 
 export function ReservationsPage() {
-  const { restaurant, location } = useAuth();
+  const { restaurant, location, staffRole } = useAuth();
   const tz = restaurant?.timezone ?? 'UTC';
+  const canBook = staffRole ? canCreateReservations(staffRole) : false;
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [tables, setTables] = useState<DiningTable[]>([]);
   const [loading, setLoading] = useState(true);
@@ -249,6 +252,19 @@ export function ReservationsPage() {
         {/* Toolbar */}
         <div className="flex flex-wrap items-center gap-3 border-b border-stone-200 dark:border-white/10 px-4 py-4 md:px-6">
           <h1 className="mr-auto text-xl font-semibold text-stone-900 dark:text-stone-100">Reservations</h1>
+          {canBook && (
+            <Link to="/reservations/new">
+              <Button size="sm">
+                <span className="mr-1.5 inline-flex">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <line x1="12" y1="5" x2="12" y2="19" />
+                    <line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>
+                </span>
+                Manual reservation
+              </Button>
+            </Link>
+          )}
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value as ReservationStatus | 'all')}

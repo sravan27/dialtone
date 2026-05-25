@@ -288,6 +288,46 @@ export const ManualOrderSchema = z.object({
 
 export type ManualOrderValues = z.infer<typeof ManualOrderSchema>;
 
+/**
+ * Manual reservation entry (#344). Mirrors ManualOrderSchema in
+ * structure — RHF + Zod, datetime-local input converted to ISO via
+ * `localDateTimeToRestaurantIso` at submit time. Phone normalized
+ * to E.164 inline (caller types "+1 (555) 555-1234" or similar);
+ * accept loose input here and rely on the regex check at the schema
+ * boundary.
+ */
+export const ManualReservationSchema = z.object({
+  customer_name: z.string().trim().min(1, 'Customer name is required').max(120),
+  customer_phone: z
+    .string()
+    .trim()
+    .regex(
+      /^\+\d{8,15}$/,
+      'Use E.164 format, e.g. +15555551234',
+    ),
+  /**
+   * Local datetime in the form's <input type="datetime-local"> shape
+   * (`YYYY-MM-DDTHH:MM`). Converted to ISO with restaurant tz offset
+   * at submit time via `localDateTimeToRestaurantIso`.
+   */
+  requested_for_local: z
+    .string()
+    .min(1, 'Date and time are required')
+    .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Invalid date/time'),
+  party_size: z
+    .number()
+    .int('Party size must be a whole number')
+    .min(1, 'Party size must be at least 1')
+    .max(50, 'Party size is too large — call us'),
+  seating_preference: z.string().trim().max(60).optional().or(z.literal('')),
+  special_requests: z.string().trim().max(500).optional().or(z.literal('')),
+  /** Skip the confirmation SMS — useful for walk-ins already confirmed in person.
+   *  Optional in the schema; the form sets a `false` default in defaultValues. */
+  skip_sms: z.boolean().optional(),
+});
+
+export type ManualReservationValues = z.infer<typeof ManualReservationSchema>;
+
 // ---------------------------------------------------------------------------
 // Reservations — settings forms
 // ---------------------------------------------------------------------------
