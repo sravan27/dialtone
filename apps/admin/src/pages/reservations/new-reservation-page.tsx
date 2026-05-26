@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -29,6 +29,44 @@ export function NewReservationPage() {
   const { restaurant, location } = useAuth();
   const navigate = useNavigate();
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // #348 — distinct seating preference tags pulled from the location's
+  // active dining_tables.tags. Populates the dropdown so staff can only
+  // pick values that actually match some table, avoiding the case-
+  // sensitive `'Booth' = ANY(tags)` foot-gun. Null = still loading;
+  // empty array = no tags configured → hide the field entirely.
+  const [seatingTags, setSeatingTags] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    if (!location) return;
+    let cancelled = false;
+    void (async () => {
+      const { data, error } = await supabase
+        .from('dining_tables')
+        .select('tags')
+        .eq('location_id', location.id)
+        .eq('is_active', true);
+      if (cancelled) return;
+      if (error || !data) {
+        // Fail-open to no tags — the form still works, the dropdown
+        // just collapses to "(none configured)".
+        setSeatingTags([]);
+        return;
+      }
+      // Flatten + de-dupe + sort. Tags are persisted lowercase per the
+      // tables-editor convention, so no case-folding needed here.
+      const all = new Set<string>();
+      for (const row of data) {
+        for (const t of row.tags ?? []) {
+          const trimmed = t.trim();
+          if (trimmed) all.add(trimmed);
+        }
+      }
+      setSeatingTags([...all].sort());
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [location]);
 
   const {
     register,
@@ -189,15 +227,28 @@ export function NewReservationPage() {
             <h2 className="text-xs font-medium uppercase tracking-wider text-stone-500">
               Optional
             </h2>
-            <div>
-              <Label htmlFor="seating_preference">Seating preference</Label>
-              <Input
-                id="seating_preference"
-                placeholder="patio, booth, bar…"
-                {...register('seating_preference')}
-              />
-              <FieldError message={errors.seating_preference?.message} />
-            </div>
+            {/* #348 — dropdown populated from distinct dining_tables.tags
+                so staff can only pick values that actually match a table.
+                Hidden entirely when no tags are configured at the location
+                (free-text would only confuse — no value would ever match). */}
+            {seatingTags !== null && seatingTags.length > 0 && (
+              <div>
+                <Label htmlFor="seating_preference">Seating preference</Label>
+                <select
+                  id="seating_preference"
+                  className="w-full rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-stone-950 px-3 py-2 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+                  {...register('seating_preference')}
+                >
+                  <option value="">Any</option>
+                  {seatingTags.map((tag) => (
+                    <option key={tag} value={tag}>
+                      {tag}
+                    </option>
+                  ))}
+                </select>
+                <FieldError message={errors.seating_preference?.message} />
+              </div>
+            )}
             <div>
               <Label htmlFor="special_requests">Special requests</Label>
               <Textarea
