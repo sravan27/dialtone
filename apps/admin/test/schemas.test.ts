@@ -8,6 +8,7 @@ import {
   OperatingHoursRowSchema,
   ManualOrderSchema,
   DiningTableSchema,
+  ManualReservationSchema,
   ReservationRulesSchema,
   KnowledgeSourceSchema,
   defaultDurationForCapacity,
@@ -689,6 +690,58 @@ describe('ManualOrderSchema', () => {
 // ---------------------------------------------------------------------------
 // DiningTableSchema
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ManualReservationSchema — phone normalization (#349)
+// ---------------------------------------------------------------------------
+describe('ManualReservationSchema.customer_phone (#349)', () => {
+  const baseValid = {
+    customer_name: 'Test',
+    requested_for_local: '2026-06-01T19:00',
+    party_size: 2,
+  };
+
+  it('normalizes 10 raw digits to a 10-digit string', () => {
+    const result = ManualReservationSchema.safeParse({
+      ...baseValid,
+      customer_phone: '9014689344',
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.customer_phone).toBe('9014689344');
+    }
+  });
+
+  it('strips formatting characters from the masked display', () => {
+    const result = ManualReservationSchema.safeParse({
+      ...baseValid,
+      customer_phone: '(901) 468-9344',
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.customer_phone).toBe('9014689344');
+    }
+  });
+
+  it('strips the leading "1" when 11 digits are passed', () => {
+    const result = ManualReservationSchema.safeParse({
+      ...baseValid,
+      customer_phone: '+19014689344',
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.customer_phone).toBe('9014689344');
+    }
+  });
+
+  it('rejects fewer than 10 digits', () => {
+    const result = ManualReservationSchema.safeParse({
+      ...baseValid,
+      customer_phone: '555-1234',
+    });
+    expect(result.success).toBe(false);
+  });
+});
+
 describe('DiningTableSchema', () => {
   it('accepts a valid table', () => {
     const result = DiningTableSchema.safeParse({

@@ -12,6 +12,7 @@ import {
 } from '../../lib/schemas';
 import { Button } from '../../components/ui/button';
 import { Input, Label, FieldError, Textarea } from '../../components/ui/input';
+import { PhoneInput } from '../../components/ui/phone-input';
 
 const FUNCTIONS_URL =
   (import.meta.env['VITE_SUPABASE_FUNCTIONS_URL'] as string | undefined) ??
@@ -70,6 +71,7 @@ export function NewReservationPage() {
 
   const {
     register,
+    setValue,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<ManualReservationValues>({
@@ -118,7 +120,8 @@ export function NewReservationPage() {
           requested_for,
           party_size: values.party_size,
           customer_name: values.customer_name,
-          customer_phone: values.customer_phone,
+          // #349 — schema stores 10 digits; backend wants E.164.
+          customer_phone: `+1${values.customer_phone}`,
           seating_preference: values.seating_preference?.trim()
             ? values.seating_preference.trim()
             : undefined,
@@ -184,12 +187,14 @@ export function NewReservationPage() {
               <FieldError message={errors.customer_name?.message} />
             </div>
             <div>
-              <Label htmlFor="customer_phone">Phone (E.164)</Label>
-              <Input
+              <Label htmlFor="customer_phone">Phone</Label>
+              {/* #349 — natural US display, form value stored as 10
+                  digits, submit handler prepends "+1" before backend. */}
+              <PhoneInput
                 id="customer_phone"
-                placeholder="+15555551234"
-                {...register('customer_phone')}
-                autoComplete="off"
+                onDigitsChange={(digits) =>
+                  setValue('customer_phone', digits, { shouldValidate: false })
+                }
               />
               <FieldError message={errors.customer_phone?.message} />
             </div>

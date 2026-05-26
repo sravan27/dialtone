@@ -298,13 +298,20 @@ export type ManualOrderValues = z.infer<typeof ManualOrderSchema>;
  */
 export const ManualReservationSchema = z.object({
   customer_name: z.string().trim().min(1, 'Customer name is required').max(120),
+  // #349 — Same transform pattern as ManualOrderSchema. Form value is
+  // the 10-digit national string ("9014689344"); the submit handler
+  // prepends "+1" before sending E.164 to the Edge Function. Schema
+  // strips non-digits and drops a leading "1" so programmatic callers
+  // passing E.164 or formatted strings still parse cleanly.
   customer_phone: z
     .string()
-    .trim()
-    .regex(
-      /^\+\d{8,15}$/,
-      'Use E.164 format, e.g. +15555551234',
-    ),
+    .transform((s) => {
+      const digits = s.replace(/\D/g, '');
+      return digits.length === 11 && digits.startsWith('1')
+        ? digits.slice(1)
+        : digits;
+    })
+    .refine((s) => /^\d{10}$/.test(s), 'Enter a 10-digit US phone number'),
   /**
    * Local datetime in the form's <input type="datetime-local"> shape
    * (`YYYY-MM-DDTHH:MM`). Converted to ISO with restaurant tz offset
