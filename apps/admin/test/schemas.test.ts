@@ -10,6 +10,7 @@ import {
   DiningTableSchema,
   ReservationRulesSchema,
   KnowledgeSourceSchema,
+  defaultDurationForCapacity,
 } from '../src/lib/schemas';
 
 // ---------------------------------------------------------------------------
@@ -691,21 +692,21 @@ describe('ManualOrderSchema', () => {
 describe('DiningTableSchema', () => {
   it('accepts a valid table', () => {
     const result = DiningTableSchema.safeParse({
-      label: 'Patio 7', capacity: 4, tags: ['patio'], is_active: true,
+      label: 'Patio 7', capacity: 4, duration_minutes: 90, tags: ['patio'], is_active: true,
     });
     expect(result.success).toBe(true);
   });
 
   it('rejects empty label', () => {
     const result = DiningTableSchema.safeParse({
-      label: '', capacity: 4, tags: [], is_active: true,
+      label: '', capacity: 4, duration_minutes: 90, tags: [], is_active: true,
     });
     expect(result.success).toBe(false);
   });
 
   it('rejects capacity below 1', () => {
     const result = DiningTableSchema.safeParse({
-      label: 'T', capacity: 0, tags: [], is_active: true,
+      label: 'T', capacity: 0, duration_minutes: 30, tags: [], is_active: true,
     });
     expect(result.success).toBe(false);
   });
@@ -713,9 +714,35 @@ describe('DiningTableSchema', () => {
   it('rejects more than 8 tags', () => {
     const tags = Array.from({ length: 9 }, (_, i) => `t${i}`);
     const result = DiningTableSchema.safeParse({
-      label: 'T', capacity: 2, tags, is_active: true,
+      label: 'T', capacity: 2, duration_minutes: 60, tags, is_active: true,
     });
     expect(result.success).toBe(false);
+  });
+
+  // #345 — per-table duration with a lower bound of 15 (mirrors the DB
+  // check constraint) and capacity-based default helper.
+  it('rejects duration below 15 minutes', () => {
+    const result = DiningTableSchema.safeParse({
+      label: 'T', capacity: 2, duration_minutes: 10, tags: [], is_active: true,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects duration above 480 minutes', () => {
+    const result = DiningTableSchema.safeParse({
+      label: 'T', capacity: 2, duration_minutes: 500, tags: [], is_active: true,
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it('defaultDurationForCapacity returns 30/60/90/120 for representative sizes', () => {
+    // Mirrors the SQL backfill in migration 0038.
+    expect(defaultDurationForCapacity(1)).toBe(30);
+    expect(defaultDurationForCapacity(2)).toBe(60);
+    expect(defaultDurationForCapacity(3)).toBe(90);
+    expect(defaultDurationForCapacity(4)).toBe(90);
+    expect(defaultDurationForCapacity(5)).toBe(120);
+    expect(defaultDurationForCapacity(10)).toBe(120);
   });
 });
 

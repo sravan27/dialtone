@@ -336,11 +336,37 @@ export type ManualReservationValues = z.infer<typeof ManualReservationSchema>;
 export const DiningTableSchema = z.object({
   label: z.string().min(1, 'Label is required').max(100),
   capacity: z.number().int().min(1, 'Capacity must be at least 1').max(20),
+  /**
+   * #345 — time slot length (minutes) a reservation holds this table.
+   * Defaults at row creation are derived from capacity by the admin
+   * form (1→30, 2→60, 3-4→90, 5+→120); fully editable per table so a
+   * fast-turn 4-top vs leisurely 4-top can coexist. Floor of 15 min
+   * mirrors the DB check constraint.
+   */
+  duration_minutes: z
+    .number()
+    .int('Duration must be a whole number')
+    .min(15, 'Duration must be at least 15 minutes')
+    .max(480, 'Duration must be 8 hours or less'),
   tags: z.array(z.string().min(1).max(40)).max(8),
   is_active: z.boolean(),
 });
 
 export type DiningTableValues = z.infer<typeof DiningTableSchema>;
+
+/**
+ * #345 — capacity-based default duration (minutes) for newly created
+ * tables. The admin form pre-fills `duration_minutes` from this and
+ * recomputes it as the operator adjusts capacity (only when they
+ * haven't manually overridden the duration). Mirrors the SQL backfill
+ * in migration 0038.
+ */
+export function defaultDurationForCapacity(capacity: number): number {
+  if (capacity <= 1) return 30;
+  if (capacity <= 2) return 60;
+  if (capacity <= 4) return 90;
+  return 120;
+}
 
 /**
  * Reservation rules form.

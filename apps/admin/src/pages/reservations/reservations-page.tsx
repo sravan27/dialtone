@@ -310,36 +310,46 @@ export function ReservationsPage() {
                   <div className="sticky top-0 z-10 bg-stone-50/95 dark:bg-stone-950/95 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-stone-500 md:px-6">
                     {g.label}
                   </div>
-                  {g.rows.map((r) => (
-                    <button
-                      key={r.id}
-                      onClick={() => setSelected(r)}
-                      className={`flex w-full items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-stone-100 dark:hover:bg-white/5 md:gap-4 md:px-6 ${
-                        selected?.id === r.id ? 'bg-white/5' : ''
-                      }`}
-                    >
-                      <span className="shrink-0 text-sm font-medium text-stone-900 dark:text-stone-100 md:w-20">
-                        {formatTimeInTz(r.requested_for, tz)}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-sm text-stone-800 dark:text-stone-200">
-                        {r.customer_name ?? r.customer_phone}
-                      </span>
-                      <span className="shrink-0 text-right text-sm text-stone-700 dark:text-stone-300 md:w-16">
-                        {r.party_size}
-                        <span className="hidden md:inline">
-                          {' '}
-                          <span className="text-xs text-stone-500">
-                            {r.party_size === 1 ? 'guest' : 'guests'}
+                  {g.rows.map((r) => {
+                    // #345 — surface the assigned table label inline so
+                    // operators can see "where" without opening the detail.
+                    const tableLabel = r.table_id
+                      ? tables.find((t) => t.id === r.table_id)?.label ?? null
+                      : null;
+                    return (
+                      <button
+                        key={r.id}
+                        onClick={() => setSelected(r)}
+                        className={`flex w-full items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-stone-100 dark:hover:bg-white/5 md:gap-4 md:px-6 ${
+                          selected?.id === r.id ? 'bg-white/5' : ''
+                        }`}
+                      >
+                        <span className="shrink-0 text-sm font-medium text-stone-900 dark:text-stone-100 md:w-20">
+                          {formatTimeInTz(r.requested_for, tz)}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-sm text-stone-800 dark:text-stone-200">
+                          {r.customer_name ?? r.customer_phone}
+                        </span>
+                        <span className="hidden shrink-0 text-right text-xs text-stone-500 dark:text-stone-400 md:block md:w-24">
+                          {tableLabel ?? '—'}
+                        </span>
+                        <span className="shrink-0 text-right text-sm text-stone-700 dark:text-stone-300 md:w-16">
+                          {r.party_size}
+                          <span className="hidden md:inline">
+                            {' '}
+                            <span className="text-xs text-stone-500">
+                              {r.party_size === 1 ? 'guest' : 'guests'}
+                            </span>
                           </span>
                         </span>
-                      </span>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${STATUS_TONE[r.status]}`}
-                      >
-                        {r.status.replace('_', ' ')}
-                      </span>
-                    </button>
-                  ))}
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${STATUS_TONE[r.status]}`}
+                        >
+                          {r.status.replace('_', ' ')}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               ))}
             </div>

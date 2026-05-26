@@ -280,6 +280,7 @@ export type Database = {
         Row: {
           capacity: number
           created_at: string
+          duration_minutes: number
           id: string
           is_active: boolean
           label: string
@@ -291,6 +292,7 @@ export type Database = {
         Insert: {
           capacity: number
           created_at?: string
+          duration_minutes?: number
           id?: string
           is_active?: boolean
           label: string
@@ -302,6 +304,7 @@ export type Database = {
         Update: {
           capacity?: number
           created_at?: string
+          duration_minutes?: number
           id?: string
           is_active?: boolean
           label?: string
@@ -1700,6 +1703,15 @@ export type Database = {
           p_tip_cents?: number
           p_total_cents: number
           p_vapi_call_id: string
+        }
+        Returns: string
+      }
+      find_available_table: {
+        Args: {
+          p_location_id: string
+          p_party_size: number
+          p_requested_for: string
+          p_seating_preference?: string
         }
         Returns: string
       }
