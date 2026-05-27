@@ -243,6 +243,22 @@ describe('renderPrompt — branching sections', () => {
     // the prompt notes it ("three seconds") for context but the LLM should
     // not reason about real-time silence durations.
     expect(rendered).toContain('Vapi runtime plays a single short filler');
+    // #356 — agent said "1 moment" (digit form) on a live call; the list
+    // had "one moment" only and the LLM rationalized the digit form as
+    // not banned. Explicit "1 moment" entry closes that loophole.
+    expect(rendered).toContain('"1 moment"');
+  });
+
+  it('forbids volunteering optional modifier groups (#356 regression)', () => {
+    const rendered = renderPrompt(baseContext());
+    // The bare rule must survive
+    expect(rendered).toContain('do NOT volunteer them');
+    // The concrete failure-mode negative example added in the #356 fix.
+    // Without this, step 2c was 2 lines and got drowned out by step 1's
+    // delivery branching added in #338 (rule-dilution memory).
+    expect(rendered).toContain('shrimp and grits');
+    expect(rendered).toContain('would you like extra butter or cheese?');
+    expect(rendered).toContain('that is WRONG');
   });
 
   it('mandates get_menu BEFORE any modifier ask (kids vs regular menu fix)', () => {
