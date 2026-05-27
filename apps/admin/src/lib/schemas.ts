@@ -288,6 +288,53 @@ export const ManualOrderSchema = z.object({
 
 export type ManualOrderValues = z.infer<typeof ManualOrderSchema>;
 
+/**
+ * Manual reservation entry (#344). Mirrors ManualOrderSchema in
+ * structure — RHF + Zod, datetime-local input converted to ISO via
+ * `localDateTimeToRestaurantIso` at submit time. Phone normalized
+ * to E.164 inline (caller types "+1 (555) 555-1234" or similar);
+ * accept loose input here and rely on the regex check at the schema
+ * boundary.
+ */
+export const ManualReservationSchema = z.object({
+  customer_name: z.string().trim().min(1, 'Customer name is required').max(120),
+  // #349 — Same transform pattern as ManualOrderSchema. Form value is
+  // the 10-digit national string ("9014689344"); the submit handler
+  // prepends "+1" before sending E.164 to the Edge Function. Schema
+  // strips non-digits and drops a leading "1" so programmatic callers
+  // passing E.164 or formatted strings still parse cleanly.
+  customer_phone: z
+    .string()
+    .transform((s) => {
+      const digits = s.replace(/\D/g, '');
+      return digits.length === 11 && digits.startsWith('1')
+        ? digits.slice(1)
+        : digits;
+    })
+    .refine((s) => /^\d{10}$/.test(s), 'Enter a 10-digit US phone number'),
+  /**
+   * Local datetime in the form's <input type="datetime-local"> shape
+   * (`YYYY-MM-DDTHH:MM`). Converted to ISO with restaurant tz offset
+   * at submit time via `localDateTimeToRestaurantIso`.
+   */
+  requested_for_local: z
+    .string()
+    .min(1, 'Date and time are required')
+    .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Invalid date/time'),
+  party_size: z
+    .number()
+    .int('Party size must be a whole number')
+    .min(1, 'Party size must be at least 1')
+    .max(50, 'Party size is too large — call us'),
+  seating_preference: z.string().trim().max(60).optional().or(z.literal('')),
+  special_requests: z.string().trim().max(500).optional().or(z.literal('')),
+  /** Skip the confirmation SMS — useful for walk-ins already confirmed in person.
+   *  Optional in the schema; the form sets a `false` default in defaultValues. */
+  skip_sms: z.boolean().optional(),
+});
+
+export type ManualReservationValues = z.infer<typeof ManualReservationSchema>;
+
 // ---------------------------------------------------------------------------
 // Reservations — settings forms
 // ---------------------------------------------------------------------------
@@ -296,11 +343,37 @@ export type ManualOrderValues = z.infer<typeof ManualOrderSchema>;
 export const DiningTableSchema = z.object({
   label: z.string().min(1, 'Label is required').max(100),
   capacity: z.number().int().min(1, 'Capacity must be at least 1').max(20),
+  /**
+   * #345 — time slot length (minutes) a reservation holds this table.
+   * Defaults at row creation are derived from capacity by the admin
+   * form (1→30, 2→60, 3-4→90, 5+→120); fully editable per table so a
+   * fast-turn 4-top vs leisurely 4-top can coexist. Floor of 15 min
+   * mirrors the DB check constraint.
+   */
+  duration_minutes: z
+    .number()
+    .int('Duration must be a whole number')
+    .min(15, 'Duration must be at least 15 minutes')
+    .max(480, 'Duration must be 8 hours or less'),
   tags: z.array(z.string().min(1).max(40)).max(8),
   is_active: z.boolean(),
 });
 
 export type DiningTableValues = z.infer<typeof DiningTableSchema>;
+
+/**
+ * #345 — capacity-based default duration (minutes) for newly created
+ * tables. The admin form pre-fills `duration_minutes` from this and
+ * recomputes it as the operator adjusts capacity (only when they
+ * haven't manually overridden the duration). Mirrors the SQL backfill
+ * in migration 0038.
+ */
+export function defaultDurationForCapacity(capacity: number): number {
+  if (capacity <= 1) return 30;
+  if (capacity <= 2) return 60;
+  if (capacity <= 4) return 90;
+  return 120;
+}
 
 /**
  * Reservation rules form.

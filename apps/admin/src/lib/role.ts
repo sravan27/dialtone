@@ -34,6 +34,15 @@ export function canCreateOrders(role: StaffRole): boolean {
 }
 
 /**
+ * Returns true if the role may create manual reservations (#344).
+ * Mirrors canCreateOrders — any staff can book a walk-in or phone-
+ * transfer reservation. Cancellation stays owner/manager-only.
+ */
+export function canCreateReservations(role: StaffRole): boolean {
+  return role === 'owner' || role === 'manager' || role === 'staff';
+}
+
+/**
  * Returns true if the role may cancel an in-progress order.
  *
  * @param role - The authenticated user's staff role.

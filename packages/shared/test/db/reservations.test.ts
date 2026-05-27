@@ -19,8 +19,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import {
   LOCAL_SERVICE_ROLE_KEY,
+  RIVAL_RAMEN_ID,
   SUIS_SUSHI_ID,
   SUIS_SUSHI_LOCATION_ID,
+  anonClient,
   serviceClient,
 } from './helpers';
 
@@ -311,6 +313,12 @@ describe('vapi_check_availability', () => {
       .eq('location_id', SUIS_SUSHI_LOCATION_ID);
     const keep = tablesAll!.find((t) => t.capacity >= 2 && t.is_active && t.tags.length === 0)!;
     const others = tablesAll!.filter((t) => t.id !== keep.id);
+    // Hoist occupier handles ABOVE try so the finally cleanup can see
+    // them regardless of which line inside try throws. Otherwise a
+    // failed assertion inside try leaks the squatter reservation.
+    const slot = tomorrowAtHour(12);
+    const occupierPhone = uniquePhone();
+    const occupierCallId = uniqueCallId('alt-blocker');
     try {
       await serviceClient
         .from('dining_tables')
@@ -323,9 +331,6 @@ describe('vapi_check_availability', () => {
       // boundary, and the alternatives walk's UTC same-day constraint
       // skips the negative offsets — leaving only the ones that overlap
       // the blocked slot.
-      const slot = tomorrowAtHour(12);
-      const occupierPhone = uniquePhone();
-      const occupierCallId = uniqueCallId('alt-blocker');
       await startCall(occupierCallId, occupierPhone);
       // Block the slot itself.
       const block = await callFn<{ status: string }>('vapi_create_reservation', {
@@ -350,14 +355,23 @@ describe('vapi_check_availability', () => {
       expect(json.available).toBe(false);
       expect(Array.isArray(json.alternatives)).toBe(true);
       expect(json.alternatives!.length).toBeGreaterThan(0);
-      expect(json.alternatives!.length).toBeLessThanOrEqual(3);
+      // Cap matches the alternatives-walk offset count in
+      // check_reservation_availability: [-90, -60, -30, +30, +60, +90].
+      // Pre-#345 the count-based check happened to reject more
+      // candidates so the old assertion was ≤3; the new table-aware
+      // picker correctly returns more available windows.
+      expect(json.alternatives!.length).toBeLessThanOrEqual(6);
       for (const t of json.alternatives!) {
         expect(t).toMatch(/^\d{2}:\d{2}$/);
       }
 
+    } finally {
+      // Cleanup in finally so a failed assertion above still restores
+      // tables + clears the squatter reservation — otherwise a single
+      // failed run pollutes every subsequent test that uses the same
+      // slot (this exact bug bit during #345 development).
       await serviceClient.from('reservations').delete().eq('customer_phone', occupierPhone);
       await serviceClient.from('voice_calls').delete().eq('vapi_call_id', occupierCallId);
-    } finally {
       await serviceClient
         .from('dining_tables')
         .update({ is_active: true })
@@ -403,7 +417,7 @@ describe('vapi_create_reservation', () => {
 
     const { data: row } = await serviceClient
       .from('reservations')
-      .select('status, customer_phone, customer_name, party_size, vapi_call_id, duration_minutes')
+      .select('status, customer_phone, customer_name, party_size, vapi_call_id, duration_minutes, table_id')
       .eq('id', json.reservation_id)
       .single();
     expect(row?.status).toBe('confirmed');
@@ -411,7 +425,11 @@ describe('vapi_create_reservation', () => {
     expect(row?.customer_name).toBe('Test Caller');
     expect(row?.party_size).toBe(2);
     expect(row?.vapi_call_id).toBe(callId);
-    expect(row?.duration_minutes).toBe(90);
+    // #345 — booking auto-assigns a table at create time and snapshots
+    // that table's duration_minutes. For a party of 2, the smallest-fit
+    // pick at Sui's is a capacity-2 table whose default duration is 60.
+    expect(row?.table_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(row?.duration_minutes).toBe(60);
 
     const { data: sms } = await serviceClient
       .from('sms_messages')
@@ -440,6 +458,10 @@ describe('vapi_create_reservation', () => {
         .update({ is_active: false })
         .in('id', others.map((t) => t.id));
 
+      // #345 — under the table-aware model, a blocker reservation must
+      // hold a specific table_id (otherwise find_available_table still
+      // picks the kept table). Pin the squatter to `keep` so it actually
+      // occupies the only suitable seat.
       await serviceClient.from('reservations').insert({
         restaurant_id: SUIS_SUSHI_ID,
         location_id: SUIS_SUSHI_LOCATION_ID,
@@ -449,6 +471,7 @@ describe('vapi_create_reservation', () => {
         requested_for: slot.iso,
         duration_minutes: 90,
         status: 'confirmed',
+        table_id: keep.id,
       });
 
       const { status, json } = await callFn<{ status: string; error?: string }>(
@@ -715,5 +738,492 @@ describe('dispatch_reservation_reminders', () => {
       .single();
     expect(after?.status).toBe('confirmed');
     expect(after?.reminded_at).toBeNull();
+  });
+});
+
+// =====================================================================
+// admin_create_manual_reservation — #344
+//
+// Admin-side parallel to vapi_create_reservation. Same lock + availability
+// semantics; takes explicit context params instead of pulling from a
+// voice_calls row. Auth-first (JWT staff scope) like admin_create_manual_order.
+// =====================================================================
+
+async function adminAccessTokenFor(email: string): Promise<string> {
+  const { data, error } = await anonClient.auth.signInWithPassword({
+    email,
+    password: 'DevPassword1!',
+  });
+  if (error || !data.session) {
+    throw new Error(`adminAccessTokenFor(${email}) failed: ${error?.message ?? 'no session'}`);
+  }
+  return data.session.access_token;
+}
+
+describe('admin_create_manual_reservation', () => {
+  const createdPhones: string[] = [];
+
+  afterEach(async () => {
+    if (createdPhones.length > 0) {
+      await serviceClient
+        .from('reservations')
+        .delete()
+        .in('customer_phone', createdPhones);
+      createdPhones.length = 0;
+    }
+  });
+
+  it('creates a confirmed reservation and dispatches confirmation SMS by default', async () => {
+    const token = await adminAccessTokenFor('staff@suissushi.test');
+    const phone = uniquePhone();
+    createdPhones.push(phone);
+    const slot = localDateTimeFromNow(6);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id: string;
+      requested_for_display: string;
+      sms_dispatched: boolean;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Manual Caller',
+        customer_phone: phone,
+      },
+      { authorization: `Bearer ${token}` },
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.reservation_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(json.sms_dispatched).toBe(true);
+
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .select('status, customer_phone, customer_name, party_size, vapi_call_id, duration_minutes, table_id')
+      .eq('id', json.reservation_id)
+      .single();
+    expect(row?.status).toBe('confirmed');
+    expect(row?.customer_phone).toBe(phone);
+    expect(row?.customer_name).toBe('Manual Caller');
+    expect(row?.party_size).toBe(2);
+    // No voice call ID — this is the admin-source distinguishing field.
+    expect(row?.vapi_call_id).toBeNull();
+    // #345 — auto-assigned smallest fitting table (capacity 2) + snapshot
+    // its 60-min default duration.
+    expect(row?.table_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(row?.duration_minutes).toBe(60);
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, to_number, body')
+      .eq('to_number', phone)
+      .eq('purpose', 'reservation_confirmation')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+    expect(sms?.body).toContain('reservation confirmed');
+  });
+
+  it('skips the confirmation SMS when skip_sms=true', async () => {
+    const token = await adminAccessTokenFor('staff@suissushi.test');
+    const phone = uniquePhone();
+    createdPhones.push(phone);
+    const slot = localDateTimeFromNow(7);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id: string;
+      sms_dispatched: boolean;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'No-SMS Caller',
+        customer_phone: phone,
+        skip_sms: true,
+      },
+      { authorization: `Bearer ${token}` },
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.sms_dispatched).toBe(false);
+
+    // No reservation_confirmation row for this phone.
+    const { count } = await serviceClient
+      .from('sms_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('to_number', phone)
+      .eq('purpose', 'reservation_confirmation');
+    expect(count).toBe(0);
+  });
+
+  it('rejects unauthenticated callers with 401', async () => {
+    const slot = localDateTimeFromNow(8);
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Unauth',
+        customer_phone: uniquePhone(),
+      },
+    );
+    expect(status).toBe(401);
+    expect(json.status).toBe('unauthorized');
+  });
+
+  it('returns 403 when caller is staff of a different restaurant', async () => {
+    const token = await adminAccessTokenFor('owner@rivalramen.test');
+    const slot = localDateTimeFromNow(9);
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Cross-Tenant Attempt',
+        customer_phone: uniquePhone(),
+      },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+  });
+
+  it('returns 404 when location_id does not belong to the target restaurant', async () => {
+    // Rival Ramen owner uses their own restaurant_id but Sui's location_id.
+    // Staff check passes (owner@rivalramen IS Rival staff) but the location
+    // lookup filters on (id=Sui-loc, restaurant_id=Rival) and returns nothing.
+    const token = await adminAccessTokenFor('owner@rivalramen.test');
+    const slot = localDateTimeFromNow(10);
+    const { status, json } = await callFn<{ status: string; error?: string }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: RIVAL_RAMEN_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Wrong Location',
+        customer_phone: uniquePhone(),
+      },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(status).toBe(404);
+    expect(json.status).toBe('not_found');
+    expect(json.error).toBe('location_not_found');
+  });
+
+  it('returns 409 slot_unavailable when the slot is taken', async () => {
+    // Mirrors the voice-path conflict test: squeeze tables to one, occupy it,
+    // then try to book the same slot via admin path.
+    const { data: tablesAll } = await serviceClient
+      .from('dining_tables')
+      .select('id, capacity, tags, is_active')
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+    const keep = tablesAll!.find((t) => t.capacity >= 2 && t.is_active && t.tags.length === 0)!;
+    const others = tablesAll!.filter((t) => t.id !== keep.id);
+    const occupierPhone = uniquePhone();
+    createdPhones.push(occupierPhone);
+    const slot = localDateTimeFromNow(11);
+
+    try {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: false })
+        .in('id', others.map((t) => t.id));
+
+      // #345 — pin squatter to the kept table so it occupies a specific
+      // table under the new table-aware logic.
+      await serviceClient.from('reservations').insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        customer_phone: occupierPhone,
+        customer_name: 'Squatter',
+        party_size: 2,
+        requested_for: slot.iso,
+        duration_minutes: 90,
+        status: 'confirmed',
+        table_id: keep.id,
+      });
+
+      const token = await adminAccessTokenFor('staff@suissushi.test');
+      const { status, json } = await callFn<{ status: string; error?: string }>(
+        'admin_create_manual_reservation',
+        {
+          restaurant_id: SUIS_SUSHI_ID,
+          location_id: SUIS_SUSHI_LOCATION_ID,
+          requested_for: slot.iso,
+          party_size: 2,
+          customer_name: 'Late Caller',
+          customer_phone: uniquePhone(),
+        },
+        { authorization: `Bearer ${token}` },
+      );
+      expect(status).toBe(409);
+      expect(json.error).toBe('slot_unavailable');
+    } finally {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: true })
+        .in('id', others.map((t) => t.id));
+    }
+  });
+});
+
+// =====================================================================
+// #345 — table auto-assignment + per-table duration
+//
+// The voice + admin happy-path tests above already assert table_id is
+// populated and duration_minutes is snapshot-copied from the picked
+// table. This block covers the cases specific to the new behavior:
+// smallest-fit selection, no_table_available error path, snapshot
+// semantics (editing a table's duration does NOT mutate existing
+// reservations), and cancel-frees-slot.
+// =====================================================================
+
+describe('table auto-assignment (#345)', () => {
+  const createdPhones: string[] = [];
+
+  afterEach(async () => {
+    if (createdPhones.length > 0) {
+      await serviceClient
+        .from('reservations')
+        .delete()
+        .in('customer_phone', createdPhones);
+      createdPhones.length = 0;
+    }
+  });
+
+  it('picks the smallest fitting table — a party of 2 lands on a capacity-2 table even when larger ones are free', async () => {
+    const token = await adminAccessTokenFor('staff@suissushi.test');
+    const phone = uniquePhone();
+    createdPhones.push(phone);
+    const slot = localDateTimeFromNow(12);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id: string;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Smallest Fit',
+        customer_phone: phone,
+      },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .select('table_id')
+      .eq('id', json.reservation_id)
+      .single();
+    const { data: pickedTable } = await serviceClient
+      .from('dining_tables')
+      .select('capacity, label')
+      .eq('id', row!.table_id!)
+      .single();
+
+    // Sui's smallest cap-2 tables are "Table 1" / "Table 2" (capacity 2,
+    // duration 60). The picker orders by capacity asc then label asc,
+    // so a party-of-2 booking lands on capacity-2 — not a 4-top or 6-top.
+    expect(pickedTable?.capacity).toBe(2);
+  });
+
+  it('returns no_table_available when all suitable tables are taken', async () => {
+    // Deactivate every table with capacity >= 2 so the picker finds nothing.
+    const { data: tablesAll } = await serviceClient
+      .from('dining_tables')
+      .select('id, capacity, is_active')
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+    const suitable = tablesAll!.filter((t) => t.capacity >= 2 && t.is_active);
+
+    try {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: false })
+        .in('id', suitable.map((t) => t.id));
+
+      const token = await adminAccessTokenFor('staff@suissushi.test');
+      const phone = uniquePhone();
+      const slot = localDateTimeFromNow(13);
+
+      // The Edge Function returns 409 with the same `slot_unavailable`
+      // payload regardless of whether the underlying reason was
+      // overlap-with-existing or zero-active-tables — both bubble through
+      // `check_reservation_availability` as `available: false`.
+      const { status, json } = await callFn<{ status: string; error?: string }>(
+        'admin_create_manual_reservation',
+        {
+          restaurant_id: SUIS_SUSHI_ID,
+          location_id: SUIS_SUSHI_LOCATION_ID,
+          requested_for: slot.iso,
+          party_size: 2,
+          customer_name: 'Nowhere To Go',
+          customer_phone: phone,
+        },
+        { authorization: `Bearer ${token}` },
+      );
+      expect(status).toBe(409);
+      expect(json.error).toBe('slot_unavailable');
+    } finally {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: true })
+        .in('id', suitable.map((t) => t.id));
+    }
+  });
+
+  it('snapshot semantics: editing a table duration does NOT change existing reservations', async () => {
+    const token = await adminAccessTokenFor('staff@suissushi.test');
+    const phone = uniquePhone();
+    createdPhones.push(phone);
+    const slot = localDateTimeFromNow(14);
+
+    // Book first — auto-assigns a cap-2 table @ 60-min default.
+    const { json } = await callFn<{
+      status: string;
+      reservation_id: string;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Snapshot Test',
+        customer_phone: phone,
+      },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(json.status).toBe('ok');
+
+    const { data: before } = await serviceClient
+      .from('reservations')
+      .select('table_id, duration_minutes')
+      .eq('id', json.reservation_id)
+      .single();
+    expect(before?.duration_minutes).toBe(60);
+    const pickedTableId = before!.table_id!;
+
+    // Bump the picked table's duration_minutes to 90.
+    await serviceClient
+      .from('dining_tables')
+      .update({ duration_minutes: 90 })
+      .eq('id', pickedTableId);
+
+    try {
+      // Re-fetch the reservation. duration_minutes must still be 60.
+      const { data: after } = await serviceClient
+        .from('reservations')
+        .select('duration_minutes')
+        .eq('id', json.reservation_id)
+        .single();
+      expect(after?.duration_minutes).toBe(60);
+    } finally {
+      // Restore the table's duration so subsequent tests are unaffected.
+      await serviceClient
+        .from('dining_tables')
+        .update({ duration_minutes: 60 })
+        .eq('id', pickedTableId);
+    }
+  });
+
+  it('cancelling a reservation frees the table for a new booking in the same slot', async () => {
+    const token = await adminAccessTokenFor('staff@suissushi.test');
+    const phone1 = uniquePhone();
+    const phone2 = uniquePhone();
+    createdPhones.push(phone1, phone2);
+    const slot = localDateTimeFromNow(15);
+
+    // Squeeze to a single cap-2 table so we can deterministically force
+    // the second booking to either succeed (cancel freed it) or fail
+    // (still occupied).
+    const { data: tablesAll } = await serviceClient
+      .from('dining_tables')
+      .select('id, capacity, tags, is_active')
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID);
+    const keep = tablesAll!.find((t) => t.capacity === 2 && t.is_active && t.tags.length === 0)!;
+    const others = tablesAll!.filter((t) => t.id !== keep.id);
+
+    try {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: false })
+        .in('id', others.map((t) => t.id));
+
+      // First booking — picks `keep`.
+      const first = await callFn<{ status: string; reservation_id: string }>(
+        'admin_create_manual_reservation',
+        {
+          restaurant_id: SUIS_SUSHI_ID,
+          location_id: SUIS_SUSHI_LOCATION_ID,
+          requested_for: slot.iso,
+          party_size: 2,
+          customer_name: 'First',
+          customer_phone: phone1,
+        },
+        { authorization: `Bearer ${token}` },
+      );
+      expect(first.json.status).toBe('ok');
+
+      // Second booking same slot — should fail because `keep` is taken.
+      const second = await callFn<{ status: string; error?: string }>(
+        'admin_create_manual_reservation',
+        {
+          restaurant_id: SUIS_SUSHI_ID,
+          location_id: SUIS_SUSHI_LOCATION_ID,
+          requested_for: slot.iso,
+          party_size: 2,
+          customer_name: 'Second',
+          customer_phone: phone2,
+        },
+        { authorization: `Bearer ${token}` },
+      );
+      expect(second.status).toBe(409);
+
+      // Cancel the first — should free the slot.
+      await serviceClient
+        .from('reservations')
+        .update({ status: 'cancelled', cancelled_at: new Date().toISOString() })
+        .eq('id', first.json.reservation_id);
+
+      // Third booking same slot — should now succeed.
+      const third = await callFn<{ status: string }>(
+        'admin_create_manual_reservation',
+        {
+          restaurant_id: SUIS_SUSHI_ID,
+          location_id: SUIS_SUSHI_LOCATION_ID,
+          requested_for: slot.iso,
+          party_size: 2,
+          customer_name: 'Third',
+          customer_phone: phone2,
+        },
+        { authorization: `Bearer ${token}` },
+      );
+      expect(third.json.status).toBe('ok');
+    } finally {
+      await serviceClient
+        .from('dining_tables')
+        .update({ is_active: true })
+        .in('id', others.map((t) => t.id));
+    }
   });
 });

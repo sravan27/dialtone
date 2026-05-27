@@ -15,6 +15,7 @@ import {
 } from '../../lib/schemas';
 import { Button } from '../../components/ui/button';
 import { Input, Label, FieldError, Textarea } from '../../components/ui/input';
+import { PhoneInput } from '../../components/ui/phone-input';
 import { Modal } from '../../components/ui/modal';
 import { Spinner } from '../../components/ui/spinner';
 import {
@@ -383,23 +384,15 @@ export function NewOrderPage() {
               <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Customer</h2>
               <div className="space-y-1.5">
                 <Label htmlFor="phone">Phone</Label>
-                <div className="flex items-stretch gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="inline-flex select-none items-center rounded-lg border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 px-3 text-sm font-medium text-stone-600 dark:text-stone-400"
-                  >
-                    +1
-                  </span>
-                  <Input
-                    id="phone"
-                    type="tel"
-                    inputMode="tel"
-                    autoComplete="tel-national"
-                    placeholder="(415) 555-0101"
-                    className="flex-1"
-                    {...register('customer_phone')}
-                  />
-                </div>
+                {/* #349 — controlled natural-format US mask. The +1 prefix
+                    is implicit (10-digit US); the submit handler prepends
+                    it before sending E.164 to the backend. */}
+                <PhoneInput
+                  id="phone"
+                  onDigitsChange={(digits) =>
+                    setValue('customer_phone', digits, { shouldValidate: false })
+                  }
+                />
                 <FieldError message={errors.customer_phone?.message} />
               </div>
               <div className="space-y-1.5">

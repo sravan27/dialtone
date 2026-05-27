@@ -72,6 +72,68 @@ flowchart TD
 > every release (same 3 files conflict each time). The release script handles that
 > automatically. Rebase and auto-merge are both disabled on this repo.
 
+## Production release checklist
+
+The actionable sequence end-to-end. Use this verbatim when shipping a release.
+
+### Pre-release sanity
+
+1. On `main`, working tree clean. CI on `main` is green. All PRs intended for this release are merged.
+2. `pnpm ci:fast` locally — confirms lint + typecheck + unit tests pass against current main.
+
+### Stage the release
+
+1. From `main`, run:
+
+   ```bash
+   pnpm release:prod
+   ```
+
+   Creates `release/main-to-prod-YYYY-MM-DD`, squash-syncs main into it, auto-resolves the three recurring conflict files (developer journal, `prompt.ts`, `vapi_call_start/index.ts`), pushes, and opens the PR into `prod`. Note the PR number printed at the end.
+
+2. Wait for the release PR's CI to go green (Fast lane + Full lane).
+
+### Verify prod migration state
+
+1. Open Supabase Dashboard → **prod project** → SQL Editor. Run:
+
+   ```sql
+   select version, name
+   from supabase_migrations.schema_migrations
+   order by version desc
+   limit 15;
+   ```
+
+2. Compare the top result against the highest-numbered file in `supabase/migrations/` on `main`:
+
+   ```bash
+   git ls-tree -r origin/main -- supabase/migrations/ | awk '{print $4}' | sort | tail -3
+   ```
+
+   They should match.
+
+3. **If there's a gap** — trigger [`migrate.yml`](../.github/workflows/migrate.yml) with `environment=production` (see [Per-environment commands](#per-environment-commands) below). Re-run the SQL above to confirm the latest applied version now matches the code. **Never skip this step on a release with new migration files** — `deploy.yml` does NOT run migrations, and a new function landing against a missing table is a 500-fest.
+
+### Merge + deploy
+
+1. Squash-merge the release PR:
+
+   ```bash
+   gh pr merge <release-pr-number> --squash
+   ```
+
+   Squash is the only merge style the `prod` branch ruleset allows. Don't use `--merge` or `--rebase`.
+
+2. Watch [`deploy.yml`](../.github/workflows/deploy.yml) in Actions. It pushes admin + kitchen apps + every Edge Function to production (~3-5 minutes). End state should be green.
+
+### Post-deploy smoke test
+
+1. Visit [admin.dialtone.menu](https://admin.dialtone.menu), sign in, confirm the orders page loads without errors.
+2. For releases touching payment, carrier, or voice paths: place a real end-to-end test order against a sandbox-friendly restaurant in prod.
+3. Spot-check Supabase Dashboard → prod → Edge Functions → recent invocations for any 500 spike.
+
+---
+
 ## Migrations (manual gate)
 
 Migrations are the one piece of the deploy chain that is **not** automated.

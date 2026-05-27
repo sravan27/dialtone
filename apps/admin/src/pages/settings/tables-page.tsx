@@ -15,7 +15,11 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type { Database } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
-import { DiningTableSchema, type DiningTableValues } from '../../lib/schemas';
+import {
+  DiningTableSchema,
+  defaultDurationForCapacity,
+  type DiningTableValues,
+} from '../../lib/schemas';
 import { Button } from '../../components/ui/button';
 import { FieldError, Input, Label } from '../../components/ui/input';
 import { Modal } from '../../components/ui/modal';
@@ -104,6 +108,7 @@ export function TablesPage() {
               <tr>
                 <th className="px-5 py-3">Label</th>
                 <th className="px-5 py-3">Capacity</th>
+                <th className="px-5 py-3">Duration</th>
                 <th className="px-5 py-3">Tags</th>
                 <th className="px-5 py-3">Status</th>
                 <th className="px-5 py-3 text-right">Actions</th>
@@ -114,6 +119,9 @@ export function TablesPage() {
                 <tr key={t.id} className={t.is_active ? '' : 'opacity-50'}>
                   <td className="px-5 py-3 font-medium text-stone-900 dark:text-stone-100">{t.label}</td>
                   <td className="px-5 py-3 text-stone-700 dark:text-stone-300">{t.capacity}</td>
+                  <td className="px-5 py-3 tabular-nums text-stone-700 dark:text-stone-300">
+                    {t.duration_minutes} min
+                  </td>
                   <td className="px-5 py-3 text-stone-700 dark:text-stone-300">
                     {t.tags.length === 0 ? <span className="text-stone-500">—</span> : (
                       <span className="flex flex-wrap gap-1">
@@ -175,6 +183,12 @@ interface TableModalProps {
 function TableModal({ restaurantId, locationId, editing, onClose, onSaved }: TableModalProps) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [tagInput, setTagInput] = useState('');
+  // #345 — track whether the operator has manually changed the duration.
+  // If false, capacity changes recompute the capacity-based default; if
+  // true, capacity changes don't disturb their manual choice.
+  const [durationManuallySet, setDurationManuallySet] = useState<boolean>(
+    editing !== null,
+  );
   const {
     register,
     handleSubmit,
@@ -187,13 +201,32 @@ function TableModal({ restaurantId, locationId, editing, onClose, onSaved }: Tab
       ? {
           label: editing.label,
           capacity: editing.capacity,
+          duration_minutes: editing.duration_minutes,
           tags: editing.tags,
           is_active: editing.is_active,
         }
-      : { label: '', capacity: 2, tags: [], is_active: true },
+      : {
+          label: '',
+          capacity: 2,
+          duration_minutes: defaultDurationForCapacity(2),
+          tags: [],
+          is_active: true,
+        },
   });
 
   const tags = watch('tags');
+  const capacityWatch = watch('capacity');
+
+  // Recompute duration from capacity when the operator hasn't manually
+  // overridden it. The form is fully editable; this just auto-fills a
+  // sensible starting value as the operator picks a capacity.
+  useEffect(() => {
+    if (durationManuallySet) return;
+    if (typeof capacityWatch !== 'number' || Number.isNaN(capacityWatch)) return;
+    setValue('duration_minutes', defaultDurationForCapacity(capacityWatch), {
+      shouldValidate: false,
+    });
+  }, [capacityWatch, durationManuallySet, setValue]);
 
   const addTag = (raw: string) => {
     const t = raw.trim().toLowerCase();
@@ -244,6 +277,25 @@ function TableModal({ restaurantId, locationId, editing, onClose, onSaved }: Tab
             {...register('capacity', { valueAsNumber: true })}
           />
           <FieldError message={errors.capacity?.message} />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="tbl-duration">Duration (minutes)</Label>
+          <Input
+            id="tbl-duration"
+            type="number"
+            min={15}
+            max={480}
+            step={15}
+            {...register('duration_minutes', {
+              valueAsNumber: true,
+              onChange: () => setDurationManuallySet(true),
+            })}
+          />
+          <p className="text-xs text-stone-500 dark:text-stone-400">
+            How long a reservation holds this table. Default tracks the capacity (1→30, 2→60, 3-4→90, 5+→120) until you edit it.
+          </p>
+          <FieldError message={errors.duration_minutes?.message} />
         </div>
 
         <div className="space-y-1.5">

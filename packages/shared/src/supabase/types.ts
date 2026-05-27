@@ -280,6 +280,7 @@ export type Database = {
         Row: {
           capacity: number
           created_at: string
+          duration_minutes: number
           id: string
           is_active: boolean
           label: string
@@ -291,6 +292,7 @@ export type Database = {
         Insert: {
           capacity: number
           created_at?: string
+          duration_minutes?: number
           id?: string
           is_active?: boolean
           label: string
@@ -302,6 +304,7 @@ export type Database = {
         Update: {
           capacity?: number
           created_at?: string
+          duration_minutes?: number
           id?: string
           is_active?: boolean
           label?: string
@@ -1628,6 +1631,19 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_create_reservation: {
+        Args: {
+          p_customer_name: string
+          p_customer_phone: string
+          p_location_id: string
+          p_party_size: number
+          p_requested_for: string
+          p_restaurant_id: string
+          p_seating_preference?: string
+          p_special_requests?: string
+        }
+        Returns: string
+      }
       check_reservation_availability: {
         Args: {
           p_location_id: string
@@ -1687,6 +1703,15 @@ export type Database = {
           p_tip_cents?: number
           p_total_cents: number
           p_vapi_call_id: string
+        }
+        Returns: string
+      }
+      find_available_table: {
+        Args: {
+          p_location_id: string
+          p_party_size: number
+          p_requested_for: string
+          p_seating_preference?: string
         }
         Returns: string
       }
