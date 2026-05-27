@@ -48,6 +48,11 @@ interface OrderTotals {
   tax_cents: number;
   delivery_fee_cents: number;
   tip_cents: number;
+  // #358 — carrier_tip is the DRIVER tip (DoorDash etc.), distinct
+  // from `tip_cents` which is the restaurant tip. Pre-Phase-3 orders
+  // and non-delivery orders have this as 0. Added to the
+  // get_paid_order_totals RPC in migration 0039.
+  carrier_tip_cents: number;
   total_cents: number;
   paid_at: string | null;
 }
@@ -284,6 +289,14 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
               )}
               {totals.tip_cents > 0 && (
                 <TotalsLine label="Tip" amount={totals.tip_cents} />
+              )}
+              {/* #358 — separate "Driver tip" line for the DoorDash
+                  carrier tip. Distinct from the restaurant tip; both
+                  are included in Total. Gated so non-delivery orders
+                  (and pre-Phase-3 records with carrier_tip_cents=0)
+                  don't render a misleading $0 line. */}
+              {totals.carrier_tip_cents > 0 && (
+                <TotalsLine label="Driver tip" amount={totals.carrier_tip_cents} />
               )}
               <div
                 style={{

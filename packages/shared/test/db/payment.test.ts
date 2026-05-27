@@ -1759,6 +1759,54 @@ describe('get_paid_order_totals', () => {
     expect(totals['tip_cents']).toBe(200);
     expect(totals['total_cents']).toBe(1301);
     expect(totals['paid_at']).toBeTruthy();
+    // #358 — pickup orders default carrier_tip_cents to 0 (coalesced
+    // from null on pre-Phase-3 records). Page-side gate on > 0 means
+    // no "Driver tip" line renders here.
+    expect(totals['carrier_tip_cents']).toBe(0);
+  });
+
+  // #358 — driver-tip case. Without this, the receipt page renders a
+  // breakdown whose math doesn't add up: total includes carrier_tip but
+  // no "Driver tip" line shows because the RPC didn't return it.
+  it('returns carrier_tip_cents for a paid delivery order (#358)', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json: created } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155557011',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    createdOrderIds.push(created.order_id);
+
+    // Patch tips directly so we exercise the receipt-side render of
+    // both lines without depending on the full delivery quote flow.
+    await serviceClient
+      .from('orders')
+      .update({ tip_cents: 200, carrier_tip_cents: 150, total_cents: 1451 })
+      .eq('id', created.order_id);
+
+    const { data, error } = await anonClient.rpc('get_paid_order_totals', {
+      p_order_id: created.order_id,
+    });
+    expect(error).toBeNull();
+    const totals = data as Record<string, unknown>;
+    expect(totals['tip_cents']).toBe(200);
+    expect(totals['carrier_tip_cents']).toBe(150);
+    expect(totals['total_cents']).toBe(1451);
   });
 
   it('returns null when the order_id does not match', async () => {
