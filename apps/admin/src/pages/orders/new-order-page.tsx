@@ -53,6 +53,11 @@ export function NewOrderPage() {
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // Set when a Card order is created but its payment-link SMS failed to
+  // send. The order exists at pending_payment with a valid link — we keep
+  // the operator on the page and surface the link so they can resend or
+  // share it, instead of silently navigating away (#362).
+  const [smsWarning, setSmsWarning] = useState<{ paymentUrl: string } | null>(null);
   const [taxRateBps, setTaxRateBps] = useState(0);
   // #148 — names of cart lines auto-removed when staff switch fulfillment
   // to a path the item isn't eligible for. Shown as a one-line notice.
@@ -256,6 +261,7 @@ export function NewOrderPage() {
   const onSubmit = async (values: ManualOrderValues) => {
     if (!restaurant || !location || lineItems.length === 0) return;
     setSubmitError(null);
+    setSmsWarning(null);
 
     const { data: sessionData } = await supabase.auth.getSession();
     const accessToken = sessionData.session?.access_token;
@@ -324,9 +330,25 @@ export function NewOrderPage() {
       status: string;
       order_id?: string;
       message?: string;
+      payment_method?: 'cash' | 'card';
+      payment_url?: string;
+      sms_outcome?: { delivered: boolean } | null;
     };
     if (result.status !== 'ok') {
       setSubmitError(result.message ?? 'Order creation failed.');
+      return;
+    }
+
+    // Card order created, but the payment-link SMS failed to send. The
+    // order is saved at pending_payment with a working link — keep the
+    // operator here and show it so they can resend / share it, rather than
+    // navigating away as if the customer received the text (#362).
+    if (
+      result.payment_method === 'card' &&
+      result.sms_outcome?.delivered === false &&
+      result.payment_url
+    ) {
+      setSmsWarning({ paymentUrl: result.payment_url });
       return;
     }
 
@@ -751,12 +773,30 @@ export function NewOrderPage() {
               </p>
             )}
 
+            {smsWarning && (
+              <div className="rounded-lg border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-3 text-sm text-amber-800 dark:text-amber-200 space-y-2">
+                <p className="font-medium">Order created — but the payment text didn't send.</p>
+                <p>
+                  The order is saved and waiting for payment. Send the customer this link, or open
+                  the order and tap <span className="font-medium">Resend payment link</span>:
+                </p>
+                <p className="break-all font-mono text-xs">{smsWarning.paymentUrl}</p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/orders', { replace: true })}
+                  className="font-medium text-amber-900 dark:text-amber-100 underline"
+                >
+                  Go to orders →
+                </button>
+              </div>
+            )}
+
             <Button
               type="submit"
               className="w-full"
               size="lg"
               loading={isSubmitting}
-              disabled={lineItems.length === 0}
+              disabled={lineItems.length === 0 || smsWarning !== null}
             >
               {paymentMethod === 'cash' ? 'Save cash order' : 'Create & send SMS link'}
             </Button>

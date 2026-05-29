@@ -345,7 +345,16 @@ Deno.serve(async (req) => {
       optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
     const paymentUrl = `${publicBaseUrl}/p/${orderRow.payment_short_code}`;
 
-    let sms_outcome: { mode: 'live' | 'mock' } | null = null;
+    // The payment-link SMS can fail (provider outage) without failing
+    // order creation — the order still exists at pending_payment with a
+    // valid /p/<code> link. We report the outcome explicitly so the admin
+    // UI can tell the operator the text didn't send (and to resend / share
+    // the link manually) rather than silently appearing to succeed.
+    // `delivered: false` is the signal the frontend gates on.
+    let sms_outcome:
+      | { delivered: true; mode: 'live' | 'mock' }
+      | { delivered: false }
+      | null = null;
     try {
       const smsBody = paymentLinkSms({
         restaurant_name: restaurant?.display_name ?? restaurant?.name ?? 'Your order',
@@ -358,9 +367,10 @@ Deno.serve(async (req) => {
         purpose: 'payment_link',
         order_id: orderId as string,
       });
-      sms_outcome = { mode: outcome.mode };
+      sms_outcome = { delivered: true, mode: outcome.mode };
     } catch (e) {
       console.error('[admin_create_manual_order_sms_failed]', e);
+      sms_outcome = { delivered: false };
     }
 
     return jsonResponse({
