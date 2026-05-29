@@ -55,6 +55,12 @@ const TONE_OPTIONS: ReadonlyArray<{ value: ToneName; label: string; helper: stri
 
 const SUB_PAGE_CARDS: ReadonlyArray<{ to: string; title: string; description: string }> = [
   {
+    to: '/settings/operations',
+    title: 'Operations',
+    description:
+      'Sales tax rate and delivery settings (enabled, radius, fee, order minimum) for this location.',
+  },
+  {
     to: '/settings/payments',
     title: 'Payments',
     description:
