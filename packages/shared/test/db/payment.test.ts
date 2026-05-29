@@ -214,7 +214,7 @@ describe('admin_create_manual_order — card path', () => {
       order_id: string;
       payment_url: string;
       payment_short_code: string;
-      sms_outcome: { mode: 'live' | 'mock' } | null;
+      sms_outcome: { delivered: boolean; mode?: 'live' | 'mock' } | null;
     }>(
       'admin_create_manual_order',
       {
@@ -248,6 +248,7 @@ describe('admin_create_manual_order — card path', () => {
     expect(json.payment_url).toBe(
       `https://admin.dialtone.menu/p/${json.payment_short_code}`,
     );
+    expect(json.sms_outcome?.delivered).toBe(true);
     expect(json.sms_outcome?.mode).toBe('mock');
 
     const { data: order } = await serviceClient

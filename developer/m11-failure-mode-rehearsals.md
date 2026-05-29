@@ -53,21 +53,27 @@ Run all five against **staging**, never production. Output: a rehearsal log per 
 
 **Covers:** #255 scenario 2 · e2e-test-plan P-7, F-5
 
-**Induce:** Set `STRIPE_SECRET_KEY` to an invalid value (not unset — unset = mock mode).
+> **Where the Stripe call actually happens (corrected 2026-05-28).** Since #91, the Stripe Checkout Session is NOT created at the `finalize` step — `vapi_finalize_order` / `admin_create_manual_order` (Card) only create a `pending_payment` order with a `payment_short_code`. The Stripe API call fires later at **`create_payment_session`**, invoked by the customer-facing tip page (`/p/<short_code>` → "Continue to pay"). Both voice and admin Card orders route through it, so the tip page is the single real Stripe-failure point. Don't expect a finalize-time 5xx or a voice-agent apology.
+
+**Induce:** Set `STRIPE_SECRET_KEY` to an invalid value (present-but-invalid, NOT unset). Note the distinction:
+- **Present-but-invalid** → bypasses mock-mode entirely (`secret` is truthy in `_shared/stripe.ts`), so a real Stripe POST fires and returns 401. This is the true outage / bad-credential simulation — use this.
+- **Unset** → falls to mock mode UNLESS `STRIPE_MOCK_MODE=never`, in which case `createEmbeddedCheckoutSession` throws "STRIPE_SECRET_KEY is required" before any HTTP call. Different code path; only relevant for hardening checks.
 
 **Steps:**
-1. Place a voice order through to the `finalize_order` step.
-2. Admin manual order, payment method = card.
+1. Create a Card order (admin New Order → Card, or a voice order) so it lands at `pending_payment` with a `/p/<short_code>` link.
+2. Open `/p/<short_code>`, pick a tip, click **Continue to pay**.
 
-**Expected:** The finalize Edge Function returns 5xx. The voice agent apologizes conversationally rather than asserting success. **No order row in an inconsistent state** — verify either no order row was created, or it is cleanly `pending_payment` with no Stripe URL (confirm which path fires and that the kitchen never sees it). The admin card order surfaces a clear error on the form.
+**Expected:** `create_payment_session` returns 5xx; the tip page shows **"Couldn't start payment. Try again in a moment."** (clean, no stack leak). Order stays `pending_payment`, kitchen never sees it, no half-created Stripe session.
 
-**F-5 variant — webhook signature drift:** Separately, set `STRIPE_WEBHOOK_SECRET` to a wrong value, then trigger a Stripe test webhook. Expected: webhook rejected 401, order stays `pending_payment`, no state change.
+**Critical follow-on — verify recovery, not just the failure.** After restoring the key, the customer pays. Confirm the order actually flips `pending_payment → paid` (this requires a correctly-registered Stripe **webhook** subscribed to `checkout.session.completed` with a matching `STRIPE_WEBHOOK_SECRET`). FR-2 on 2026-05-28 found staging had **no webhook registered at all** (#363) — charge succeeded, order stranded. Also confirmed: re-paying a stranded-but-already-charged order **double-charges** it, because `create_payment_session` only gates on `status='pending_payment'` with no prior-charge check (#364). When running FR-2, check the webhook destination's **Event deliveries** tab (expect 200) and verify a real paid order flips end-to-end.
 
-**Observe:** `orders` rows (none stuck half-created), voice transcript, admin error state, Edge Function logs.
+**F-5 variant — webhook signature drift:** Separately, set `STRIPE_WEBHOOK_SECRET` to a wrong value, then trigger a Stripe test webhook. Expected: webhook rejected 400 `bad_signature`, order stays `pending_payment`, no state change.
 
-**Restore:** Real `STRIPE_SECRET_KEY` (and `STRIPE_WEBHOOK_SECRET`) back; run one clean payment end-to-end.
+**Observe:** `orders` rows (none stuck half-created); tip-page error state; the webhook destination's Event deliveries (200 vs 400 vs no-delivery); Edge Function logs.
 
-**Pass:** Failure is contained — agent/admin degrade visibly, and no order is left in a contradictory state.
+**Restore:** Real `STRIPE_SECRET_KEY` (and `STRIPE_WEBHOOK_SECRET`) back; run one clean payment end-to-end and confirm it flips to `paid`.
+
+**Pass:** Failure is contained (tip page degrades visibly, no contradictory order state) AND, after restore, a real payment flips the order to `paid` via the webhook.
 
 ---
 
