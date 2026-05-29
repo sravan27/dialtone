@@ -102,6 +102,11 @@ export function SettingsIndexPage() {
   const [announceSpecialsInitial, setAnnounceSpecialsInitial] = useState(false);
   const [specialsSave, setSpecialsSave] = useState<SaveState>({ kind: 'idle' });
 
+  // Order-status SMS opt-out (#262)
+  const [statusSms, setStatusSms] = useState(true);
+  const [statusSmsInitial, setStatusSmsInitial] = useState(true);
+  const [statusSmsSave, setStatusSmsSave] = useState<SaveState>({ kind: 'idle' });
+
   // Voice agent tone
   const [tone, setTone] = useState<ToneName>('warm_casual');
   const [toneInitial, setToneInitial] = useState<ToneName>('warm_casual');
@@ -130,7 +135,7 @@ export function SettingsIndexPage() {
       if (!restaurant) return;
       const { data, error } = await supabase
         .from('restaurants')
-        .select('announce_specials_in_greeting, voice_agent_tone, voice_agent_name, voice_id, tagline')
+        .select('announce_specials_in_greeting, sms_status_updates, voice_agent_tone, voice_agent_name, voice_id, tagline')
         .eq('id', restaurant.id)
         .single();
       if (cancelled) return;
@@ -143,6 +148,9 @@ export function SettingsIndexPage() {
 
       setAnnounceSpecialsInitial(data.announce_specials_in_greeting);
       setAnnounceSpecials(data.announce_specials_in_greeting);
+
+      setStatusSmsInitial(data.sms_status_updates);
+      setStatusSms(data.sms_status_updates);
 
       const initialTone = (data.voice_agent_tone ?? 'warm_casual') as ToneName;
       setToneInitial(initialTone);
@@ -196,6 +204,13 @@ export function SettingsIndexPage() {
       { announce_specials_in_greeting: announceSpecials },
       () => setAnnounceSpecialsInitial(announceSpecials),
       setSpecialsSave,
+    );
+
+  const saveStatusSms = (): Promise<void> =>
+    applyUpdate(
+      { sms_status_updates: statusSms },
+      () => setStatusSmsInitial(statusSms),
+      setStatusSmsSave,
     );
 
   const saveTone = (): Promise<void> =>
@@ -296,6 +311,47 @@ export function SettingsIndexPage() {
               )}
               {specialsSave.kind === 'error' && (
                 <FieldError message={specialsSave.message} />
+              )}
+            </div>
+          </section>
+
+          {/* Order-status text messages (#262) */}
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Order-status text messages</h2>
+              <p className="text-xs text-stone-500">
+                Texts the customer when their order is being prepared and when it's
+                ready. Turn off for counter service or high-volume operations. The
+                order-confirmation text (with the receipt) always sends.
+              </p>
+            </div>
+            <label className="flex items-center gap-3 text-sm text-stone-700 dark:text-stone-300">
+              <input
+                type="checkbox"
+                checked={statusSms}
+                onChange={(e) => {
+                  setStatusSms(e.target.checked);
+                  setStatusSmsSave({ kind: 'idle' });
+                }}
+                className="h-4 w-4 accent-[var(--brand-primary)]"
+              />
+              Send order-status text messages
+            </label>
+            <div className="flex items-center gap-3">
+              <Button
+                type="button"
+                size="sm"
+                disabled={statusSms === statusSmsInitial || statusSmsSave.kind === 'saving'}
+                loading={statusSmsSave.kind === 'saving'}
+                onClick={() => void saveStatusSms()}
+              >
+                Save
+              </Button>
+              {statusSmsSave.kind === 'saved' && (
+                <span className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</span>
+              )}
+              {statusSmsSave.kind === 'error' && (
+                <FieldError message={statusSmsSave.message} />
               )}
             </div>
           </section>

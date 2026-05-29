@@ -1374,6 +1374,7 @@ export type Database = {
           secondary_color: string | null
           slug: string
           sms_from_number: string | null
+          sms_status_updates: boolean
           stripe_account_id: string | null
           stripe_onboarding_complete: boolean
           tagline: string | null
@@ -1402,6 +1403,7 @@ export type Database = {
           secondary_color?: string | null
           slug: string
           sms_from_number?: string | null
+          sms_status_updates?: boolean
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
           tagline?: string | null
@@ -1430,6 +1432,7 @@ export type Database = {
           secondary_color?: string | null
           slug?: string
           sms_from_number?: string | null
+          sms_status_updates?: boolean
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
           tagline?: string | null

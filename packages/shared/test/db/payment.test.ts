@@ -1001,6 +1001,12 @@ describe('kitchen_advance_order', () => {
       await serviceClient.from('orders').delete().in('id', createdOrderIds);
       createdOrderIds.length = 0;
     }
+    // Restore the default so the #262 opt-out test can't leak into the
+    // SMS-sending tests in other describes (serial run, shared seed row).
+    await serviceClient
+      .from('restaurants')
+      .update({ sms_status_updates: true })
+      .eq('id', SUIS_SUSHI_ID);
   });
 
   /** Create a paid order (cash, bypasses Stripe) to use as the board starting point. */
@@ -1057,6 +1063,41 @@ describe('kitchen_advance_order', () => {
       .select('purpose')
       .eq('order_id', orderId);
     expect(sms?.some((r) => r.purpose === 'order_preparing')).toBe(true);
+  });
+
+  it('skips the status SMS when sms_status_updates is off, but still advances (#262)', async () => {
+    const orderId = await createPaidOrder('+14155550039');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    // Operator opted out of order-status texts.
+    await serviceClient
+      .from('restaurants')
+      .update({ sms_status_updates: false })
+      .eq('id', SUIS_SUSHI_ID);
+
+    const { status, json } = await callFn<{ status: string; new_status: string }>(
+      'kitchen_advance_order',
+      { order_id: orderId, current_status: 'paid' },
+      `Bearer ${accessToken}`,
+    );
+    // Status flip still succeeds — only the customer text is suppressed.
+    expect(status).toBe(200);
+    expect(json.new_status).toBe('preparing');
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, preparing_at')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('preparing');
+    expect(order?.preparing_at).toBeTruthy();
+
+    // No order_preparing SMS row was written.
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose')
+      .eq('order_id', orderId);
+    expect(sms?.some((r) => r.purpose === 'order_preparing')).toBe(false);
   });
 
   it('advances preparing -> ready, sets ready_at, dispatches SMS', async () => {
