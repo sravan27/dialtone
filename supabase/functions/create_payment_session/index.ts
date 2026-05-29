@@ -10,12 +10,13 @@
  *   4. Page POSTs to this function with `{ order_id, tip_cents,
  *      carrier_tip_cents? }`
  *   5. We update orders.tip_cents (+ carrier_tip_cents) and total_cents.
- *      For delivery orders with a pending carrier_deliveries 'quote' row,
- *      we also call DoorDash accept here (single Stripe charge with the
- *      driver tip baked in per the Phase 0 amendment — DoorDash locks
- *      the tip at accept; no post-accept update). DoorDash accept fires
- *      BEFORE the Stripe session is created so a payment-side failure
- *      doesn't leave us with a dispatched Dasher and no charge.
+ *      DoorDash accept does NOT fire here — it was moved to the
+ *      stripe_webhook handler (post-charge) per #325/#326 so an
+ *      abandoned Stripe checkout never commits (and bills) a Dasher.
+ *      Before re-charging, we also reconcile against Stripe (#364): a
+ *      prior attempt may have been paid with the webhook missed, leaving
+ *      the order stuck at pending_payment — we flip it to paid instead
+ *      of creating a second charge.
  *   6. We build a Stripe Embedded Checkout Session with separate
  *      Restaurant Tip / Driver Tip line items, persist
  *      stripe_checkout_session_id + stripe_payment_url, and return
@@ -42,8 +43,46 @@ import {
   readJson,
   serverError,
 } from '../_shared/http.ts';
+import { reconcileOrderPayment } from '../_shared/payment-reconcile.ts';
 import { createEmbeddedCheckoutSession } from '../_shared/stripe.ts';
 import { serviceClient } from '../_shared/supabase.ts';
+
+/**
+ * Build the response for when an order flips out of pending_payment
+ * under us — a webhook (paid) or sweeper (cancelled/failed) racing in
+ * between our initial read and a guarded write. Our DB status is
+ * authoritative here, so re-read it and report already_paid for any
+ * paid-ish state or a 409 conflict otherwise. Critically, we return
+ * this INSTEAD of minting/returning a checkout session, so a concurrent
+ * paid can never hand the customer a fresh client_secret to pay again.
+ */
+async function orderFlippedResponse(
+  client: ReturnType<typeof serviceClient>,
+  orderId: string,
+) {
+  const { data: cur } = await client
+    .from('orders')
+    .select('status')
+    .eq('id', orderId)
+    .maybeSingle();
+  const status = cur?.status ?? 'unknown';
+  const paidish =
+    status === 'paid' ||
+    status === 'preparing' ||
+    status === 'ready' ||
+    status === 'completed';
+  if (paidish) {
+    return jsonResponse({ status: 'already_paid', order_id: orderId });
+  }
+  return jsonResponse(
+    {
+      status: 'conflict',
+      code: 'order_not_pending_payment',
+      message: `Order is in status '${status}', not pending_payment`,
+    },
+    409,
+  );
+}
 
 const RequestSchema = z.object({
   order_id: z.string().uuid(),
@@ -76,12 +115,30 @@ Deno.serve(async (req) => {
     const { data: order, error: orderErr } = await client
       .from('orders')
       .select(
-        'id, restaurant_id, customer_phone, fulfillment, status, subtotal_cents, tax_cents, delivery_fee_cents, payment_short_code',
+        'id, restaurant_id, customer_phone, fulfillment, status, subtotal_cents, tax_cents, delivery_fee_cents, payment_short_code, stripe_checkout_session_id',
       )
       .eq('id', order_id)
       .maybeSingle();
     if (orderErr) throw orderErr;
     if (!order) return notFound(`Order ${order_id} not found`);
+
+    // Reconcile before re-charging (#364). A prior attempt may have
+    // created a Checkout Session the customer actually paid, with the
+    // confirming webhook missed (Stripe outage / unregistered endpoint).
+    // The order is still pending_payment locally, so creating a fresh
+    // session here would DOUBLE-CHARGE. Ask Stripe whether the existing
+    // session was paid; if so, flip to paid and tell the page the order
+    // is already settled instead of charging again.
+    if (order.status === 'pending_payment' && order.stripe_checkout_session_id) {
+      const outcome = await reconcileOrderPayment(client, {
+        id: order.id,
+        restaurant_id: order.restaurant_id,
+        stripe_checkout_session_id: order.stripe_checkout_session_id,
+      });
+      if (outcome === 'reconciled') {
+        return jsonResponse({ status: 'already_paid', order_id: order.id });
+      }
+    }
 
     if (order.status !== 'pending_payment') {
       return jsonResponse(
@@ -122,7 +179,7 @@ Deno.serve(async (req) => {
     // fails after this update, we leave the row with the new totals
     // but no session — re-calling the endpoint is idempotent and
     // tries again.
-    const { error: patchErr } = await client
+    const { data: patched, error: patchErr } = await client
       .from('orders')
       .update({
         tip_cents,
@@ -130,8 +187,16 @@ Deno.serve(async (req) => {
         total_cents: totalCents,
       })
       .eq('id', order_id)
-      .eq('status', 'pending_payment'); // optimistic guard against a webhook racing in
+      .eq('status', 'pending_payment') // optimistic guard against a webhook racing in
+      .select('id')
+      .maybeSingle();
     if (patchErr) throw patchErr;
+    if (!patched) {
+      // The guarded patch matched zero rows: the order flipped out of
+      // pending_payment between the read above and now. Do NOT create a
+      // session for a possibly-paid order — report its real state.
+      return await orderFlippedResponse(client, order_id);
+    }
 
     // Note: DoorDash accept does NOT fire here. It fires from
     // stripe_webhook on `checkout.session.completed` (post-charge),
@@ -189,15 +254,25 @@ Deno.serve(async (req) => {
     });
 
     // Persist session id + url so stripe_webhook can correlate the
-    // checkout.session.completed event back to the order.
-    const { error: sessionPatchErr } = await client
+    // checkout.session.completed event back to the order. Still guarded
+    // on status: if the order flipped to paid between the totals patch
+    // and now, we must not attach this session or return its
+    // client_secret (the just-created Stripe session is then an orphan,
+    // harmless unless mounted).
+    const { data: sessionPatched, error: sessionPatchErr } = await client
       .from('orders')
       .update({
         stripe_checkout_session_id: checkout.session.id,
         stripe_payment_url: checkout.session.url,
       })
-      .eq('id', order_id);
+      .eq('id', order_id)
+      .eq('status', 'pending_payment')
+      .select('id')
+      .maybeSingle();
     if (sessionPatchErr) throw sessionPatchErr;
+    if (!sessionPatched) {
+      return await orderFlippedResponse(client, order_id);
+    }
 
     return jsonResponse({
       status: 'ok',

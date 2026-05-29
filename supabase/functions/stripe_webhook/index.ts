@@ -26,12 +26,10 @@ import { verifyStripeSignature } from '../../../packages/shared/src/payment/inde
 import type {
   StripeWebhookEvent,
 } from '../../../packages/shared/src/payment/index.ts';
-import { orderConfirmedSms } from '../../../packages/shared/src/payment/index.ts';
-import { acceptCarrierDelivery } from '../_shared/carrier.ts';
 import { optionalEnv } from '../_shared/env.ts';
 import { jsonResponse, serverError } from '../_shared/http.ts';
+import { applyCheckoutSessionPaid } from '../_shared/payment-reconcile.ts';
 import { serviceClient } from '../_shared/supabase.ts';
-import { dispatchSms } from '../_shared/sms.ts';
 
 const HANDLED_EVENT_TYPES = new Set([
   'checkout.session.completed',
@@ -126,108 +124,15 @@ Deno.serve(async (req) => {
     }
 
     if (event.type === 'checkout.session.completed') {
-      // Return the updated row so we can confirm a row was actually changed.
-      // Supabase resolves with error:null and data:[] when zero rows match,
-      // so we must inspect data rather than relying on the absence of an error.
-      const { data: updatedRows, error } = await client
-        .from('orders')
-        .update({
-          status: 'paid',
-          paid_at: new Date().toISOString(),
-          stripe_payment_intent_id: paymentIntentId,
-          stripe_checkout_session_id:
-            typeof data['id'] === 'string' ? (data['id'] as string) : null,
-        })
-        .eq('id', orderId)
-        // Guard against re-applying if the order is already past pending_payment.
-        .eq('status', 'pending_payment')
-        .select('id')
-        .maybeSingle();
-      if (error) throw error;
-
-      // Only run downstream side effects (SMS + carrier accept) when
-      // this event actually flipped the status. updatedRows is null when
-      // zero rows matched (order already paid or further along),
-      // preventing duplicates on Stripe retries.
-      if (updatedRows) {
-        // Single fetch shared by both side-effect blocks below — pulls
-        // everything we need for the confirmation SMS AND the carrier
-        // accept (markup_bps + carrier_tip_cents).
-        const { data: orderRow } = await client
-          .from('orders')
-          .select(
-            'customer_phone, restaurant_id, total_cents, tip_cents, carrier_tip_cents, fulfillment, restaurants(name, display_name, carrier_markup_bps), order_items(is_alcohol)',
-          )
-          .eq('id', orderId)
-          .single();
-        const restaurantData = orderRow?.restaurants as
-          | { name: string; display_name: string | null; carrier_markup_bps: number }
-          | null;
-
-        // --- Customer confirmation SMS ---
-        if (orderRow?.customer_phone) {
-          try {
-            const restaurantName =
-              restaurantData?.display_name ?? restaurantData?.name ?? 'Your restaurant';
-            const items =
-              (orderRow.order_items as { is_alcohol: boolean }[] | null) ?? [];
-            const hasAlcohol = items.some((i) => i.is_alcohol === true);
-            await dispatchSms(client, {
-              restaurant_id: orderRow.restaurant_id,
-              to: orderRow.customer_phone,
-              body: orderConfirmedSms({
-                restaurant_name: restaurantName,
-                total_cents: orderRow.total_cents,
-                tip_cents: orderRow.tip_cents,
-                has_alcohol: hasAlcohol,
-                fulfillment: orderRow.fulfillment,
-              }),
-              purpose: 'order_confirmed',
-              order_id: orderId,
-            });
-          } catch (smsErr) {
-            console.error('[stripe_webhook] order_confirmed SMS failed (non-fatal)', smsErr);
-          }
-        }
-
-        // --- Carrier accept (post-charge, per #325) ---
-        // DoorDash accept moved here from create_payment_session: customer
-        // has now actually paid, so committing to a Dasher no longer means
-        // "potentially eat a $5 cancel fee on an abandoned cart". If the
-        // 5-min DoorDash quote expired during the gap, acceptCarrierDelivery
-        // re-quotes with a fresh external_delivery_id and retries once
-        // (#320 + #321). Accept failure is non-fatal — customer is paid,
-        // admin must reconcile (manual retry / refund / out-of-band
-        // dispatch). Future incident_events surface (#323) will capture
-        // these for in-product visibility.
-        if (orderRow?.fulfillment === 'delivery') {
-          try {
-            const { data: carrierRow } = await client
-              .from('carrier_deliveries')
-              .select('external_delivery_id, status')
-              .eq('order_id', orderId)
-              .eq('provider', 'doordash')
-              .maybeSingle();
-            if (carrierRow && carrierRow.status === 'quote') {
-              await acceptCarrierDelivery(client, {
-                order_id: orderId,
-                external_delivery_id: carrierRow.external_delivery_id,
-                tip_cents: orderRow.carrier_tip_cents ?? 0,
-                markup_bps: restaurantData?.carrier_markup_bps ?? 1000,
-              });
-            }
-            // No carrier row OR row past 'quote' → no-op. The former
-            // means the page-load quote step never ran (rare; e.g.
-            // legacy order created via direct admin path); the latter
-            // means accept has already happened (idempotent replay).
-          } catch (acceptErr) {
-            console.error(
-              '[stripe_webhook] carrier accept failed (non-fatal — customer paid, admin must reconcile)',
-              acceptErr,
-            );
-          }
-        }
-      }
+      // Guarded paid flip + post-charge side effects (confirmation SMS,
+      // carrier accept). Shared with the reconciliation paths (#364) so
+      // a webhook-driven flip and a Stripe-reconciled flip behave
+      // identically; the guard inside makes Stripe retries idempotent.
+      await applyCheckoutSessionPaid(client, {
+        orderId,
+        paymentIntentId,
+        sessionId: typeof data['id'] === 'string' ? (data['id'] as string) : null,
+      });
     } else if (
       event.type === 'payment_intent.payment_failed' ||
       event.type === 'checkout.session.expired'

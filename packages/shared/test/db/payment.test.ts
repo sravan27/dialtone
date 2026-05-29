@@ -410,6 +410,9 @@ describe('create_payment_session', () => {
   const createdOrderIds: string[] = [];
   afterEach(async () => {
     if (createdOrderIds.length > 0) {
+      // payment_events.order_id is ON DELETE SET NULL — clear reconcile
+      // audit rows first so deleting the order doesn't orphan them.
+      await serviceClient.from('payment_events').delete().in('order_id', createdOrderIds);
       await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
       await serviceClient.from('orders').delete().in('id', createdOrderIds);
       createdOrderIds.length = 0;
@@ -523,6 +526,82 @@ describe('create_payment_session', () => {
     );
     expect(status).toBe(404);
     expect(json.status).toBe('not_found');
+  });
+
+  // #364: a prior attempt created a Checkout Session the customer paid,
+  // but the confirming webhook was missed — the order is still
+  // pending_payment locally. Re-opening the link must NOT create a
+  // second charge; it must reconcile against Stripe and report paid.
+  // Mock retrieveCheckoutSession returns payment_status='paid' for a
+  // session id containing 'paid'.
+  it('reconciles a charged-but-webhook-missed order instead of double-charging', async () => {
+    const orderId = await createPendingOrder();
+    // Simulate the missed-webhook state: a session id Stripe will report
+    // as paid, with the order still stuck at pending_payment.
+    const paidSessionId = `cs_mock_paid_${orderId}`;
+    await serviceClient
+      .from('orders')
+      .update({ stripe_checkout_session_id: paidSessionId })
+      .eq('id', orderId);
+
+    const { status, json } = await callFn<{ status: string; order_id: string }>(
+      'create_payment_session',
+      { order_id: orderId, tip_cents: 200 },
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('already_paid');
+    expect(json.order_id).toBe(orderId);
+
+    // Order reconciled to paid — NOT re-charged. The session id is the
+    // original paid one (not overwritten by a freshly created session).
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, paid_at, stripe_payment_intent_id, stripe_checkout_session_id')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('paid');
+    expect(order?.paid_at).not.toBeNull();
+    expect(order?.stripe_payment_intent_id).toBe(`pi_mock_paid_${orderId}`);
+    expect(order?.stripe_checkout_session_id).toBe(paidSessionId);
+
+    // A reconcile audit row was written, distinct from a real webhook row.
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('kind, stripe_event_id, stripe_event_type')
+      .eq('order_id', orderId);
+    const reconcileRow = (events ?? []).find(
+      (e) => e.stripe_event_id === `reconcile_${paidSessionId}`,
+    );
+    expect(reconcileRow).toBeDefined();
+    expect(reconcileRow?.stripe_event_type).toBe('checkout.session.reconciled');
+  });
+
+  it('still creates a session when the existing session is unpaid (no false reconcile)', async () => {
+    const orderId = await createPendingOrder();
+    // An existing-but-unpaid session (mock reports payment_status='unpaid'
+    // since the id has no 'paid' marker). Reconcile must decline and the
+    // normal charge flow must proceed.
+    await serviceClient
+      .from('orders')
+      .update({ stripe_checkout_session_id: `cs_mock_${orderId}` })
+      .eq('id', orderId);
+
+    const { status, json } = await callFn<{ status: string; client_secret: string }>(
+      'create_payment_session',
+      { order_id: orderId, tip_cents: 200 },
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.client_secret).toMatch(/^cs_mock_.*_secret_mock$/);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('pending_payment');
   });
 
   it('returns 409 when the order has already been paid', async () => {
