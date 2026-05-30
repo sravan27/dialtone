@@ -8,6 +8,7 @@
  *   - voice_agent_tone (warm_casual / polished / fast_efficient)
  *   - voice_agent_name (optional spoken name)
  *   - voice_id (optional ElevenLabs voice ID override)
+ *   - voice_agent_greeting (optional custom opening greeting override)
  *   - tagline (optional ≤120-char marketing line)
  *
  * Save is per-row with optimistic feedback. Operators wanting more
@@ -122,6 +123,11 @@ export function SettingsIndexPage() {
   const [voiceIdInitial, setVoiceIdInitial] = useState<string>('');
   const [voiceIdSave, setVoiceIdSave] = useState<SaveState>({ kind: 'idle' });
 
+  // Custom opening greeting override (#260)
+  const [greeting, setGreeting] = useState<string>('');
+  const [greetingInitial, setGreetingInitial] = useState<string>('');
+  const [greetingSave, setGreetingSave] = useState<SaveState>({ kind: 'idle' });
+
   // Tagline
   const [tagline, setTagline] = useState<string>('');
   const [taglineInitial, setTaglineInitial] = useState<string>('');
@@ -135,7 +141,7 @@ export function SettingsIndexPage() {
       if (!restaurant) return;
       const { data, error } = await supabase
         .from('restaurants')
-        .select('announce_specials_in_greeting, sms_status_updates, voice_agent_tone, voice_agent_name, voice_id, tagline')
+        .select('announce_specials_in_greeting, sms_status_updates, voice_agent_tone, voice_agent_name, voice_id, voice_agent_greeting, tagline')
         .eq('id', restaurant.id)
         .single();
       if (cancelled) return;
@@ -163,6 +169,10 @@ export function SettingsIndexPage() {
       const initialVoiceId = data.voice_id ?? '';
       setVoiceIdInitial(initialVoiceId);
       setVoiceId(initialVoiceId);
+
+      const initialGreeting = data.voice_agent_greeting ?? '';
+      setGreetingInitial(initialGreeting);
+      setGreeting(initialGreeting);
 
       const initialTagline = data.tagline ?? '';
       setTaglineInitial(initialTagline);
@@ -237,6 +247,18 @@ export function SettingsIndexPage() {
         setVoiceIdInitial(trimmed);
       },
       setVoiceIdSave,
+    );
+  };
+
+  const saveGreeting = (): Promise<void> => {
+    const trimmed = greeting.trim();
+    return applyUpdate(
+      { voice_agent_greeting: trimmed === '' ? null : trimmed },
+      () => {
+        setGreeting(trimmed);
+        setGreetingInitial(trimmed);
+      },
+      setGreetingSave,
     );
   };
 
@@ -486,6 +508,50 @@ export function SettingsIndexPage() {
               >
                 Save
               </Button>
+            </div>
+          </section>
+
+          {/* Custom opening greeting (#260) */}
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Custom opening greeting</h2>
+              <p className="text-xs text-stone-500">
+                When set, this replaces the auto-generated greeting entirely and is
+                spoken verbatim. Leave blank to use the default, which adapts to your
+                tone, whether reservations are on, and today's specials. You own the
+                wording — the restaurant name, time of day, and specials are not
+                substituted in for a custom greeting.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="agent-greeting" className="sr-only">Custom opening greeting</Label>
+              <Textarea
+                id="agent-greeting"
+                rows={3}
+                value={greeting}
+                onChange={(e) => {
+                  setGreeting(e.target.value);
+                  setGreetingSave({ kind: 'idle' });
+                }}
+                placeholder="e.g. Thanks for calling Sui's Sushi — what can I get started for you?"
+              />
+              {greetingSave.kind === 'saved' && (
+                <p className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
+              )}
+              {greetingSave.kind === 'error' && (
+                <FieldError message={greetingSave.message} />
+              )}
+              <div className="flex items-center gap-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={greeting === greetingInitial || greetingSave.kind === 'saving'}
+                  loading={greetingSave.kind === 'saving'}
+                  onClick={() => void saveGreeting()}
+                >
+                  Save
+                </Button>
+              </div>
             </div>
           </section>
 
