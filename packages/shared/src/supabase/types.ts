@@ -1385,6 +1385,7 @@ export type Database = {
           voice_agent_name: string | null
           voice_agent_tone: string
           voice_id: string | null
+          website_url: string | null
         }
         Insert: {
           alcohol_enabled?: boolean
@@ -1414,6 +1415,7 @@ export type Database = {
           voice_agent_name?: string | null
           voice_agent_tone?: string
           voice_id?: string | null
+          website_url?: string | null
         }
         Update: {
           alcohol_enabled?: boolean
@@ -1443,6 +1445,7 @@ export type Database = {
           voice_agent_name?: string | null
           voice_agent_tone?: string
           voice_id?: string | null
+          website_url?: string | null
         }
         Relationships: []
       }
@@ -1745,6 +1748,7 @@ export type Database = {
       generate_payment_short_code: { Args: never; Returns: string }
       get_order_for_payment: { Args: { p_short_code: string }; Returns: Json }
       get_paid_order_totals: { Args: { p_order_id: string }; Returns: Json }
+      get_public_menu_by_slug: { Args: { p_slug: string }; Returns: Json }
       get_restaurant_branding: {
         Args: { p_order_id: string }
         Returns: {

@@ -135,13 +135,23 @@ export function SettingsIndexPage() {
   const taglineLength = tagline.length;
   const taglineTooLong = taglineLength > 120;
 
+  // Public menu (#361): the restaurant's own website URL (surfaced as a
+  // "Visit our site" link on the public menu page) + the read-only
+  // shareable menu URL derived from the existing slug.
+  const [website, setWebsite] = useState<string>('');
+  const [websiteInitial, setWebsiteInitial] = useState<string>('');
+  const [websiteSave, setWebsiteSave] = useState<SaveState>({ kind: 'idle' });
+  const [slug, setSlug] = useState<string>('');
+  const websiteValid = website.trim() === '' || /^https?:\/\/\S+$/i.test(website.trim());
+  const publicMenuUrl = slug ? `https://dialtone.menu/m/${slug}` : '';
+
   useEffect(() => {
     let cancelled = false;
     async function load(): Promise<void> {
       if (!restaurant) return;
       const { data, error } = await supabase
         .from('restaurants')
-        .select('announce_specials_in_greeting, sms_status_updates, voice_agent_tone, voice_agent_name, voice_id, voice_agent_greeting, tagline')
+        .select('announce_specials_in_greeting, sms_status_updates, voice_agent_tone, voice_agent_name, voice_id, voice_agent_greeting, tagline, website_url, slug')
         .eq('id', restaurant.id)
         .single();
       if (cancelled) return;
@@ -177,6 +187,11 @@ export function SettingsIndexPage() {
       const initialTagline = data.tagline ?? '';
       setTaglineInitial(initialTagline);
       setTagline(initialTagline);
+
+      const initialWebsite = data.website_url ?? '';
+      setWebsiteInitial(initialWebsite);
+      setWebsite(initialWebsite);
+      setSlug(data.slug ?? '');
 
       setLoading(false);
     }
@@ -271,6 +286,18 @@ export function SettingsIndexPage() {
         setTaglineInitial(trimmed);
       },
       setTaglineSave,
+    );
+  };
+
+  const saveWebsite = (): Promise<void> => {
+    const trimmed = website.trim();
+    return applyUpdate(
+      { website_url: trimmed === '' ? null : trimmed },
+      () => {
+        setWebsite(trimmed);
+        setWebsiteInitial(trimmed);
+      },
+      setWebsiteSave,
     );
   };
 
@@ -596,6 +623,67 @@ export function SettingsIndexPage() {
                   Save
                 </Button>
               </div>
+            </div>
+          </section>
+
+          {/* Public menu page (#361) */}
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Public menu page</h2>
+              <p className="text-xs text-stone-500">
+                Your menu has a shareable, always-up-to-date public URL (great for
+                QR codes and social bios). Set your website below and the menu page
+                shows a "Visit our site" link back to it.
+              </p>
+            </div>
+
+            {publicMenuUrl && (
+              <div className="space-y-1">
+                <Label>Shareable menu URL</Label>
+                <a
+                  href={publicMenuUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block break-all font-mono text-sm text-[var(--brand-primary)] hover:underline"
+                >
+                  {publicMenuUrl}
+                </a>
+              </div>
+            )}
+
+            <div className="flex items-start gap-2">
+              <div className="flex-1 space-y-1">
+                <Label htmlFor="website-url">Your website</Label>
+                <Input
+                  id="website-url"
+                  type="url"
+                  value={website}
+                  onChange={(e) => {
+                    setWebsite(e.target.value);
+                    setWebsiteSave({ kind: 'idle' });
+                  }}
+                  placeholder="https://yourrestaurant.com"
+                  aria-invalid={!websiteValid}
+                />
+                {!websiteValid && (
+                  <FieldError message="Enter a full URL starting with http:// or https://" />
+                )}
+                {websiteSave.kind === 'saved' && (
+                  <p className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
+                )}
+                {websiteSave.kind === 'error' && (
+                  <FieldError message={websiteSave.message} />
+                )}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={website === websiteInitial || !websiteValid || websiteSave.kind === 'saving'}
+                loading={websiteSave.kind === 'saving'}
+                onClick={() => void saveWebsite()}
+              >
+                Save
+              </Button>
             </div>
           </section>
         </>
