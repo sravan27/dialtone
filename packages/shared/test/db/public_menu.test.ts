@@ -23,11 +23,14 @@ interface PublicMenu {
     secondary_color: string | null;
     font: string | null;
     website_url: string | null;
+    timezone: string;
   };
   categories: Array<{
     name: string;
     description: string | null;
     sort_order: number;
+    serving_start_time: string | null;
+    serving_end_time: string | null;
     items: Array<{
       name: string;
       base_price_cents: number;
@@ -59,6 +62,8 @@ describe('get_public_menu_by_slug', () => {
     const menu = await fetchMenu('suis-sushi');
     expect(menu).not.toBeNull();
     expect(menu!.restaurant.name).toBe("Sui's Sushi");
+    // IANA timezone for client-side "served now" (dialtone_menu#27).
+    expect(menu!.restaurant.timezone).toBe('America/Chicago');
     expect(menu!.categories.length).toBeGreaterThan(0);
     expect(allItemNames(menu!).length).toBeGreaterThan(0);
 
@@ -204,7 +209,9 @@ describe('get_public_menu_by_slug', () => {
     }
   });
 
-  it('drops categories outside their per-category serving window (#214)', async () => {
+  it('shows out-of-window categories WITH their serving hours, not hidden (#361 follow-up)', async () => {
+    // A category with at least one visible item (so the empty-category
+    // drop doesn't hide it for an unrelated reason).
     const { data: cat } = await serviceClient
       .from('menu_categories')
       .select('id, name, serving_start_time, serving_end_time')
@@ -213,8 +220,8 @@ describe('get_public_menu_by_slug', () => {
       .limit(1)
       .single();
 
-    // Build a 1-hour window 3 hours ahead of the restaurant's local time,
-    // so "now" is guaranteed outside it regardless of when CI runs.
+    // A window that does NOT cover "now" (3h ahead) — under the old
+    // behavior this category vanished; now it must still appear, labeled.
     const chHour = Number(
       new Intl.DateTimeFormat('en-US', {
         timeZone: 'America/Chicago',
@@ -223,16 +230,21 @@ describe('get_public_menu_by_slug', () => {
       }).format(new Date()),
     );
     const pad = (h: number) => String(h % 24).padStart(2, '0');
-    const start = `${pad(chHour + 3)}:00:00`;
-    const end = `${pad(chHour + 4)}:00:00`;
+    const startHH = pad(chHour + 3);
+    const endHH = pad(chHour + 4);
 
     try {
       await serviceClient
         .from('menu_categories')
-        .update({ serving_start_time: start, serving_end_time: end })
+        .update({ serving_start_time: `${startHH}:00:00`, serving_end_time: `${endHH}:00:00` })
         .eq('id', cat!.id);
       const menu = await fetchMenu('suis-sushi');
-      expect(menu!.categories.map((c) => c.name)).not.toContain(cat!.name);
+      const returned = menu!.categories.find((c) => c.name === cat!.name);
+      // Still present despite being out-of-window…
+      expect(returned).toBeDefined();
+      // …and carrying its serving-hours label as HH:MM.
+      expect(returned!.serving_start_time).toBe(`${startHH}:00`);
+      expect(returned!.serving_end_time).toBe(`${endHH}:00`);
     } finally {
       await serviceClient
         .from('menu_categories')
@@ -242,6 +254,15 @@ describe('get_public_menu_by_slug', () => {
         })
         .eq('id', cat!.id);
     }
+  });
+
+  it('reports null serving hours for an always-available category', async () => {
+    const menu = await fetchMenu('suis-sushi');
+    // The seed has no per-category windows, so categories are always-on.
+    const anyCat = menu!.categories[0];
+    expect(anyCat).toBeDefined();
+    expect(anyCat!.serving_start_time).toBeNull();
+    expect(anyCat!.serving_end_time).toBeNull();
   });
 
   it('cannot be reached for an inactive restaurant', async () => {
