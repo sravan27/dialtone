@@ -293,7 +293,7 @@ export function KnowledgePage() {
         </div>
       )}
 
-      <PreviewPanel restaurantId={restaurant?.id ?? ''} />
+      <PreviewPanel restaurantId={restaurant?.id ?? ''} menuItems={menuItems} />
 
       {(creating || editing) && restaurant && (
         <SourceModal
@@ -449,9 +449,16 @@ interface PreviewResult {
   debug: { threshold: number; category_used: string; embedding_mode: string };
 }
 
-function PreviewPanel({ restaurantId }: { restaurantId: string }) {
+function PreviewPanel({
+  restaurantId,
+  menuItems,
+}: {
+  restaurantId: string;
+  menuItems: MenuItemOption[];
+}) {
   const [question, setQuestion] = useState('');
   const [categoryHint, setCategoryHint] = useState<string>('');
+  const [itemId, setItemId] = useState<string>('');
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<PreviewResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -472,6 +479,7 @@ function PreviewPanel({ restaurantId }: { restaurantId: string }) {
           restaurant_id: restaurantId,
           question,
           category_hint: categoryHint || undefined,
+          menu_item_id: itemId || undefined,
         }),
       });
       if (!res.ok) {
@@ -512,6 +520,20 @@ function PreviewPanel({ restaurantId }: { restaurantId: string }) {
             <option value="">— Any —</option>
             {KNOWLEDGE_CATEGORIES.map((c) => (
               <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="kb-item-scope">Item scope (optional)</Label>
+          <select
+            id="kb-item-scope"
+            value={itemId}
+            onChange={(e) => setItemId(e.target.value)}
+            className="rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-stone-950 px-3 py-2 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+          >
+            <option value="">— No item —</option>
+            {menuItems.map((m) => (
+              <option key={m.id} value={m.id}>{m.name}</option>
             ))}
           </select>
         </div>

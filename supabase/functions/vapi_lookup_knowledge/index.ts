@@ -35,6 +35,7 @@ import {
   applyThresholds,
 } from '../../../packages/shared/src/voice/knowledge.ts';
 import { embedText } from '../../../packages/shared/src/voice/embedding.ts';
+import { resolveMenuItemId } from '../../../packages/shared/src/voice/menu.ts';
 import { loadCallState, saveCallState } from '../_shared/call-state.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import {
@@ -50,6 +51,9 @@ const RequestSchema = z.object({
   arguments: z.object({
     question: z.string().min(1).max(1000),
     category_hint: z.string().min(1).max(40).optional(),
+    // #294 slice 2 — when the question is about a specific dish, the agent
+    // passes its name; we resolve it to a menu_item_id and scope retrieval.
+    item_name: z.string().min(1).max(200).optional(),
   }),
 });
 
@@ -73,6 +77,21 @@ Deno.serve(async (req) => {
     const state = await loadCallState(client, call_id);
     if (!state) return notFound(`No active call ${call_id}`);
 
+    // #294 slice 2 — when the agent names a specific item, conservatively
+    // resolve it to a menu_item_id to scope retrieval. Unresolvable /
+    // ambiguous names fall through to un-scoped retrieval (no behavior
+    // change), so a bad name never blocks an answer — worst case it just
+    // doesn't get the item boost.
+    let scopedItemId: string | null = null;
+    if (args.item_name) {
+      const { data: items } = await client
+        .from('menu_items')
+        .select('id, name')
+        .eq('restaurant_id', state.restaurant_id)
+        .eq('is_active', true);
+      scopedItemId = resolveMenuItemId(items ?? [], args.item_name);
+    }
+
     // Embed the caller's question. Mock-mode falls through automatically.
     const { vector, mode } = await embedText(args.question);
 
@@ -84,6 +103,7 @@ Deno.serve(async (req) => {
       p_restaurant_id: state.restaurant_id,
       p_query_embedding: embeddingStr,
       p_limit: RAW_FETCH_K,
+      p_menu_item_id: scopedItemId,
     });
     if (rawErr) throw rawErr;
 
@@ -121,6 +141,14 @@ Deno.serve(async (req) => {
         category_used: categoryUsed,
         embedding_mode: mode,
         raw_candidates: rows.length,
+        // #294 slice 2 — surface whether the named item resolved, so a
+        // mis-named item that fell back to un-scoped is visible in logs.
+        item_scope:
+          args.item_name == null
+            ? 'none'
+            : scopedItemId
+              ? 'resolved'
+              : 'unresolved',
       },
     };
 

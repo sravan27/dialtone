@@ -37,6 +37,10 @@ const RequestSchema = z.object({
   restaurant_id: z.string().regex(/^[0-9a-f-]{36}$/i, 'Expected UUID-shaped string'),
   question: z.string().min(1).max(1000),
   category_hint: z.string().min(1).max(40).optional(),
+  // #294 slice 2 — optional item scope so operators can preview the
+  // item-scoped retrieval the agent gets. The admin form passes a real
+  // menu_item_id straight from its loaded menu (no name resolution needed).
+  menu_item_id: z.string().regex(/^[0-9a-f-]{36}$/i, 'Expected UUID-shaped string').optional(),
 });
 
 interface KnowledgeRow {
@@ -75,7 +79,7 @@ Deno.serve(async (req) => {
     // authenticated principals.
     const parsed = RequestSchema.safeParse(await readJson(req));
     if (!parsed.success) return badRequest('Invalid payload', parsed.error.flatten());
-    const { restaurant_id, question, category_hint } = parsed.data;
+    const { restaurant_id, question, category_hint, menu_item_id } = parsed.data;
 
     const service = serviceClient();
 
@@ -96,6 +100,7 @@ Deno.serve(async (req) => {
       p_restaurant_id: restaurant_id,
       p_query_embedding: embeddingStr,
       p_limit: RAW_FETCH_K,
+      p_menu_item_id: menu_item_id ?? null,
     });
     if (rawErr) throw rawErr;
 
