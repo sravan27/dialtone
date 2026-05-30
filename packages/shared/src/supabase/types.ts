@@ -388,6 +388,7 @@ export type Database = {
           index_status: Database["public"]["Enums"]["knowledge_index_status"]
           indexed_at: string | null
           is_active: boolean
+          menu_item_id: string | null
           restaurant_id: string
           title: string
           updated_at: string
@@ -401,6 +402,7 @@ export type Database = {
           index_status?: Database["public"]["Enums"]["knowledge_index_status"]
           indexed_at?: string | null
           is_active?: boolean
+          menu_item_id?: string | null
           restaurant_id: string
           title: string
           updated_at?: string
@@ -414,11 +416,19 @@ export type Database = {
           index_status?: Database["public"]["Enums"]["knowledge_index_status"]
           indexed_at?: string | null
           is_active?: boolean
+          menu_item_id?: string | null
           restaurant_id?: string
           title?: string
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "knowledge_sources_menu_item_id_fkey"
+            columns: ["menu_item_id"]
+            isOneToOne: false
+            referencedRelation: "menu_items"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "knowledge_sources_restaurant_id_fkey"
             columns: ["restaurant_id"]
@@ -1766,6 +1776,7 @@ export type Database = {
         Args: {
           p_category?: string
           p_limit?: number
+          p_menu_item_id?: string
           p_query_embedding: string
           p_restaurant_id: string
         }
