@@ -36,6 +36,12 @@ import { Modal } from '../../components/ui/modal';
 import { Spinner } from '../../components/ui/spinner';
 
 type KnowledgeSource = Database['public']['Tables']['knowledge_sources']['Row'];
+
+/** Minimal menu-item shape for the menu_detail link selector (#294). */
+interface MenuItemOption {
+  id: string;
+  name: string;
+}
 type KnowledgeIndexStatus = Database['public']['Enums']['knowledge_index_status'];
 
 const FUNCTIONS_URL =
@@ -71,6 +77,7 @@ export function KnowledgePage() {
   const [showInactive, setShowInactive] = useState(false);
   const [editing, setEditing] = useState<KnowledgeSource | null>(null);
   const [creating, setCreating] = useState(false);
+  const [menuItems, setMenuItems] = useState<MenuItemOption[]>([]);
   const [error, setError] = useState<string | null>(null);
   const pollTimers = useRef<Record<string, ReturnType<typeof setInterval>>>({});
 
@@ -106,6 +113,22 @@ export function KnowledgePage() {
   }, [restaurant]);
 
   useEffect(() => { void fetchRows(); }, [fetchRows]);
+
+  // Active menu items for the menu_detail link selector (#294).
+  useEffect(() => {
+    if (!restaurant) return;
+    let cancelled = false;
+    void (async () => {
+      const { data } = await supabase
+        .from('menu_items')
+        .select('id, name')
+        .eq('restaurant_id', restaurant.id)
+        .eq('is_active', true)
+        .order('name');
+      if (!cancelled) setMenuItems((data ?? []) as MenuItemOption[]);
+    })();
+    return () => { cancelled = true; };
+  }, [restaurant]);
 
   // Cleanup any in-flight pollers on unmount.
   useEffect(() => {
@@ -270,12 +293,13 @@ export function KnowledgePage() {
         </div>
       )}
 
-      <PreviewPanel restaurantId={restaurant?.id ?? ''} />
+      <PreviewPanel restaurantId={restaurant?.id ?? ''} menuItems={menuItems} />
 
       {(creating || editing) && restaurant && (
         <SourceModal
           restaurantId={restaurant.id}
           editing={editing}
+          menuItems={menuItems}
           onClose={() => { setCreating(false); setEditing(null); }}
           onSaved={async (id) => {
             await fetchRows();
@@ -291,15 +315,17 @@ export function KnowledgePage() {
 interface SourceModalProps {
   restaurantId: string;
   editing: KnowledgeSource | null;
+  menuItems: MenuItemOption[];
   onClose: () => void;
   onSaved: (sourceId: string) => Promise<void>;
 }
 
-function SourceModal({ restaurantId, editing, onClose, onSaved }: SourceModalProps) {
+function SourceModal({ restaurantId, editing, menuItems, onClose, onSaved }: SourceModalProps) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm<KnowledgeSourceValues>({
     resolver: zodResolver(KnowledgeSourceSchema),
@@ -309,23 +335,35 @@ function SourceModal({ restaurantId, editing, onClose, onSaved }: SourceModalPro
           category: editing.category as KnowledgeSourceValues['category'],
           body: editing.body,
           is_active: editing.is_active,
+          menu_item_id: editing.menu_item_id,
         }
-      : { title: '', category: 'faq', body: '', is_active: true },
+      : { title: '', category: 'faq', body: '', is_active: true, menu_item_id: null },
   });
+
+  // The menu-item link only applies to menu_detail sources.
+  const category = watch('category');
+  const isMenuDetail = category === 'menu_detail';
 
   const onSubmit = async (values: KnowledgeSourceValues) => {
     setSubmitError(null);
+    // Clear the item link for any non-menu_detail category so a category
+    // change doesn't leave a stale link behind.
+    const linked = values.category === 'menu_detail' ? values.menu_item_id : null;
+    const payload = {
+      ...values,
+      menu_item_id: linked ? linked : null, // '' / undefined / null -> null
+    };
     if (editing) {
       const { error } = await supabase
         .from('knowledge_sources')
-        .update(values)
+        .update(payload)
         .eq('id', editing.id);
       if (error) { setSubmitError(error.message); return; }
       await onSaved(editing.id);
     } else {
       const { data, error } = await supabase
         .from('knowledge_sources')
-        .insert({ ...values, restaurant_id: restaurantId })
+        .insert({ ...payload, restaurant_id: restaurantId })
         .select('id')
         .single();
       if (error || !data) { setSubmitError(error?.message ?? 'Insert failed'); return; }
@@ -360,6 +398,26 @@ function SourceModal({ restaurantId, editing, onClose, onSaved }: SourceModalPro
           </select>
           <FieldError message={errors.category?.message} />
         </div>
+        {isMenuDetail && (
+          <div className="space-y-1.5">
+            <Label htmlFor="kb-item">Linked menu item (optional)</Label>
+            <select
+              id="kb-item"
+              {...register('menu_item_id')}
+              className="w-full rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-stone-950 px-3 py-2 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+            >
+              <option value="">— No specific item (general menu detail) —</option>
+              {menuItems.map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+            <p className="text-xs text-stone-500">
+              Link this source to a specific item so item-questions (allergens, prep,
+              substitutions) retrieve it ahead of general content.
+            </p>
+            <FieldError message={errors.menu_item_id?.message} />
+          </div>
+        )}
         <div className="space-y-1.5">
           <Label htmlFor="kb-body">Body</Label>
           <Textarea
@@ -391,9 +449,16 @@ interface PreviewResult {
   debug: { threshold: number; category_used: string; embedding_mode: string };
 }
 
-function PreviewPanel({ restaurantId }: { restaurantId: string }) {
+function PreviewPanel({
+  restaurantId,
+  menuItems,
+}: {
+  restaurantId: string;
+  menuItems: MenuItemOption[];
+}) {
   const [question, setQuestion] = useState('');
   const [categoryHint, setCategoryHint] = useState<string>('');
+  const [itemId, setItemId] = useState<string>('');
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<PreviewResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -414,6 +479,7 @@ function PreviewPanel({ restaurantId }: { restaurantId: string }) {
           restaurant_id: restaurantId,
           question,
           category_hint: categoryHint || undefined,
+          menu_item_id: itemId || undefined,
         }),
       });
       if (!res.ok) {
@@ -454,6 +520,20 @@ function PreviewPanel({ restaurantId }: { restaurantId: string }) {
             <option value="">— Any —</option>
             {KNOWLEDGE_CATEGORIES.map((c) => (
               <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="kb-item-scope">Item scope (optional)</Label>
+          <select
+            id="kb-item-scope"
+            value={itemId}
+            onChange={(e) => setItemId(e.target.value)}
+            className="rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-stone-950 px-3 py-2 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-1 focus:ring-[var(--brand-primary)]"
+          >
+            <option value="">— No item —</option>
+            {menuItems.map((m) => (
+              <option key={m.id} value={m.id}>{m.name}</option>
             ))}
           </select>
         </div>

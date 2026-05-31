@@ -23,6 +23,35 @@ import {
 import { useElapsedTimer } from './hooks/useElapsedTimer';
 import { supabase } from './lib/supabase';
 import { useTheme } from './lib/theme-context';
+import {
+  ALERT_SOUNDS,
+  buildAlertSchedule,
+  coerceAlertSound,
+  coerceAlertVolume,
+  playSchedule,
+  type AlertSoundId,
+} from './lib/sounds';
+
+const ALERT_SOUND_KEY = 'dialtone.kitchen.alertSound';
+const ALERT_VOLUME_KEY = 'dialtone.kitchen.alertVolume';
+
+function readStoredAlertSound(): AlertSoundId {
+  if (typeof window === 'undefined') return coerceAlertSound(null);
+  try {
+    return coerceAlertSound(window.localStorage.getItem(ALERT_SOUND_KEY));
+  } catch {
+    return coerceAlertSound(null);
+  }
+}
+
+function readStoredAlertVolume(): number {
+  if (typeof window === 'undefined') return coerceAlertVolume(null);
+  try {
+    return coerceAlertVolume(window.localStorage.getItem(ALERT_VOLUME_KEY));
+  } catch {
+    return coerceAlertVolume(null);
+  }
+}
 
 // Kitchen-context fallbacks for restaurants without explicit brand colors.
 // These match the kitchen's existing accent tokens (apps/kitchen/src/index.css
@@ -251,6 +280,9 @@ function KitchenBoard({
   const [mutatingIds, setMutatingIds] = useState<string[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [soundEnabled, setSoundEnabled] = useState(false);
+  // Per-device alert preset + volume (#347), persisted in localStorage.
+  const [alertSound, setAlertSound] = useState<AlertSoundId>(readStoredAlertSound);
+  const [alertVolume, setAlertVolume] = useState<number>(readStoredAlertVolume);
   const [unseenPaidOrderIds, setUnseenPaidOrderIds] = useState<string[]>([]);
   // Coarse "now" timestamp — drives the Scheduled→New promotion at the
   // SCHEDULED_PROMOTE_MINUTES threshold. Tick every 60s; sub-minute
@@ -434,26 +466,30 @@ function KitchenBoard({
         return;
       }
 
-      const now = context.currentTime;
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-
-      oscillator.type = 'triangle';
-      oscillator.frequency.setValueAtTime(880, now);
-      oscillator.frequency.exponentialRampToValueAtTime(660, now + 0.18);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.18, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
-
-      oscillator.connect(gain);
-      gain.connect(context.destination);
-      oscillator.start(now);
-      oscillator.stop(now + 0.24);
+      playSchedule(context, buildAlertSchedule(alertSound, alertVolume));
     } catch (error) {
       console.error('Failed to play kitchen alert', error);
       setSoundEnabled(false);
     }
-  }, [enableSound]);
+  }, [enableSound, alertSound, alertVolume]);
+
+  const changeAlertSound = useCallback((id: AlertSoundId) => {
+    setAlertSound(id);
+    try {
+      window.localStorage.setItem(ALERT_SOUND_KEY, id);
+    } catch {
+      // localStorage may be disabled — keep the in-session selection.
+    }
+  }, []);
+
+  const changeAlertVolume = useCallback((volume: number) => {
+    setAlertVolume(volume);
+    try {
+      window.localStorage.setItem(ALERT_VOLUME_KEY, String(volume));
+    } catch {
+      // localStorage may be disabled — keep the in-session selection.
+    }
+  }, []);
 
   const playAlert = useCallback(async () => {
     if (!soundEnabled) {
@@ -711,6 +747,31 @@ function KitchenBoard({
               {soundEnabled ? 'Sound armed' : 'Enable sound'}
             </FlatButton>
             <FlatButton onClick={() => { void testSound(); }}>Test sound</FlatButton>
+            <label className="sr-only" htmlFor="alert-sound">Alert sound</label>
+            <select
+              id="alert-sound"
+              value={alertSound}
+              onChange={(e) => changeAlertSound(e.target.value as AlertSoundId)}
+              title="Alert sound"
+              className="min-h-9 rounded border border-line bg-rail px-2 text-sm text-fg-muted transition hover:border-[var(--brand-primary-tint-30)] hover:text-[var(--brand-primary)]"
+            >
+              {ALERT_SOUNDS.map((s) => (
+                <option key={s.id} value={s.id}>{s.label}</option>
+              ))}
+            </select>
+            <label className="flex items-center gap-1.5 text-xs text-fg-muted" title="Alert volume">
+              <span aria-hidden>🔊</span>
+              <span className="sr-only">Alert volume</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(alertVolume * 100)}
+                onChange={(e) => changeAlertVolume(Number(e.target.value) / 100)}
+                className="h-1.5 w-24 accent-[var(--brand-primary)]"
+              />
+            </label>
             <FlatButton onClick={() => { void onSignOut(); }}>Sign out</FlatButton>
             <button
               type="button"

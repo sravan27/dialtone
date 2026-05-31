@@ -437,6 +437,11 @@ export const KnowledgeSourceSchema = z.object({
   category: z.enum(KNOWLEDGE_CATEGORIES),
   body: z.string().min(1, 'Body cannot be empty').max(20000),
   is_active: z.boolean(),
+  // Optional link to a specific menu item (#294). The <select> yields ''
+  // for "no item"; the modal coerces '' -> null at submit. No uuid format
+  // check here — the values are our own menu item ids and the FK enforces
+  // validity — and a format check would complicate RHF's input typing.
+  menu_item_id: z.string().nullable().optional(),
 });
 
 export type KnowledgeSourceValues = z.infer<typeof KnowledgeSourceSchema>;

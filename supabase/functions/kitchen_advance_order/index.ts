@@ -89,7 +89,7 @@ Deno.serve(async (req) => {
     // Look up the order first to verify restaurant ownership.
     const { data: order, error: orderErr } = await service
       .from('orders')
-      .select('id, status, restaurant_id, customer_phone, restaurants(name, display_name)')
+      .select('id, status, restaurant_id, customer_phone, restaurants(name, display_name, sms_status_updates)')
       .eq('id', body.order_id)
       .single();
     if (orderErr) throw orderErr;
@@ -136,10 +136,19 @@ Deno.serve(async (req) => {
     }
 
     // Dispatch SMS — non-fatal on failure.
-    const r = order.restaurants as { name: string; display_name: string | null } | null;
+    const r = order.restaurants as
+      | { name: string; display_name: string | null; sms_status_updates: boolean }
+      | null;
     const restaurantName = r?.display_name ?? r?.name ?? 'Your restaurant';
+    // Operator opt-out (#262): when sms_status_updates is false the
+    // restaurant has turned off customer order-status texts (counter
+    // service, high-volume pickup). The status flip above still persists
+    // and the kitchen board advances normally — we just don't text the
+    // customer. Default true, so existing restaurants are unaffected.
+    // Do NOT remove this gate "to simplify" — it's an intentional setting.
+    const statusSmsEnabled = r?.sms_status_updates ?? true;
     try {
-      if (order.customer_phone) {
+      if (order.customer_phone && statusSmsEnabled) {
         let body_text: string;
         if (transition.smsPurpose === 'order_preparing') {
           body_text = orderPreparingSms({ restaurant_name: restaurantName });

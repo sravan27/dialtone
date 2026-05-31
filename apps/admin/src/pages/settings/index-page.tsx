@@ -8,6 +8,7 @@
  *   - voice_agent_tone (warm_casual / polished / fast_efficient)
  *   - voice_agent_name (optional spoken name)
  *   - voice_id (optional ElevenLabs voice ID override)
+ *   - voice_agent_greeting (optional custom opening greeting override)
  *   - tagline (optional ≤120-char marketing line)
  *
  * Save is per-row with optimistic feedback. Operators wanting more
@@ -55,6 +56,12 @@ const TONE_OPTIONS: ReadonlyArray<{ value: ToneName; label: string; helper: stri
 
 const SUB_PAGE_CARDS: ReadonlyArray<{ to: string; title: string; description: string }> = [
   {
+    to: '/settings/operations',
+    title: 'Operations',
+    description:
+      'Sales tax rate and delivery settings (enabled, radius, fee, order minimum) for this location.',
+  },
+  {
     to: '/settings/payments',
     title: 'Payments',
     description:
@@ -96,6 +103,11 @@ export function SettingsIndexPage() {
   const [announceSpecialsInitial, setAnnounceSpecialsInitial] = useState(false);
   const [specialsSave, setSpecialsSave] = useState<SaveState>({ kind: 'idle' });
 
+  // Order-status SMS opt-out (#262)
+  const [statusSms, setStatusSms] = useState(true);
+  const [statusSmsInitial, setStatusSmsInitial] = useState(true);
+  const [statusSmsSave, setStatusSmsSave] = useState<SaveState>({ kind: 'idle' });
+
   // Voice agent tone
   const [tone, setTone] = useState<ToneName>('warm_casual');
   const [toneInitial, setToneInitial] = useState<ToneName>('warm_casual');
@@ -111,6 +123,11 @@ export function SettingsIndexPage() {
   const [voiceIdInitial, setVoiceIdInitial] = useState<string>('');
   const [voiceIdSave, setVoiceIdSave] = useState<SaveState>({ kind: 'idle' });
 
+  // Custom opening greeting override (#260)
+  const [greeting, setGreeting] = useState<string>('');
+  const [greetingInitial, setGreetingInitial] = useState<string>('');
+  const [greetingSave, setGreetingSave] = useState<SaveState>({ kind: 'idle' });
+
   // Tagline
   const [tagline, setTagline] = useState<string>('');
   const [taglineInitial, setTaglineInitial] = useState<string>('');
@@ -118,13 +135,23 @@ export function SettingsIndexPage() {
   const taglineLength = tagline.length;
   const taglineTooLong = taglineLength > 120;
 
+  // Public menu (#361): the restaurant's own website URL (surfaced as a
+  // "Visit our site" link on the public menu page) + the read-only
+  // shareable menu URL derived from the existing slug.
+  const [website, setWebsite] = useState<string>('');
+  const [websiteInitial, setWebsiteInitial] = useState<string>('');
+  const [websiteSave, setWebsiteSave] = useState<SaveState>({ kind: 'idle' });
+  const [slug, setSlug] = useState<string>('');
+  const websiteValid = website.trim() === '' || /^https?:\/\/\S+$/i.test(website.trim());
+  const publicMenuUrl = slug ? `https://dialtone.menu/m/${slug}` : '';
+
   useEffect(() => {
     let cancelled = false;
     async function load(): Promise<void> {
       if (!restaurant) return;
       const { data, error } = await supabase
         .from('restaurants')
-        .select('announce_specials_in_greeting, voice_agent_tone, voice_agent_name, voice_id, tagline')
+        .select('announce_specials_in_greeting, sms_status_updates, voice_agent_tone, voice_agent_name, voice_id, voice_agent_greeting, tagline, website_url, slug')
         .eq('id', restaurant.id)
         .single();
       if (cancelled) return;
@@ -138,6 +165,9 @@ export function SettingsIndexPage() {
       setAnnounceSpecialsInitial(data.announce_specials_in_greeting);
       setAnnounceSpecials(data.announce_specials_in_greeting);
 
+      setStatusSmsInitial(data.sms_status_updates);
+      setStatusSms(data.sms_status_updates);
+
       const initialTone = (data.voice_agent_tone ?? 'warm_casual') as ToneName;
       setToneInitial(initialTone);
       setTone(initialTone);
@@ -150,9 +180,18 @@ export function SettingsIndexPage() {
       setVoiceIdInitial(initialVoiceId);
       setVoiceId(initialVoiceId);
 
+      const initialGreeting = data.voice_agent_greeting ?? '';
+      setGreetingInitial(initialGreeting);
+      setGreeting(initialGreeting);
+
       const initialTagline = data.tagline ?? '';
       setTaglineInitial(initialTagline);
       setTagline(initialTagline);
+
+      const initialWebsite = data.website_url ?? '';
+      setWebsiteInitial(initialWebsite);
+      setWebsite(initialWebsite);
+      setSlug(data.slug ?? '');
 
       setLoading(false);
     }
@@ -192,6 +231,13 @@ export function SettingsIndexPage() {
       setSpecialsSave,
     );
 
+  const saveStatusSms = (): Promise<void> =>
+    applyUpdate(
+      { sms_status_updates: statusSms },
+      () => setStatusSmsInitial(statusSms),
+      setStatusSmsSave,
+    );
+
   const saveTone = (): Promise<void> =>
     applyUpdate({ voice_agent_tone: tone }, () => setToneInitial(tone), setToneSave);
 
@@ -219,6 +265,18 @@ export function SettingsIndexPage() {
     );
   };
 
+  const saveGreeting = (): Promise<void> => {
+    const trimmed = greeting.trim();
+    return applyUpdate(
+      { voice_agent_greeting: trimmed === '' ? null : trimmed },
+      () => {
+        setGreeting(trimmed);
+        setGreetingInitial(trimmed);
+      },
+      setGreetingSave,
+    );
+  };
+
   const saveTagline = (): Promise<void> => {
     const trimmed = tagline.trim();
     return applyUpdate(
@@ -228,6 +286,18 @@ export function SettingsIndexPage() {
         setTaglineInitial(trimmed);
       },
       setTaglineSave,
+    );
+  };
+
+  const saveWebsite = (): Promise<void> => {
+    const trimmed = website.trim();
+    return applyUpdate(
+      { website_url: trimmed === '' ? null : trimmed },
+      () => {
+        setWebsite(trimmed);
+        setWebsiteInitial(trimmed);
+      },
+      setWebsiteSave,
     );
   };
 
@@ -290,6 +360,47 @@ export function SettingsIndexPage() {
               )}
               {specialsSave.kind === 'error' && (
                 <FieldError message={specialsSave.message} />
+              )}
+            </div>
+          </section>
+
+          {/* Order-status text messages (#262) */}
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Order-status text messages</h2>
+              <p className="text-xs text-stone-500">
+                Texts the customer when their order is being prepared and when it's
+                ready. Turn off for counter service or high-volume operations. The
+                order-confirmation text (with the receipt) always sends.
+              </p>
+            </div>
+            <label className="flex items-center gap-3 text-sm text-stone-700 dark:text-stone-300">
+              <input
+                type="checkbox"
+                checked={statusSms}
+                onChange={(e) => {
+                  setStatusSms(e.target.checked);
+                  setStatusSmsSave({ kind: 'idle' });
+                }}
+                className="h-4 w-4 accent-[var(--brand-primary)]"
+              />
+              Send order-status text messages
+            </label>
+            <div className="flex items-center gap-3">
+              <Button
+                type="button"
+                size="sm"
+                disabled={statusSms === statusSmsInitial || statusSmsSave.kind === 'saving'}
+                loading={statusSmsSave.kind === 'saving'}
+                onClick={() => void saveStatusSms()}
+              >
+                Save
+              </Button>
+              {statusSmsSave.kind === 'saved' && (
+                <span className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</span>
+              )}
+              {statusSmsSave.kind === 'error' && (
+                <FieldError message={statusSmsSave.message} />
               )}
             </div>
           </section>
@@ -427,6 +538,50 @@ export function SettingsIndexPage() {
             </div>
           </section>
 
+          {/* Custom opening greeting (#260) */}
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Custom opening greeting</h2>
+              <p className="text-xs text-stone-500">
+                When set, this replaces the auto-generated greeting entirely and is
+                spoken verbatim. Leave blank to use the default, which adapts to your
+                tone, whether reservations are on, and today's specials. You own the
+                wording — the restaurant name, time of day, and specials are not
+                substituted in for a custom greeting.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="agent-greeting" className="sr-only">Custom opening greeting</Label>
+              <Textarea
+                id="agent-greeting"
+                rows={3}
+                value={greeting}
+                onChange={(e) => {
+                  setGreeting(e.target.value);
+                  setGreetingSave({ kind: 'idle' });
+                }}
+                placeholder="e.g. Thanks for calling Sui's Sushi — what can I get started for you?"
+              />
+              {greetingSave.kind === 'saved' && (
+                <p className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
+              )}
+              {greetingSave.kind === 'error' && (
+                <FieldError message={greetingSave.message} />
+              )}
+              <div className="flex items-center gap-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={greeting === greetingInitial || greetingSave.kind === 'saving'}
+                  loading={greetingSave.kind === 'saving'}
+                  onClick={() => void saveGreeting()}
+                >
+                  Save
+                </Button>
+              </div>
+            </div>
+          </section>
+
           {/* Tagline */}
           <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
             <div className="space-y-1">
@@ -468,6 +623,67 @@ export function SettingsIndexPage() {
                   Save
                 </Button>
               </div>
+            </div>
+          </section>
+
+          {/* Public menu page (#361) */}
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Public menu page</h2>
+              <p className="text-xs text-stone-500">
+                Your menu has a shareable, always-up-to-date public URL (great for
+                QR codes and social bios). Set your website below and the menu page
+                shows a "Visit our site" link back to it.
+              </p>
+            </div>
+
+            {publicMenuUrl && (
+              <div className="space-y-1">
+                <Label>Shareable menu URL</Label>
+                <a
+                  href={publicMenuUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block break-all font-mono text-sm text-[var(--brand-primary)] hover:underline"
+                >
+                  {publicMenuUrl}
+                </a>
+              </div>
+            )}
+
+            <div className="flex items-start gap-2">
+              <div className="flex-1 space-y-1">
+                <Label htmlFor="website-url">Your website</Label>
+                <Input
+                  id="website-url"
+                  type="url"
+                  value={website}
+                  onChange={(e) => {
+                    setWebsite(e.target.value);
+                    setWebsiteSave({ kind: 'idle' });
+                  }}
+                  placeholder="https://yourrestaurant.com"
+                  aria-invalid={!websiteValid}
+                />
+                {!websiteValid && (
+                  <FieldError message="Enter a full URL starting with http:// or https://" />
+                )}
+                {websiteSave.kind === 'saved' && (
+                  <p className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</p>
+                )}
+                {websiteSave.kind === 'error' && (
+                  <FieldError message={websiteSave.message} />
+                )}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={website === websiteInitial || !websiteValid || websiteSave.kind === 'saving'}
+                loading={websiteSave.kind === 'saving'}
+                onClick={() => void saveWebsite()}
+              >
+                Save
+              </Button>
             </div>
           </section>
         </>

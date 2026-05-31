@@ -127,19 +127,29 @@ export interface OrderCancelledSmsInput {
   order_number: number;
   /** True when a Stripe refund was issued as part of the cancellation. */
   refund_issued: boolean;
+  /**
+   * Refund amount in cents. Included in the body when present alongside
+   * refund_issued so the customer can verify the amount before the bank
+   * confirmation lands (#153). Ignored when refund_issued is false.
+   */
+  refund_amount_cents?: number;
 }
 
 /**
  * Notify the customer that their order has been cancelled. The body
  * branches on whether a refund accompanies the cancellation — paid card
- * orders get the refund-pending phrasing; pending_payment orders get
- * the simpler cancellation-only phrasing (no money was captured, no
- * refund is owed).
+ * orders get the refund-pending phrasing (with the amount when known);
+ * pending_payment orders get the simpler cancellation-only phrasing (no
+ * money was captured, no refund is owed).
  */
 export function orderCancelledSms(input: OrderCancelledSmsInput): string {
   const orderTag = `#${String(input.order_number).padStart(3, '0')}`;
   if (input.refund_issued) {
-    return `${input.restaurant_name}: order ${orderTag} cancelled. Your refund will appear in 5-10 business days.`;
+    const amountClause =
+      input.refund_amount_cents != null
+        ? ` of ${formatUsdShort(input.refund_amount_cents)}`
+        : '';
+    return `${input.restaurant_name}: order ${orderTag} cancelled. Your refund${amountClause} will appear in 5-10 business days.`;
   }
   return `${input.restaurant_name}: order ${orderTag} cancelled.`;
 }

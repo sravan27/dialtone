@@ -372,6 +372,11 @@ const lookupKnowledge: ToolSchema = {
         description:
           "Optional hint about the topic to prioritize (e.g. 'dietary', 'catering', 'parking'). Narrows retrieval if the KB has that category. Omit if unsure.",
       },
+      item_name: {
+        type: 'string',
+        description:
+          "Optional. When the question is about a SPECIFIC menu item (allergens, ingredients, prep, substitutions for that dish), pass the item's name as it appears on the menu (e.g. 'California Roll'). This scopes retrieval to that item's info. Omit for general questions.",
+      },
     },
     required: ['question'],
   },

@@ -80,6 +80,82 @@ export async function createEmbeddedCheckoutSession(
   return { mode: 'live', session };
 }
 
+export interface RetrievedCheckoutSession {
+  id: string;
+  /** 'paid' | 'unpaid' | 'no_payment_required' — the canonical charge state. */
+  payment_status: string;
+  /** PaymentIntent id (string when not expanded), or null. */
+  payment_intent: string | null;
+  amount_total: number | null;
+  /** 'open' | 'complete' | 'expired'. */
+  status: string;
+}
+
+export interface RetrieveCheckoutOutcome {
+  session: RetrievedCheckoutSession;
+  mode: 'live' | 'mock';
+}
+
+/**
+ * Retrieve a Stripe Checkout Session by id to read its canonical
+ * `payment_status`. This is the reconciliation anchor for the
+ * charged-but-webhook-missed case (#364): the order carries
+ * `stripe_checkout_session_id` from create_payment_session, so we can
+ * ask Stripe "did this actually get paid?" without a webhook.
+ *
+ * Mock mode (STRIPE_SECRET_KEY unset): returns `payment_status='paid'`
+ * when the session id contains `paid`, else `'unpaid'`. Real mock
+ * sessions minted by createEmbeddedCheckoutSession are `cs_mock_<id>`
+ * (→ unpaid, correct — a freshly created session isn't paid yet); a
+ * test simulates the webhook-missed-but-charged scenario by setting the
+ * order's session id to one containing `paid` (e.g. `cs_mock_paid_<id>`).
+ */
+export async function retrieveCheckoutSession(
+  sessionId: string,
+): Promise<RetrieveCheckoutOutcome> {
+  const secret = optionalEnv('STRIPE_SECRET_KEY');
+  const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+
+  if (!secret) {
+    if (mockMode === 'never') {
+      throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    const paid = sessionId.includes('paid');
+    return {
+      mode: 'mock',
+      session: {
+        id: sessionId,
+        payment_status: paid ? 'paid' : 'unpaid',
+        payment_intent: sessionId.replace(/^cs_/, 'pi_'),
+        amount_total: null,
+        status: paid ? 'complete' : 'open',
+      },
+    };
+  }
+
+  const res = await fetch(`${STRIPE_API_BASE}/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${secret}` },
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Stripe checkout/sessions retrieve failed ${res.status}: ${text.slice(0, 500)}`);
+  }
+
+  const raw = (await res.json()) as Record<string, unknown>;
+  return {
+    mode: 'live',
+    session: {
+      id: String(raw['id'] ?? sessionId),
+      payment_status: typeof raw['payment_status'] === 'string' ? raw['payment_status'] : 'unpaid',
+      payment_intent: typeof raw['payment_intent'] === 'string' ? raw['payment_intent'] : null,
+      amount_total: typeof raw['amount_total'] === 'number' ? raw['amount_total'] : null,
+      status: typeof raw['status'] === 'string' ? raw['status'] : 'open',
+    },
+  };
+}
+
 export interface StripeRefund {
   id: string;
   amount: number;
