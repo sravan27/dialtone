@@ -113,6 +113,10 @@ export function PaymentPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
+  // Set when create_payment_session reconciles a charged-but-stuck order
+  // (#364) — the order was already paid, so bounce to the thank-you page
+  // instead of mounting a second checkout.
+  const [paidRedirect, setPaidRedirect] = useState(false);
 
   useEffect(() => {
     if (!shortCode) {
@@ -333,6 +337,11 @@ export function PaymentPage() {
     );
   }
 
+  // Reconciled to paid during submit (#364) — bounce to the thank-you page.
+  if (paidRedirect) {
+    return <Navigate to={`/orders/${order.order_id}/paid`} replace />;
+  }
+
   // Embedded checkout step. Once `create_payment_session` returns a
   // client_secret, mount Stripe's prebuilt card form inline. The
   // customer enters card details (or Apple Pay / Google Pay once #94's
@@ -404,10 +413,14 @@ export function PaymentPage() {
       });
       const json = (await res.json()) as
         | { status: 'ok'; client_secret: string; total_cents: number; tip_cents: number }
+        | { status: 'already_paid'; order_id: string }
         | { status: string; message?: string; code?: string };
 
       if (res.ok && json.status === 'ok' && 'client_secret' in json) {
         setClientSecret(json.client_secret);
+      } else if (res.ok && json.status === 'already_paid') {
+        // Order was already charged (reconciled) — go to the thank-you page.
+        setPaidRedirect(true);
       } else if (res.status === 409) {
         setSubmitError('This order is no longer accepting payment. Refresh the page.');
       } else {

@@ -212,6 +212,7 @@ Deno.serve(async (req) => {
           restaurant_name: restaurantName,
           order_number: order.order_number,
           refund_issued: refund !== null,
+          refund_amount_cents: refund?.amount_cents,
         }),
         purpose: 'order_cancelled',
         order_id: order.id,

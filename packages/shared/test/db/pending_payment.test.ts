@@ -278,6 +278,20 @@ describe('dispatch_pending_payment_sweeper', () => {
   // PAYMENT_SWEEPER_ENABLED=true. The SQL predicate the function executes is
   // validated directly here so we still cover the cancel logic without
   // requiring an env mutation.
+  //
+  // The #364 reconcile-before-cancel guard and #322 carrier-committed
+  // hold-back both live inside the (env-gated) function body and so are not
+  // reachable over HTTP here. Coverage is split across two seams:
+  //   - the per-order DECISION logic (reconciled / carrier_held / cancel)
+  //     is a pure function, classifyStaleOrder, unit-tested exhaustively in
+  //     packages/shared/test/payment/sweeper.test.ts;
+  //   - the async reconcile primitive (reconcileOrderPayment →
+  //     applyCheckoutSessionPaid) is exercised end-to-end by the
+  //     create_payment_session "reconciles a charged-but-webhook-missed
+  //     order" test in payment.test.ts — the sweeper reuses that exact path.
+  // The carrier hold-back is a defensive guard: with carrier accept now
+  // firing post-charge (#325/#326), an unpaid stale order should never have
+  // a committed delivery to strand.
   it('SQL predicate cancels only stale pending_payment rows (direct serviceClient)', async () => {
     const staleId = await insertOrder({ status: 'pending_payment', ageMinutes: 45 });
     const youngId = await insertOrder({ status: 'pending_payment', ageMinutes: 5 });

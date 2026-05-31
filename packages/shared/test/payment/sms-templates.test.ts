@@ -225,6 +225,27 @@ describe('orderCancelledSms', () => {
     expect(body).toMatch(/refund/i);
   });
 
+  it('includes the refund amount when provided (#153)', () => {
+    const body = orderCancelledSms({
+      restaurant_name: "Sui's Sushi",
+      order_number: 43,
+      refund_issued: true,
+      refund_amount_cents: 3305,
+    });
+    expect(body).toContain('$33.05');
+    expect(body).toMatch(/refund of \$33\.05 will appear/i);
+  });
+
+  it('falls back to amount-less refund phrasing when the amount is absent', () => {
+    const body = orderCancelledSms({
+      restaurant_name: 'R',
+      order_number: 9,
+      refund_issued: true,
+    });
+    expect(body).toMatch(/refund will appear/i);
+    expect(body).not.toContain('$');
+  });
+
   it('omits refund language when refund_issued=false', () => {
     const body = orderCancelledSms({
       restaurant_name: 'R',

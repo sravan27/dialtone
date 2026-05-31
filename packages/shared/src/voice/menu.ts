@@ -277,6 +277,40 @@ export function filterMenuByCategory(menu: Menu, categoryName: string | undefine
 }
 
 /**
+ * Normalize a menu-item name for comparison: lowercase, drop a leading
+ * "the ", collapse any non-alphanumeric runs to single spaces, trim.
+ * "The California Roll!" -> "california roll".
+ */
+export function normalizeItemName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/^the\s+/, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Resolve a spoken item name (e.g. what the agent passes to
+ * lookup_knowledge) to a menu_item id, for #294 item-scoped retrieval.
+ *
+ * Deliberately CONSERVATIVE: returns an id only on a UNIQUE
+ * normalized-exact match. Zero matches, or an ambiguous multi-match,
+ * returns null — the caller then falls back to un-scoped retrieval
+ * (today's behavior) rather than risk scoping to the wrong item, which
+ * would wrongly exclude the correct general/other-item sources.
+ */
+export function resolveMenuItemId(
+  items: ReadonlyArray<{ id: string; name: string }>,
+  query: string | null | undefined,
+): string | null {
+  if (!query) return null;
+  const q = normalizeItemName(query);
+  if (q === '') return null;
+  const matches = items.filter((i) => normalizeItemName(i.name) === q);
+  return matches.length === 1 ? matches[0].id : null;
+}
+
+/**
  * #184 / #245 — convention name for the daily-specials category.
  * KEPT FOR BACKWARDS-COMPATIBILITY ONLY. As of #245, the specials
  * announcement is driven by per-item `special_price_cents` overrides,

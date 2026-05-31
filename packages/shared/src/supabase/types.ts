@@ -388,6 +388,7 @@ export type Database = {
           index_status: Database["public"]["Enums"]["knowledge_index_status"]
           indexed_at: string | null
           is_active: boolean
+          menu_item_id: string | null
           restaurant_id: string
           title: string
           updated_at: string
@@ -401,6 +402,7 @@ export type Database = {
           index_status?: Database["public"]["Enums"]["knowledge_index_status"]
           indexed_at?: string | null
           is_active?: boolean
+          menu_item_id?: string | null
           restaurant_id: string
           title: string
           updated_at?: string
@@ -414,11 +416,19 @@ export type Database = {
           index_status?: Database["public"]["Enums"]["knowledge_index_status"]
           indexed_at?: string | null
           is_active?: boolean
+          menu_item_id?: string | null
           restaurant_id?: string
           title?: string
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "knowledge_sources_menu_item_id_fkey"
+            columns: ["menu_item_id"]
+            isOneToOne: false
+            referencedRelation: "menu_items"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "knowledge_sources_restaurant_id_fkey"
             columns: ["restaurant_id"]
@@ -1374,6 +1384,7 @@ export type Database = {
           secondary_color: string | null
           slug: string
           sms_from_number: string | null
+          sms_status_updates: boolean
           stripe_account_id: string | null
           stripe_onboarding_complete: boolean
           tagline: string | null
@@ -1384,6 +1395,7 @@ export type Database = {
           voice_agent_name: string | null
           voice_agent_tone: string
           voice_id: string | null
+          website_url: string | null
         }
         Insert: {
           alcohol_enabled?: boolean
@@ -1402,6 +1414,7 @@ export type Database = {
           secondary_color?: string | null
           slug: string
           sms_from_number?: string | null
+          sms_status_updates?: boolean
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
           tagline?: string | null
@@ -1412,6 +1425,7 @@ export type Database = {
           voice_agent_name?: string | null
           voice_agent_tone?: string
           voice_id?: string | null
+          website_url?: string | null
         }
         Update: {
           alcohol_enabled?: boolean
@@ -1430,6 +1444,7 @@ export type Database = {
           secondary_color?: string | null
           slug?: string
           sms_from_number?: string | null
+          sms_status_updates?: boolean
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
           tagline?: string | null
@@ -1440,6 +1455,7 @@ export type Database = {
           voice_agent_name?: string | null
           voice_agent_tone?: string
           voice_id?: string | null
+          website_url?: string | null
         }
         Relationships: []
       }
@@ -1742,6 +1758,7 @@ export type Database = {
       generate_payment_short_code: { Args: never; Returns: string }
       get_order_for_payment: { Args: { p_short_code: string }; Returns: Json }
       get_paid_order_totals: { Args: { p_order_id: string }; Returns: Json }
+      get_public_menu_by_slug: { Args: { p_slug: string }; Returns: Json }
       get_restaurant_branding: {
         Args: { p_order_id: string }
         Returns: {
@@ -1759,6 +1776,7 @@ export type Database = {
         Args: {
           p_category?: string
           p_limit?: number
+          p_menu_item_id?: string
           p_query_embedding: string
           p_restaurant_id: string
         }
