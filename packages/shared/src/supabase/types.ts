@@ -1115,6 +1115,7 @@ export type Database = {
           kind: Database["public"]["Enums"]["payment_event_kind"]
           order_id: string | null
           raw_payload: Json
+          refund_reason_code: string | null
           restaurant_id: string
           stripe_event_id: string | null
           stripe_event_type: string | null
@@ -1127,6 +1128,7 @@ export type Database = {
           kind?: Database["public"]["Enums"]["payment_event_kind"]
           order_id?: string | null
           raw_payload: Json
+          refund_reason_code?: string | null
           restaurant_id: string
           stripe_event_id?: string | null
           stripe_event_type?: string | null
@@ -1139,6 +1141,7 @@ export type Database = {
           kind?: Database["public"]["Enums"]["payment_event_kind"]
           order_id?: string | null
           raw_payload?: Json
+          refund_reason_code?: string | null
           restaurant_id?: string
           stripe_event_id?: string | null
           stripe_event_type?: string | null

@@ -2,12 +2,22 @@
  * admin_cancel_order — admin-facing endpoint that cancels an order and
  * handles the associated side effects atomically:
  *
- *   1. Issue a Stripe refund if status='paid' and payment_method='card'
- *      (paid cash orders are noted, no refund — money was collected at
- *      counter; staff handles cash refund out of band).
+ *   1. Decide the refund amount by stage (#380), then issue a Stripe
+ *      refund for card orders when that amount > 0. Cash orders are
+ *      noted, no refund — money was collected at counter; staff handles
+ *      cash refund out of band.
  *   2. Update orders: status='cancelled', cancelled_at=now().
- *   3. Persist a payment_events row with kind='stripe_refund' for audit.
- *   4. Send the customer an orderCancelledSms.
+ *   3. Persist a payment_events row with kind='stripe_refund' for audit
+ *      (carries amount_cents + refund_reason_code).
+ *   4. Send the customer an orderCancelledSms (partial-refund aware).
+ *
+ * Staged refund defaults (#380) — overridable via refund_amount_cents:
+ *   - pending_payment → never charged, no refund.
+ *   - paid / preparing → default FULL refund (operator may pass a smaller
+ *     refund_amount_cents for a partial — e.g. one item already made).
+ *   - ready → default NONE (food's made & bagged); an explicit
+ *     refund_amount_cents > 0 ("Refund anyway") is allowed but REQUIRES a
+ *     refund_reason_code.
  *
  * Auth: caller must be active staff at the order's restaurant.
  *
@@ -16,15 +26,18 @@
  *     a completed order has already been handed to the customer, so
  *     "cancel" is no longer the right verb — that'd be a post-fulfilment
  *     refund, which is a different operational flow with no v1 UI).
+ *   - refund_amount_cents > total_cents → 400 refund_exceeds_total.
+ *   - ready-stage refund with no refund_reason_code → 400
+ *     refund_reason_required.
  *
  * The kitchen card disappears automatically: the kitchen app subscribes
  * to orders via realtime and filters non-cancelled statuses client-side.
  *
  * Idempotency: the Stripe refund call carries `Idempotency-Key:
- * cancel-<order_id>`. If the Stripe call succeeds but the subsequent
- * orders.update or payment_events.insert fails, the operator can retry
- * the action — Stripe returns the original refund response for replays
- * within 24h, so no second refund is issued.
+ * cancel-<order_id>-<amount>`. If the Stripe call succeeds but the
+ * subsequent orders.update or payment_events.insert fails, the operator
+ * can retry the same action — Stripe returns the original refund response
+ * for replays within 24h, so no second refund is issued.
  */
 
 import { createClient } from '@supabase/supabase-js';
@@ -45,8 +58,22 @@ import { serviceClient } from '../_shared/supabase.ts';
 import { dispatchSms } from '../_shared/sms.ts';
 import { createRefund } from '../_shared/stripe.ts';
 
+// Allowed refund reason codes (#380). Enforced here, not in the DB, so a
+// new code can be added without a migration.
+const REFUND_REASON_CODES = [
+  'customer_request',
+  'restaurant_error',
+  'quality_issue',
+  'out_of_stock',
+  'other',
+] as const;
+
 const RequestSchema = z.object({
   order_id: z.string().min(1),
+  // Staged cancel/refund (#380). Optional — when omitted the backend
+  // applies the stage default (paid/preparing → full, ready → none).
+  refund_amount_cents: z.number().int().min(0).optional(),
+  refund_reason_code: z.enum(REFUND_REASON_CODES).optional(),
 });
 
 Deno.serve(async (req) => {
@@ -142,33 +169,67 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Refund path: only paid card orders. Pending_payment never charged
-    // the customer, so there's nothing to refund. Cash orders had cash
-    // collected at counter; the refund is handled out of band by staff.
-    let refund: { id: string; amount_cents: number } | null = null;
+    // Refund decision is staged by how far the order has progressed (#380).
+    // Only card orders can be auto-refunded via Stripe; cash is handled out
+    // of band, and pending_payment was never charged.
+    //
+    //   paid / preparing → refund defaults to FULL (operator may pass a
+    //                      smaller refund_amount_cents for a partial).
+    //   ready            → refund defaults to NONE; an explicit
+    //                      refund_amount_cents > 0 ("Refund anyway") is
+    //                      allowed but REQUIRES a refund_reason_code.
+    //   pending_payment  → never charged, no refund.
+    let refundAmountCents = 0;
+    if (order.payment_method === 'card') {
+      const requested = parsed.data.refund_amount_cents;
+      if (order.status === 'paid' || order.status === 'preparing') {
+        refundAmountCents = requested ?? order.total_cents;
+      } else if (order.status === 'ready') {
+        refundAmountCents = requested ?? 0;
+        if (refundAmountCents > 0 && !parsed.data.refund_reason_code) {
+          return jsonResponse(
+            {
+              status: 'refund_reason_required',
+              message: 'Refunding a ready order requires a refund_reason_code.',
+            },
+            400,
+          );
+        }
+      }
+      // pending_payment falls through with refundAmountCents = 0.
+    }
 
-    const shouldRefund =
-      order.status === 'paid' && order.payment_method === 'card';
+    if (refundAmountCents > order.total_cents) {
+      return jsonResponse(
+        {
+          status: 'refund_exceeds_total',
+          total_cents: order.total_cents,
+          requested: refundAmountCents,
+        },
+        400,
+      );
+    }
 
-    if (shouldRefund) {
+    const refundReasonCode = parsed.data.refund_reason_code ?? null;
+
+    let refund: { id: string; amount_cents: number; reason_code: string | null } | null = null;
+
+    if (order.payment_method === 'card' && refundAmountCents > 0) {
       if (!order.stripe_payment_intent_id) {
-        // Defensive — a paid card order should always have its PI on the
-        // row (set by stripe_webhook when the checkout completes). If
-        // we got here without one, that's a server bug, not a client
-        // mistake.
+        // Defensive — a charged card order should always have its PI on
+        // the row (set by stripe_webhook on checkout completion). Missing
+        // it here is a server bug, not a client mistake.
         throw new Error(
-          `paid card order ${order.id} has no stripe_payment_intent_id`,
+          `card order ${order.id} (status ${order.status}) has no stripe_payment_intent_id to refund`,
         );
       }
 
-      // Idempotency key derived from order.id so retries against the
-      // same order return Stripe's original refund response rather than
-      // issuing a second refund. Covers the (status flip fails after
-      // refund succeeds) failure path.
+      // Idempotency key includes the amount so a retry of the SAME refund
+      // is a no-op, while the (one-shot per cancel) amount is captured.
       const refundOutcome = await createRefund(
         order.stripe_payment_intent_id,
-        order.total_cents,
-        `cancel-${order.id}`,
+        refundAmountCents,
+        `cancel-${order.id}-${refundAmountCents}`,
       );
 
       const { error: eventErr } = await service.from('payment_events').insert({
@@ -176,12 +237,17 @@ Deno.serve(async (req) => {
         order_id: order.id,
         kind: 'stripe_refund',
         stripe_payment_intent_id: order.stripe_payment_intent_id,
-        amount_cents: order.total_cents,
+        amount_cents: refundAmountCents,
+        refund_reason_code: refundReasonCode,
         raw_payload: refundOutcome.refund as unknown as Record<string, unknown>,
       });
       if (eventErr) throw eventErr;
 
-      refund = { id: refundOutcome.refund.id, amount_cents: order.total_cents };
+      refund = {
+        id: refundOutcome.refund.id,
+        amount_cents: refundAmountCents,
+        reason_code: refundReasonCode,
+      };
     }
 
     // Flip the order status. Kitchen filter on the realtime channel

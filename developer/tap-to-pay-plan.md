@@ -1,11 +1,10 @@
 # DialTone POS — Tap-to-Pay Implementation Plan
 
-**Date:** May 22, 2026
-**Scope:** React Native companion app (`dialtone_pos`) + Supabase backend changes
-**Payment provider:** Stripe Terminal — Tap to Pay (phone-as-reader, no hardware)
-**Operators:** cashier at front counter + server tableside
+**Date:** May 20, 2026  
+**Scope:** React Native companion app (`dialtone-pos`) + Supabase backend changes  
+**Payment provider:** Stripe Terminal  
+**Operators:** cashier at front counter + server tableside  
 **Relationship to SMS link:** supplement (SMS link continues to work as-is)
-**Coupling:** standalone companion — adoptable alongside any other POS (e.g. Square); not tightly integrated into DialTone
 
 ---
 
@@ -13,20 +12,8 @@
 
 | Phase | Goal |
 |---|---|
-| Phase 1 | Staff selects an existing manually-created order and collects in-person payment by presenting their iPhone or Android device to the customer |
+| Phase 1 | Staff selects an existing manually-created order and collects in-person payment via a Stripe Terminal reader |
 | Phase 2 | Staff creates a walk-in order from scratch inside the POS app and immediately takes payment |
-
----
-
-## Why Tap to Pay (no hardware)
-
-Stripe Terminal's Tap to Pay feature turns any compatible iPhone (XS or later) or NFC-enabled Android device into a contactless reader. No physical hardware to purchase, ship, or manage. Staff download the app and start accepting cards, Apple Pay, and Google Pay immediately.
-
-- **iPhone XS or later** running a supported iOS version (one-year-or-later policy)
-- **NFC-enabled Android** (Google-certified, API 26+)
-- Supports Visa, Mastercard, American Express, Discover contactless cards + Apple Pay / Google Pay / Samsung Pay
-- PIN entry supported (iOS 16.4+)
-- Same `@stripe/stripe-terminal-react-native` SDK — different discovery method (`'tapToPay'`)
 
 ---
 
@@ -37,41 +24,32 @@ Stripe Terminal's Tap to Pay feature turns any compatible iPhone (XS or later) o
 │                     Supabase (existing project)                  │
 │                                                                  │
 │  NEW Edge Functions:                                             │
-│    pos_connection_token        (JWT-gated, staff)                │
-│    pos_create_payment          (JWT-gated, staff)                │
-│    pos_create_order            (JWT-gated, Phase 2 only)         │
+│    terminal_connection_token   (JWT-gated, staff)                │
+│    terminal_create_payment     (JWT-gated, staff)                │
+│    terminal_create_order       (JWT-gated, Phase 2 only)         │
 │                                                                  │
 │  EXTENDED:                                                       │
 │    stripe_webhook  →  + payment_intent.succeeded handler         │
 │                                                                  │
 │  DB migration 0016_tap_to_pay.sql:                               │
 │    orders.source check  →  add 'terminal'                        │
+│    orders.terminal_reader_id  text nullable                      │
 │    locations.stripe_terminal_location_id  text nullable          │
-│    restaurants.tap_to_pay_enabled         boolean default false  │
 │    (Phase 2) new RPC create_terminal_order                       │
 └──────────────────────────────────────────────────────────────────┘
           ▲  Supabase JS (JWT auth)        ▲  Stripe webhooks
           │                               │
-┌─────────┴─────────────────────┐      ┌──────────┴───────┐
-│    dialtone_pos                │◄────►│  Stripe Terminal  │
-│    React Native (Expo)         │      │  API + SDKs       │
-│                                │      └──────────────────┘
-│  @stripe/stripe-terminal-      │
-│    react-native                │       Staff's own iPhone or
-│  @supabase/supabase-js         │       Android device IS the reader
-│                                │       (no extra hardware)
-└────────────────────────────────┘
+┌─────────┴─────────────┐      ┌──────────┴───────┐
+│    dialtone-pos        │◄────►│  Stripe Terminal  │
+│    React Native (Expo) │      │  API + SDKs       │
+│                        │      └──────────┬────────┘
+│  @stripe/stripe-       │                 │
+│  terminal-react-native │       Physical reader
+│  @supabase/supabase-js │       (M2 Bluetooth, WisePOS E)
+└───────────────────────┘
 ```
 
-The POS app lives in its own repo (`dialtone_pos/`, sibling to `dialtone/`). It authenticates staff with the same Supabase project (same `auth.users` + `staff` table) and calls new Edge Functions for Stripe Terminal operations.
-
-### Design principle — loosely coupled, standalone
-
-`dialtone_pos` is a **standalone companion**, not a tightly-integrated module of DialTone. Many restaurants already run a primary POS (Square, Toast, Clover) for floor operations; `dialtone_pos` must be adoptable purely as a Tap-to-Pay surface for DialTone orders without forcing a switch. Concretely:
-
-- It is a **separate repository** with its own CI, release cadence, and App Store / Play Store presence — *not* a `pnpm` workspace package under `dialtone/`.
-- It does **not** import `@dialtone/shared` directly. Any shared type or helper it needs is vendored as a small copied subset (`src/types/`), so the app builds and ships independently of the monorepo.
-- Its only runtime contract with DialTone is the Supabase project: staff auth, the `orders` table, and the `pos_*` Edge Functions. Nothing in `dialtone_pos` assumes the DialTone admin or kitchen apps exist.
+The POS app lives in its own repo (`dialtone-pos/`, sibling to `dialtone/`). It authenticates staff with the same Supabase project (same `auth.users` + `staff` table) and calls new Edge Functions for Stripe Terminal operations.
 
 ---
 
@@ -86,14 +64,12 @@ ALTER TABLE orders
   ADD CONSTRAINT orders_source_check
     CHECK (source IN ('voice', 'web', 'manual', 'terminal'));
 
--- 2. Stripe Terminal Location ID per physical site
---    (passed to connectReader at connection time — required by Stripe even for Tap to Pay)
-ALTER TABLE locations ADD COLUMN stripe_terminal_location_id text;
+-- 2. Audit column: which physical reader processed the payment
+ALTER TABLE orders ADD COLUMN terminal_reader_id text;
 
--- 3. Per-restaurant Tap to Pay opt-in. Terminal fees differ from standard
---    Payments, so this is OFF by default; admin Settings → Payments flips it.
-ALTER TABLE restaurants
-  ADD COLUMN tap_to_pay_enabled boolean NOT NULL DEFAULT false;
+-- 3. Stripe Terminal Location ID per physical site
+--    (used by terminal_connection_token to scope tokens)
+ALTER TABLE locations ADD COLUMN stripe_terminal_location_id text;
 ```
 
 **Phase 2 addition (same migration or a follow-up):**
@@ -114,19 +90,16 @@ CREATE OR REPLACE FUNCTION create_terminal_order(
   p_notes                 text
 ) RETURNS uuid
 -- Inserts orders at status='pending_payment', payment_method='card',
--- source='terminal'. No SMS, no Stripe Checkout Session.
+-- source='terminal'. No SMS, no Stripe Checkout Session. The
+-- terminal_create_payment Edge Function immediately follows this call.
 ```
 
-> **Note:** There is no `terminal_reader_id` column on `orders` — with Tap to Pay the reader is the staff device itself, not a registered physical unit. The `source = 'terminal'` column plus the `payment_events` audit row are sufficient for traceability.
+### New Edge Function: `terminal_connection_token`
 
----
-
-### New Edge Function: `pos_connection_token`
-
-**Why it exists:** The Terminal SDK requires a server-generated connection token on every SDK initialization. It cannot be created client-side.
+**Why it exists:** Stripe Terminal SDK requires a server-generated connection token on every SDK initialization. The token proves to Stripe that the device is authorized; it cannot be created client-side.
 
 ```
-POST /functions/v1/pos_connection_token
+POST /functions/v1/terminal_connection_token
 Auth: JWT (staff)
 Body: {} or { location_id: uuid }
 Response: { secret: string }
@@ -134,51 +107,39 @@ Response: { secret: string }
 
 Flow:
 1. Validate JWT; look up `restaurant_id` from `staff` table
-2. Assert `restaurants.tap_to_pay_enabled = true` **and** `restaurants.plan_tier IN ('pro','enterprise')` — reject with `403` otherwise (Tap to Pay is a Pro-tier feature per [dialtone-transaction-pricing.md](dialtone-transaction-pricing.md))
-3. Resolve the restaurant's `stripe_account_id` (Connect connected account) and, optionally, `locations.stripe_terminal_location_id` from `location_id`
-4. Call `stripe.terminal.connectionTokens.create({ location: stripeLocationId }, { stripeAccount: connectedAccountId })` — the token is minted **on the connected account** so Tap to Pay collects into the restaurant's Stripe account
-5. Return `{ secret }`
+2. (Optional) resolve `locations.stripe_terminal_location_id` from `location_id`
+3. Call `stripe.terminal.connectionTokens.create({ location: stripeLocationId })`
+4. Return `{ secret }`
 
 The RN SDK stores the secret and calls this endpoint again automatically when it expires.
 
 ---
 
-### New Edge Function: `pos_create_payment`
+### New Edge Function: `terminal_create_payment`
 
 ```
-POST /functions/v1/pos_create_payment
+POST /functions/v1/terminal_create_payment
 Auth: JWT (staff)
-Body: { order_id: uuid }
+Body: { order_id: uuid, reader_id?: string }
 Response: { payment_intent_id: string, client_secret: string, total_cents: number }
 ```
 
 Flow:
 1. Validate JWT
 2. Fetch order; assert `status = 'pending_payment'` and `restaurant_id` matches the staff member's restaurant (cross-tenant guard)
-3. Resolve the restaurant's `stripe_account_id` (Connect connected account)
-4. Compute `application_fee_amount` per the rule in [dialtone-transaction-pricing.md](dialtone-transaction-pricing.md): fee applies iff `order.source === 'voice'`; base is the food subtotal; rate is the restaurant's tier bps. For Tap to Pay's Phase 1 (`manual`) and Phase 2 (`terminal`) flows this evaluates to `0`; the only non-zero case is a voice order the caller chooses to pay in person via tap.
-5. Create the PaymentIntent **as a Connect Direct Charge on the connected account** — the charge settles into the restaurant's Stripe account; if `application_fee_amount > 0`, DialTone's cut transfers to the platform account:
+3. Create Stripe PaymentIntent:
    ```ts
-   const applicationFeeCents =
-     order.source === 'voice'
-       ? Math.round(order.food_subtotal_cents * restaurant.transaction_fee_bps / 10000)
-       : 0;
-
-   stripe.paymentIntents.create(
-     {
-       amount: order.total_cents,
-       currency: 'usd',
-       payment_method_types: ['card_present'],
-       capture_method: 'automatic',
-       application_fee_amount: applicationFeeCents,
-     },
-     { stripeAccount: connectedAccountId },   // Direct Charge on the connected account
-   )
+   {
+     amount: order.total_cents,
+     currency: 'usd',
+     payment_method_types: ['card_present'],
+     capture_method: 'automatic',
+   }
    ```
-6. Patch `orders.stripe_payment_intent_id`
-7. Return `{ payment_intent_id, client_secret, total_cents }`
+4. Patch `orders.stripe_payment_intent_id` (and `terminal_reader_id` if `reader_id` supplied)
+5. Return `{ payment_intent_id, client_secret, total_cents }`
 
-The RN app hands `client_secret` to the Terminal SDK for `collectPaymentMethod` → `processPayment`. Because the charge lives on the connected account, the SDK's `connectReader` call must pass the same `connectedAccountId` (see Terminal SDK integration below).
+The RN app then hands `client_secret` to the Terminal SDK for `collectPaymentMethod` → `processPayment`.
 
 **Idempotency:** If `stripe_payment_intent_id` is already set on the order (staff hit the button twice), return the existing PaymentIntent rather than creating a second one.
 
@@ -195,11 +156,11 @@ Add `payment_intent.succeeded` to the handled event types. When received:
    - If `customer_phone` is non-empty, dispatch confirmation SMS (same as `checkout.session.completed` path)
 3. Idempotency: `payment_events.stripe_event_id` UNIQUE constraint rejects duplicates
 
-Because Tap to Pay charges are Direct Charges on connected accounts, `payment_intent.succeeded` arrives as a **Connect webhook event** (the envelope carries a top-level `account` field). Register `payment_intent.succeeded` on the platform's Connect webhook endpoint — alongside the existing events — and leave the `stripe-signature` verification path unchanged. `payment_events.kind` stays `'stripe_webhook'`: the event genuinely arrives via webhook, and `orders.source = 'terminal'` already records that it was an in-person tap.
+The Stripe Dashboard must be configured to send `payment_intent.succeeded` to the webhook endpoint (add it alongside the existing events).
 
 ---
 
-## New repo: `dialtone_pos`
+## New repo: `dialtone-pos`
 
 ### Stack
 
@@ -216,7 +177,7 @@ Because Tap to Pay charges are Direct Charges on connected accounts, `payment_in
 ### Directory layout
 
 ```
-dialtone_pos/
+dialtone-pos/
   app/
     (auth)/
       login.tsx                 ← email + password; stores Supabase session
@@ -238,7 +199,7 @@ dialtone_pos/
       terminal.ts               ← Terminal SDK init; fetchConnectionToken callback
     hooks/
       useOrders.ts              ← realtime subscription to pending_payment orders
-      useTerminal.ts            ← Tap to Pay discovery, connect, collect, process
+      useTerminal.ts            ← reader discovery, connect, collect, process
       useMenu.ts                ← categories + items (Phase 2)
     store/
       cart.ts                   ← Zustand cart store (Phase 2)
@@ -262,67 +223,6 @@ No secret keys in the app. Terminal connection tokens are fetched from the backe
 
 ---
 
-## Terminal SDK integration — Tap to Pay
-
-### SDK initialization
-
-```tsx
-// src/lib/terminal.ts
-const fetchConnectionToken = async (): Promise<string> => {
-  const { data } = await supabase.functions.invoke('pos_connection_token');
-  return data.secret;
-};
-
-// Wrap the app root with StripeTerminalProvider
-<StripeTerminalProvider
-  logLevel="verbose"
-  tokenProvider={fetchConnectionToken}
->
-  {children}
-</StripeTerminalProvider>
-```
-
-### Reader discovery and connection
-
-Tap to Pay uses `discoveryMethod: 'tapToPay'`. No Bluetooth, no USB — the device itself is the reader. Discovery confirms NFC hardware compatibility; on incompatible devices it returns an error immediately.
-
-```tsx
-// src/hooks/useTerminal.ts (simplified)
-const { discoverReaders, discoveredReaders } = useStripeTerminal({
-  onUpdateDiscoveredReaders: (readers) => {
-    // readers[0] is the device itself when Tap to Pay is supported
-  },
-});
-
-// Step 1: discover (checks device compatibility)
-await discoverReaders({ discoveryMethod: 'tapToPay' });
-
-// Step 2: connect (associate with a Stripe Location)
-const { reader, error } = await connectReader({
-  discoveryMethod: 'tapToPay',
-  reader: discoveredReaders[0],
-  locationId: stripeTerminalLocationId,   // from locations.stripe_terminal_location_id
-  connectedAccountId: stripeAccountId,    // Connect Direct Charge — must match pos_create_payment
-  autoReconnectOnUnexpectedDisconnect: true,
-});
-```
-
-**First-time connection on iPhone:** Apple presents Terms and Conditions and requires the staff member to sign in with an Apple ID representing the business. This happens once per Stripe account (not per device).
-
-### Android Tap to Pay process isolation
-
-Stripe's Android SDK runs the NFC transaction in a dedicated process. Prevent double-initialization in `MainApplication.kt`:
-
-```kotlin
-override fun onCreate() {
-    super.onCreate()
-    if (TapToPay.isInTapToPayProcess()) return   // skip init in TTPA process
-    TerminalApplicationDelegate.onCreate(this)
-}
-```
-
----
-
 ## Phase 1 user flow — pay an existing order
 
 ```
@@ -333,13 +233,12 @@ Login (existing DialTone staff credentials)
               • Customer name, items, subtotal/tax/total
               └─► [Charge $XX.XX]
                     │
-                    ├─ POST pos_create_payment
+                    ├─ POST terminal_create_payment
                     │     → Stripe PaymentIntent created
                     │     → order.stripe_payment_intent_id patched
                     │
                     ├─ SDK: collectPaymentMethod(clientSecret)
-                    │     → on-screen prompt: "Hold card near top of phone"
-                    │     → customer taps card or digital wallet
+                    │     → reader beeps, customer taps/inserts/swipes
                     │
                     ├─ SDK: processPayment(paymentIntent)
                     │     → Stripe captures payment
@@ -363,7 +262,7 @@ Login (existing DialTone staff credentials)
                     • Line items, subtotal, tax, total
                     └─► [Place & Charge]
                           │
-                          ├─ POST pos_create_order
+                          ├─ POST terminal_create_order
                           │     → order created (pending_payment, source=terminal)
                           │
                           └─► same payment flow as Phase 1
@@ -373,122 +272,24 @@ Walk-in orders do not require a customer phone number. If one is provided, the c
 
 ---
 
-## App store configuration
+## Hardware
 
-### Apple App Store Connect
+### Recommended readers
 
-#### Account prerequisites
-1. Enroll in the **Apple Developer Program** ($99/year) at [developer.apple.com](https://developer.apple.com). Must be an **Organization** account (not Individual) to use Tap to Pay on iPhone.
-2. Accept the **Paid Applications Agreement** in App Store Connect → Agreements, Tax, and Banking.
+| Reader | Form factor | Connection | Best for |
+|---|---|---|---|
+| Stripe Reader M2 | Pocket-sized dongle | Bluetooth LE | Server tableside |
+| BBPOS WisePOS E | Countertop with screen | USB / Ethernet | Front counter |
+| Stripe Reader S700 | Standalone touchscreen | WiFi / Ethernet | Unmanned counter; customer-facing |
 
-#### Tap to Pay on iPhone entitlement
-Tap to Pay on iPhone requires an Apple-granted entitlement. Two stages: development entitlement first, distribution entitlement before App Store submission.
+All three support NFC (tap), EMV chip, and magnetic stripe. The M2 is the minimum viable reader for Phase 1 tableside use.
 
-1. In [developer.apple.com → Identifiers](https://developer.apple.com/account/resources/identifiers/list), select (or create) the App ID for `dialtone_pos`.
-2. Enable **Tap to Pay on iPhone** capability (under Additional Capabilities). Apple may require a business justification — describe as "staff-facing POS payments for restaurant orders."
-3. Once approved, regenerate the provisioning profile.
-4. In `app.json`:
-   ```json
-   {
-     "ios": {
-       "entitlements": {
-         "com.apple.developer.proximity-reader.payment.acceptance": true
-       }
-     }
-   }
-   ```
-5. Build via EAS Build (`eas build --platform ios`).
+### Reader setup
 
-Stripe's step-by-step guide: [Tap to Pay Guide (PDF)](https://docs.stripecdn.com/fd6123a72c0ea6d22019c125f9a35d855fe859b4e327faeb89a2934091830744.pdf).
-
-#### "How to Tap" instructional overlay (required by Apple)
-
-Apple requires a "How to Tap" overlay before app review. Use the `ProximityReaderDiscovery` API (built into the iOS system framework linked by the Terminal SDK — no extra dependency):
-
-```swift
-func showHowToTap(from rootViewController: UIViewController) async throws {
-    guard #available(iOS 18.0, *) else {
-        // Provide fallback UI for earlier iOS versions
-        return
-    }
-    let discovery = ProximityReaderDiscovery()
-    let content = try await discovery.content(for: .payment(.howToTap))
-    var topVC = rootViewController
-    while let presented = topVC.presentedViewController { topVC = presented }
-    discovery.presentContent(content, from: topVC)
-}
-```
-
-Expose this via a native module bridge for React Native. Show it during onboarding before the first payment attempt.
-
-#### Info.plist permissions
-
-```json
-{
-  "ios": {
-    "infoPlist": {
-      "NSLocationWhenInUseUsageDescription": "DialTone POS uses your location to verify the payment terminal region.",
-      "NSCameraUsageDescription": "DialTone POS may use the camera to scan QR codes."
-    }
-  }
-}
-```
-
-> No Bluetooth permissions needed. `NSLocationWhenInUseUsageDescription` is still required by the Terminal iOS SDK for proximity-reader region compliance.
-
-#### App Store submission checklist
-- Supported devices: iPhone XS or later, enforce via `minimumOSVersion`
-- **Primary Category**: Business; **Age rating**: 4+
-- **Export Compliance**: answer "No" to cryptography export question
-- **Privacy Nutrition Label**: declare Financial Info → Payment Info as collected and linked to user
-- **TestFlight**: distribute to internal testers before App Review
-
----
-
-### Google Play Console
-
-#### Account prerequisites
-1. **Google Play Developer account** at [play.google.com/console](https://play.google.com/console) ($25 one-time). Use a Google Workspace account tied to the DialTone organization.
-2. Complete **Developer account verification** (required before publishing payment apps).
-
-#### Permissions in `app.json`
-
-```json
-{
-  "android": {
-    "permissions": [
-      "android.permission.NFC",
-      "android.permission.ACCESS_FINE_LOCATION",
-      "android.permission.ACCESS_COARSE_LOCATION",
-      "android.permission.INTERNET",
-      "android.permission.ACCESS_NETWORK_STATE"
-    ]
-  }
-}
-```
-
-> No Bluetooth permissions needed. `NFC` is required for contactless payments. `ACCESS_FINE_LOCATION` is required by the Terminal SDK for region compliance and Android 10–11 compatibility.
-
-#### Target API level
-
-```json
-{
-  "android": {
-    "targetSdkVersion": 34,
-    "minSdkVersion": 26
-  }
-}
-```
-
-`minSdkVersion` 26 is required by Stripe Terminal React Native.
-
-#### Google Play listing requirements
-- **App category**: Business; **Content rating**: Everyone (IARC)
-- **Data safety form**: Financial info → Payment info (collected, linked to user, required)
-- **Sensitive permissions**: declare `ACCESS_FINE_LOCATION` — "Required by Stripe Terminal SDK for regional compliance"
-
-#### Managed Google Play (optional)
-Publish as **Private** to Managed Google Play for MDM-controlled device fleets (bypasses public review queue).
+1. Register each reader in the Stripe Dashboard under **Terminal → Readers**
+2. Assign it to a **Terminal Location** (one per physical restaurant site)
+3. Store the Stripe Location ID in `locations.stripe_terminal_location_id`
+4. The POS app discovers readers via `discoverReaders()` scoped to the connected location
 
 ---
 
@@ -496,47 +297,40 @@ Publish as **Private** to Managed Google Play for MDM-controlled device fleets (
 
 | Touch point | What changes |
 |---|---|
-| `stripe_webhook/index.ts` | Add `payment_intent.succeeded` handler (Connect webhook event) |
+| `stripe_webhook/index.ts` | Add `payment_intent.succeeded` handler |
 | `supabase/migrations/` | `0016_tap_to_pay.sql` |
 | `packages/shared/src/supabase/types.ts` | Regenerate after migration |
-| `apps/admin/` Settings → Payments | New "Tap to Pay" section — toggle that flips `restaurants.tap_to_pay_enabled` (verifies Terminal is enabled on the connected account first); hidden / disabled when `plan_tier NOT IN ('pro','enterprise')` |
-| `AGENTS.md` | Add `pos_*` Edge Functions to the money-flow convention note |
-| Stripe Dashboard Connect webhook config | Add `payment_intent.succeeded` event |
-| Stripe Dashboard | Create a Terminal Location per physical restaurant site; store ID in `locations.stripe_terminal_location_id` |
+| `AGENTS.md` | Add `terminal_*` Edge Functions to the money-flow convention note |
+| Stripe Dashboard webhook config | Add `payment_intent.succeeded` event |
 
-The POS app needs no changes to `apps/kitchen/`, and the only `apps/admin/` change is the opt-in toggle above. The kitchen board already reacts to the `orders` table via Supabase Realtime — a Terminal-paid order shows up automatically when `status` flips to `paid`.
+The POS app **does not** need changes to `apps/admin/` or `apps/kitchen/`. The kitchen board already reacts to the `orders` table via Supabase Realtime — a Terminal-paid order shows up automatically when `status` flips to `paid`.
 
 ---
 
 ## Milestones
 
 ### M-POS-1: Backend foundation (in `dialtone/`)
-- [ ] Migration `0016_tap_to_pay.sql` (`orders.source`, `locations.stripe_terminal_location_id`, `restaurants.tap_to_pay_enabled`)
+- [ ] Migration `0016_tap_to_pay.sql`
 - [ ] Regenerate `packages/shared/src/supabase/types.ts`
-- [ ] `pos_connection_token` Edge Function + integration tests
-- [ ] `pos_create_payment` Edge Function (Connect Direct Charge) + integration tests
-- [ ] Extend `stripe_webhook` for `payment_intent.succeeded` (Connect event) + tests
-- [ ] Admin Settings → Payments "Tap to Pay" opt-in toggle (`apps/admin/`)
-- [ ] Register `payment_intent.succeeded` in the Stripe Dashboard Connect webhook config
-- [ ] Create a Stripe Terminal Location in Dashboard; store ID in `locations`
+- [ ] `terminal_connection_token` Edge Function + integration tests
+- [ ] `terminal_create_payment` Edge Function + integration tests
+- [ ] Extend `stripe_webhook` for `payment_intent.succeeded` + tests
+- [ ] Register `payment_intent.succeeded` in Stripe Dashboard webhook config
 
 ### M-POS-2: RN app Phase 1 — pay existing orders
-- [ ] Expo project scaffold (`dialtone_pos` repo)
+- [ ] Expo project scaffold (`dialtone-pos` repo)
 - [ ] Auth screens (login, session persistence via SecureStore)
 - [ ] Terminal SDK initialization + `fetchConnectionToken` callback
-- [ ] Tap to Pay discovery + `connectReader` (with location + connected-account ID)
-- [ ] "How to Tap" instructional overlay (native module bridge for React Native)
-- [ ] Android `MainApplication.kt` process-isolation guard
+- [ ] Reader discovery + Bluetooth/USB connection UI
 - [ ] Order list screen (realtime subscription)
 - [ ] Order detail screen
 - [ ] Payment collection flow (collect → process → confirm)
 - [ ] Error and declined-card handling screens
-- [ ] Request Apple Tap to Pay on iPhone entitlement (development tier)
-- [ ] Manual testing on real iPhone (XS or later) + Android NFC device
+- [ ] Manual testing with real M2 reader on iOS + Android
 
 ### M-POS-3: Walk-in order creation (Phase 2)
 - [ ] `create_terminal_order` RPC migration
-- [ ] `pos_create_order` Edge Function
+- [ ] `terminal_create_order` Edge Function
 - [ ] Menu browser screens (categories → items → modifiers)
 - [ ] Zustand cart store
 - [ ] Cart summary + "Place & Charge" flow
@@ -544,31 +338,26 @@ The POS app needs no changes to `apps/kitchen/`, and the only `apps/admin/` chan
 
 ### M-POS-4: Hardening
 - [ ] Tip selection screen (amount entered before PaymentIntent creation)
-- [ ] Offline graceful degradation (cannot pay without connectivity — show clear error)
+- [ ] Reader management UI (list registered readers, select active)
+- [ ] Offline graceful degradation (cannot pay without connectivity — show clear error, no silent data loss)
 - [ ] Receipt option: trigger SMS confirmation manually (for walk-ins with phone)
 - [ ] Load test: parallel payment attempts
-- [ ] Request Apple Tap to Pay on iPhone distribution entitlement
-- [ ] iOS + Android App Store submission
+- [ ] iOS + Android App Store build process documented
 
 ---
 
 ## Open questions
 
-1. **Stripe Connect — decided: Direct Charge from day one.** Tap to Pay charges settle on the restaurant's connected account (`restaurants.stripe_account_id`) as Connect **Direct Charges**. `pos_connection_token` mints the connection token on the connected account, `pos_create_payment` creates the PaymentIntent with `{ stripeAccount: connectedAccountId }`, and `connectReader` passes the matching `connectedAccountId`.
+1. **Stripe Connect timing.** `restaurants.stripe_account_id` anticipates future Connect onboarding. For Phase 1, Terminal transactions go through the platform Stripe account. When Connect is activated, `terminal_create_payment` will need `on_behalf_of` / `transfer_data`. Flag and handle before M-POS-1 merges.
 
-   The `application_fee_amount` **formula is defined** in [`developer/dialtone-transaction-pricing.md`](dialtone-transaction-pricing.md): tiered % on `orders.food_subtotal_cents`, scoped to `orders.source = 'voice'`. For Tap to Pay specifically, Phase 1 (`manual`) and Phase 2 (`terminal`) orders carry `application_fee_amount = 0` — the only case that carries a DialTone fee is a `voice` order a caller chooses to pay in person by tap instead of via the SMS link.
+2. **Tip UX.** Two patterns:
+   - *Counter service*: staff enters tip on the POS screen before the PaymentIntent is created (amount baked in, no signature)
+   - *Tableside (S700)*: customer selects tip on the reader screen (requires `payment_method_options.card_present.request_extended_authorization` or tip-on-reader support)
+   
+   Decide before M-POS-2 as it affects the PaymentIntent creation parameters.
 
-   **Real prerequisites gating M-POS-1:**
-   - [#302](https://github.com/ByteStreams-AI/dialtone/issues/302) — Stripe Connect onboarding (no Connect today; `restaurants.stripe_account_id` is an unpopulated placeholder).
-   - [#303](https://github.com/ByteStreams-AI/dialtone/issues/303) — Platform pricing schema (`plan_tier` + `transaction_fee_bps`); the Tap to Pay opt-in is gated on `plan_tier IN ('pro','enterprise')`.
-   - [#304](https://github.com/ByteStreams-AI/dialtone/issues/304) — SMS-link Checkout migration to Connect; not a Tap to Pay blocker but shares the same Connect substrate and should land before or alongside.
+3. **Staff role gate.** The existing `staff_role` enum (`owner | manager | staff`) covers POS access for all roles. If cashier-only access is needed later, add a `'pos'` role or a `can_take_payments boolean` column to `staff`.
 
-2. **Tip UX.** Staff enters tip on the POS screen before the PaymentIntent is created (amount baked in). This is the correct approach for Tap to Pay — there is no customer-facing screen on a separate device.
+4. **Order source filter.** Phase 1 shows `source = 'manual'` orders. Phase 2 adds `source = 'terminal'` orders (which are created-and-immediately-paid in one session). The order list filter logic needs to handle both. Recommend showing all `status = 'pending_payment'` orders regardless of source, with a visual badge for origin.
 
-3. **Staff role gate.** The existing `staff_role` enum (`owner | manager | staff`) covers POS access. If cashier-only access is needed later, add `can_take_payments boolean` to `staff`.
-
-4. **Order source filter.** Phase 1 shows `source = 'manual'` orders. Phase 2 adds `source = 'terminal'`. Recommend showing all `status = 'pending_payment'` orders regardless of source, with a visual badge for origin.
-
-5. **Multi-location staff.** If a restaurant has multiple physical locations, expose a location picker on login/settings so the correct `stripe_terminal_location_id` is passed to `connectReader`.
-
-6. **PIN fallback.** On some card types (particularly Canada and Finland), contactless PIN requires physical insertion — unsupported by Tap to Pay. In these cases staff should fall back to sending an SMS payment link. Document in the in-app error screen.
+5. **Reader location scoping.** If a restaurant has multiple physical locations, the same staff member might need to switch locations in the POS app. Expose a location picker on the login/settings screen that updates the active `stripe_terminal_location_id` used for reader discovery.
