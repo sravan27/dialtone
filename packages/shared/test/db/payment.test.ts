@@ -1817,6 +1817,217 @@ describe('admin_cancel_order', () => {
     expect(json.status).toBe('invalid_state');
     expect(json.code).toBe('cancelled');
   });
+
+  // -------------------------------------------------------------------------
+  // Staged cancel/refund (#380). Total on these orders is 1101 (999 + 102 tax).
+  // -------------------------------------------------------------------------
+
+  /** Flip a freshly-created paid card order to an in-progress kitchen stage. */
+  async function createCardOrderAtStage(
+    phoneSuffix: string,
+    stage: 'preparing' | 'ready',
+  ): Promise<string> {
+    const orderId = await createPaidCardOrder(phoneSuffix);
+    await serviceClient.from('orders').update({ status: stage }).eq('id', orderId);
+    return orderId;
+  }
+
+  it('preparing card order: defaults to a FULL refund', async () => {
+    const orderId = await createCardOrderAtStage('5010', 'preparing');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      refund: { id: string; amount_cents: number; reason_code: string | null } | null;
+    }>('admin_cancel_order', { order_id: orderId }, `Bearer ${accessToken}`);
+
+    expect(status).toBe(200);
+    expect(json.refund?.amount_cents).toBe(1101);
+    expect(json.refund?.reason_code).toBeNull();
+
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('kind, amount_cents, refund_reason_code')
+      .eq('order_id', orderId);
+    expect(events).toHaveLength(1);
+    expect(events![0].amount_cents).toBe(1101);
+    expect(events![0].refund_reason_code).toBeNull();
+  });
+
+  it('preparing card order: honors a smaller partial refund_amount_cents', async () => {
+    const orderId = await createCardOrderAtStage('5011', 'preparing');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      refund: { amount_cents: number } | null;
+    }>(
+      'admin_cancel_order',
+      { order_id: orderId, refund_amount_cents: 500 },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.refund?.amount_cents).toBe(500);
+
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('amount_cents')
+      .eq('order_id', orderId);
+    expect(events![0].amount_cents).toBe(500);
+  });
+
+  it('ready card order: defaults to NO refund', async () => {
+    const orderId = await createCardOrderAtStage('5012', 'ready');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{ status: string; refund: unknown }>(
+      'admin_cancel_order',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.refund).toBeNull();
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('cancelled');
+
+    // No refund event when a ready order is cancelled with the default.
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('kind')
+      .eq('order_id', orderId);
+    expect(events?.some((e) => e.kind === 'stripe_refund')).toBe(false);
+
+    // SMS should NOT mention a refund.
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('body')
+      .eq('order_id', orderId);
+    expect(sms![0].body.toLowerCase()).not.toContain('refund');
+  });
+
+  it('ready card order: "refund anyway" requires a reason code', async () => {
+    const orderId = await createCardOrderAtStage('5013', 'ready');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_cancel_order',
+      { order_id: orderId, refund_amount_cents: 1101 },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(400);
+    expect(json.status).toBe('refund_reason_required');
+
+    // Order must NOT have been cancelled — the request bailed before the flip.
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('ready');
+  });
+
+  it('ready card order: "refund anyway" with a reason code refunds and persists the reason', async () => {
+    const orderId = await createCardOrderAtStage('5014', 'ready');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      refund: { amount_cents: number; reason_code: string | null } | null;
+    }>(
+      'admin_cancel_order',
+      {
+        order_id: orderId,
+        refund_amount_cents: 1101,
+        refund_reason_code: 'quality_issue',
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.refund?.amount_cents).toBe(1101);
+    expect(json.refund?.reason_code).toBe('quality_issue');
+
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('amount_cents, refund_reason_code')
+      .eq('order_id', orderId);
+    expect(events![0].amount_cents).toBe(1101);
+    expect(events![0].refund_reason_code).toBe('quality_issue');
+  });
+
+  it('rejects a refund_amount_cents greater than the order total', async () => {
+    const orderId = await createCardOrderAtStage('5015', 'preparing');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_cancel_order',
+      { order_id: orderId, refund_amount_cents: 99999 },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(400);
+    expect(json.status).toBe('refund_exceeds_total');
+
+    // Untouched — still preparing.
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('preparing');
+  });
+
+  it('pending_payment card order: cancels with no refund (never charged)', async () => {
+    // createPaidCardOrder leaves it paid; create a raw pending one instead.
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json: created } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: '+14155555016',
+        customer_name: 'Pending Cancel Test',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    createdOrderIds.push(created.order_id);
+
+    const { status, json } = await callFn<{ status: string; refund: unknown }>(
+      'admin_cancel_order',
+      // Even if a client passes an amount, pending_payment never refunds —
+      // there's no charge to reverse.
+      { order_id: created.order_id, refund_amount_cents: 1101 },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.refund).toBeNull();
+
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('kind')
+      .eq('order_id', created.order_id);
+    expect(events?.some((e) => e.kind === 'stripe_refund')).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------

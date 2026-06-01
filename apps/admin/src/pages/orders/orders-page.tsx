@@ -8,6 +8,7 @@ import { formatCents, formatPhoneE164 } from '../../lib/format';
 import { Button } from '../../components/ui/button';
 import { OrderStatusBadge } from '../../components/ui/badge';
 import { Spinner } from '../../components/ui/spinner';
+import { Modal } from '../../components/ui/modal';
 
 type Order = Database['public']['Tables']['orders']['Row'];
 type OrderStatus = Database['public']['Enums']['order_status'];
@@ -64,6 +65,22 @@ const CANCELLABLE_STATUSES: readonly OrderStatus[] = [
   'preparing',
   'ready',
 ];
+
+// Refund reason codes (#380). Mirrors REFUND_REASON_CODES in
+// supabase/functions/admin_cancel_order/index.ts — required by the
+// backend when refunding a `ready`-stage order ("Refund anyway").
+const REFUND_REASON_OPTIONS: { value: string; label: string }[] = [
+  { value: 'customer_request', label: 'Customer request' },
+  { value: 'restaurant_error', label: 'Restaurant error' },
+  { value: 'quality_issue', label: 'Quality issue' },
+  { value: 'out_of_stock', label: 'Out of stock' },
+  { value: 'other', label: 'Other' },
+];
+
+type CancelOptions = {
+  refundAmountCents?: number;
+  refundReasonCode?: string;
+};
 
 type ItemWithModifiers = OrderItem & {
   modifiers: { option_name: string }[];
@@ -282,23 +299,13 @@ export function OrdersPage() {
 
   // Action handlers. Cancel + resend payment link are stubbed until
   // #86 / #87 ship; resend SMS hits the live admin_resend_sms function.
-  const handleCancel = async (order: Order): Promise<ActionResult> => {
-    // #324: warn about the DoorDash cancellation fee when the order
-    // has a non-terminal carrier delivery. The fee is typically ~$5
-    // once a Dasher is dispatched and scales toward the full delivery
-    // fee after pickup — exact amount comes back in the response.
-    const carrierActive =
-      carrierDelivery !== null &&
-      !CARRIER_TERMINAL_STATUSES.has(carrierDelivery.status);
-    const orderTag = `#${String(order.order_number).padStart(3, '0')}`;
-    const confirmMsg = carrierActive
-      ? `Cancel order ${orderTag}?\n\n` +
-        `This order has an active DoorDash delivery. Cancelling will also cancel the delivery with DoorDash, which typically incurs a fee of around $5.00 once a Dasher is dispatched (more if the Dasher has already picked up the order). The actual fee will appear in the response.\n\n` +
-        `OK to cancel both the order AND the DoorDash delivery?`
-      : `Cancel order ${orderTag}?`;
-    if (!window.confirm(confirmMsg)) {
-      return { ok: false, message: 'Cancel aborted.' };
-    }
+  // Confirmation + the DoorDash-fee warning now live in CancelOrderDialog,
+  // which also collects the staged refund amount + reason (#380) and passes
+  // them here as `opts`.
+  const handleCancel = async (
+    order: Order,
+    opts: CancelOptions = {},
+  ): Promise<ActionResult> => {
     const { data: sessionData } = await supabase.auth.getSession();
     const accessToken = sessionData.session?.access_token;
     if (!accessToken) {
@@ -311,7 +318,15 @@ export function OrdersPage() {
           'content-type': 'application/json',
           authorization: `Bearer ${accessToken}`,
         },
-        body: JSON.stringify({ order_id: order.id }),
+        body: JSON.stringify({
+          order_id: order.id,
+          ...(opts.refundAmountCents !== undefined
+            ? { refund_amount_cents: opts.refundAmountCents }
+            : {}),
+          ...(opts.refundReasonCode
+            ? { refund_reason_code: opts.refundReasonCode }
+            : {}),
+        }),
       });
       const json = (await res.json()) as {
         status: string;
@@ -618,7 +633,7 @@ interface OrderDetailPanelProps {
   items: ItemWithModifiers[];
   carrierDelivery: CarrierDelivery | null;
   canCancel: boolean;
-  onCancel: (order: Order) => Promise<ActionResult>;
+  onCancel: (order: Order, opts?: CancelOptions) => Promise<ActionResult>;
   onResendPaymentLink: (order: Order) => Promise<ActionResult>;
   onResendSms: (order: Order) => Promise<ActionResult>;
   onRetryCarrierDispatch: (order: Order) => Promise<ActionResult>;
@@ -638,12 +653,14 @@ function OrderDetailPanel({
   const [shortCodeCopied, setShortCodeCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<ActionResult | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
 
   // Reset the copy-confirmation checkmark when a different order is selected,
   // otherwise the green check from order A briefly shows on order B's button.
   useEffect(() => {
     setCopied(false);
     setFeedback(null);
+    setCancelOpen(false);
   }, [order?.id]);
 
   // Auto-dismiss feedback banners after 4s.
@@ -653,12 +670,15 @@ function OrderDetailPanel({
     return () => window.clearTimeout(t);
   }, [feedback]);
 
-  const runAction = async (fn: (o: Order) => Promise<ActionResult>) => {
-    if (!order || busy) return;
+  const runAction = async (
+    fn: (o: Order) => Promise<ActionResult>,
+  ): Promise<ActionResult | undefined> => {
+    if (!order || busy) return undefined;
     setBusy(true);
     try {
       const result = await fn(order);
       setFeedback(result);
+      return result;
     } finally {
       setBusy(false);
     }
@@ -869,7 +889,7 @@ function OrderDetailPanel({
         <CarrierDispatchStuckBanner
           order={order}
           busy={busy}
-          onRetry={() => runAction(onRetryCarrierDispatch)}
+          onRetry={() => void runAction(onRetryCarrierDispatch)}
         />
       )}
 
@@ -1071,7 +1091,7 @@ function OrderDetailPanel({
         )}
         {showCancel && (
           <button
-            onClick={() => void runAction(onCancel)}
+            onClick={() => setCancelOpen(true)}
             disabled={busy}
             className="min-h-11 flex-1 rounded-md px-3 py-2 text-xs font-medium text-red-700 ring-1 ring-red-200 transition-colors hover:bg-red-50 hover:text-red-800 disabled:cursor-not-allowed disabled:opacity-60 md:min-h-0 dark:text-red-400 dark:ring-red-950 dark:hover:bg-red-950/40 dark:hover:text-red-300"
           >
@@ -1079,6 +1099,278 @@ function OrderDetailPanel({
           </button>
         )}
       </div>
+
+      {showCancel && (
+        <CancelOrderDialog
+          open={cancelOpen}
+          order={order}
+          carrierDelivery={carrierDelivery}
+          busy={busy}
+          onClose={() => setCancelOpen(false)}
+          onConfirm={async (opts) => {
+            const result = await runAction((o) => onCancel(o, opts));
+            // Keep the dialog open if the cancel failed so the operator
+            // can read the error and retry; close on success.
+            if (result?.ok) setCancelOpen(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Staged cancel/refund dialog (#380). The refund default tracks how far
+ * the order has progressed — mirroring the server logic in
+ * admin_cancel_order so the operator sees the same decision the backend
+ * will make, and can override it:
+ *
+ *   - pending_payment / cash → no Stripe refund possible (never charged /
+ *     handled at counter). Plain cancel.
+ *   - paid → full refund, no amount editing (Stage 1: "Cancel & full refund").
+ *   - preparing → full refund by default, amount is editable down for a
+ *     partial (Stage 2).
+ *   - ready → NO refund by default; "Refund anyway" reveals an amount +
+ *     a required reason (Stage 3).
+ */
+function CancelOrderDialog({
+  open,
+  order,
+  carrierDelivery,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  order: Order;
+  carrierDelivery: CarrierDelivery | null;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: (opts: CancelOptions) => void | Promise<void>;
+}) {
+  const orderTag = `#${String(order.order_number).padStart(3, '0')}`;
+  const carrierActive =
+    carrierDelivery !== null &&
+    !CARRIER_TERMINAL_STATUSES.has(carrierDelivery.status);
+
+  // A Stripe refund is only possible on a card order that's actually been
+  // charged. pending_payment was never charged; cash is reconciled at the
+  // counter.
+  const refundEligible =
+    order.payment_method === 'card' &&
+    (order.status === 'paid' ||
+      order.status === 'preparing' ||
+      order.status === 'ready');
+  const isReady = order.status === 'ready';
+  const isPaidStage = order.status === 'paid';
+
+  // "Refund anyway" toggle — only meaningful on the ready stage where the
+  // default is no refund.
+  const [refundAnyway, setRefundAnyway] = useState(false);
+  // Dollar-string the operator edits (preparing partials + ready refunds).
+  const [amountStr, setAmountStr] = useState('');
+  const [reasonCode, setReasonCode] = useState('');
+
+  // Reset whenever the dialog opens for a (possibly different) order.
+  useEffect(() => {
+    if (!open) return;
+    setRefundAnyway(false);
+    setReasonCode('');
+    setAmountStr((order.total_cents / 100).toFixed(2));
+  }, [open, order.id, order.total_cents]);
+
+  if (!open) return null;
+
+  const parsedCents = Math.round((Number.parseFloat(amountStr) || 0) * 100);
+  const amountValid =
+    Number.isFinite(parsedCents) && parsedCents >= 0 && parsedCents <= order.total_cents;
+
+  // Does this confirm carry a refund, and is the amount editable?
+  const willRefund = isReady ? refundAnyway : isPaidStage ? true : refundEligible;
+  const amountEditable = refundEligible && willRefund && !isPaidStage;
+  // Reason is required only for a ready-stage "refund anyway" (mirrors the
+  // backend's refund_reason_required gate).
+  const reasonRequired = isReady && refundAnyway && parsedCents > 0;
+
+  const effectiveAmountCents = isPaidStage
+    ? order.total_cents
+    : amountEditable
+      ? parsedCents
+      : willRefund
+        ? order.total_cents
+        : 0;
+
+  const blocked =
+    busy ||
+    (amountEditable && !amountValid) ||
+    (reasonRequired && !reasonCode);
+
+  const confirmLabel = !refundEligible
+    ? 'Cancel order'
+    : willRefund && effectiveAmountCents > 0
+      ? `Cancel & refund ${formatCents(effectiveAmountCents)}`
+      : 'Cancel order (no refund)';
+
+  const handleConfirm = () => {
+    if (blocked) return;
+    const opts: CancelOptions = {};
+    // Only send refund_amount_cents when it differs from the backend
+    // default, OR when we need to force the ready-stage "refund anyway".
+    // Paid/preparing default to full server-side; sending the explicit
+    // amount is harmless and keeps the UI authoritative.
+    if (refundEligible) {
+      opts.refundAmountCents = effectiveAmountCents;
+      if (effectiveAmountCents > 0 && reasonCode) {
+        opts.refundReasonCode = reasonCode;
+      }
+    }
+    void onConfirm(opts);
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title={`Cancel order ${orderTag}`}>
+      <div className="space-y-4 text-sm text-stone-700 dark:text-stone-300">
+        {carrierActive && (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+            This order has an active DoorDash delivery. Cancelling also
+            cancels it with DoorDash, which typically incurs a ~$5.00 fee
+            once a Dasher is dispatched (more after pickup). The exact fee
+            appears in the confirmation.
+          </div>
+        )}
+
+        {!refundEligible ? (
+          <p className="text-stone-600 dark:text-stone-400">
+            {order.payment_method === 'cash'
+              ? 'Cash order — any refund is handled at the counter. This just cancels the order.'
+              : 'The customer was never charged, so there is nothing to refund.'}
+          </p>
+        ) : isPaidStage ? (
+          <p>
+            A <span className="font-medium">full refund</span> of{' '}
+            <span className="font-medium tabular-nums">
+              {formatCents(order.total_cents)}
+            </span>{' '}
+            will be issued to the customer.
+          </p>
+        ) : !isReady ? (
+          // preparing — full default, editable down for a partial.
+          <div className="space-y-2">
+            <p>
+              The kitchen has started this order. A full refund is the
+              default — adjust below for a partial refund.
+            </p>
+            <RefundAmountField
+              amountStr={amountStr}
+              setAmountStr={setAmountStr}
+              maxCents={order.total_cents}
+              valid={amountValid}
+            />
+          </div>
+        ) : (
+          // ready — no refund by default; opt in.
+          <div className="space-y-3">
+            <p>
+              This order is ready for pickup/handoff. By default{' '}
+              <span className="font-medium">no refund</span> is issued.
+            </p>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={refundAnyway}
+                onChange={(e) => setRefundAnyway(e.target.checked)}
+                className="h-4 w-4 rounded border-stone-300 dark:border-stone-700"
+              />
+              Refund anyway
+            </label>
+            {refundAnyway && (
+              <div className="space-y-3 border-l-2 border-stone-200 pl-3 dark:border-stone-700">
+                <RefundAmountField
+                  amountStr={amountStr}
+                  setAmountStr={setAmountStr}
+                  maxCents={order.total_cents}
+                  valid={amountValid}
+                />
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-stone-600 dark:text-stone-400">
+                    Reason {reasonRequired && <span className="text-red-600">*</span>}
+                  </label>
+                  <select
+                    value={reasonCode}
+                    onChange={(e) => setReasonCode(e.target.value)}
+                    className="w-full rounded-md border border-stone-300 bg-white px-2 py-1.5 text-sm dark:border-stone-700 dark:bg-stone-800"
+                  >
+                    <option value="">Select a reason…</option>
+                    {REFUND_REASON_OPTIONS.map((r) => (
+                      <option key={r.value} value={r.value}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            onClick={onClose}
+            disabled={busy}
+            className="min-h-9 rounded-md px-3 py-2 text-xs font-medium text-stone-600 ring-1 ring-stone-300 transition-colors hover:bg-stone-100 disabled:opacity-60 dark:text-stone-300 dark:ring-stone-700 dark:hover:bg-stone-800"
+          >
+            Keep order
+          </button>
+          <button
+            onClick={handleConfirm}
+            disabled={blocked}
+            className="min-h-9 rounded-md bg-red-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Dollar-amount input for partial / refund-anyway refunds. */
+function RefundAmountField({
+  amountStr,
+  setAmountStr,
+  maxCents,
+  valid,
+}: {
+  amountStr: string;
+  setAmountStr: (v: string) => void;
+  maxCents: number;
+  valid: boolean;
+}) {
+  return (
+    <div>
+      <label className="mb-1 block text-xs font-medium text-stone-600 dark:text-stone-400">
+        Refund amount (max {formatCents(maxCents)})
+      </label>
+      <div className="relative">
+        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-sm text-stone-400">
+          $
+        </span>
+        <input
+          type="number"
+          inputMode="decimal"
+          step="0.01"
+          min="0"
+          max={(maxCents / 100).toFixed(2)}
+          value={amountStr}
+          onChange={(e) => setAmountStr(e.target.value)}
+          className="w-full rounded-md border border-stone-300 bg-white py-1.5 pl-6 pr-2 text-sm tabular-nums dark:border-stone-700 dark:bg-stone-800"
+        />
+      </div>
+      {!valid && (
+        <p className="mt-1 text-xs text-red-600">
+          Enter an amount between $0.00 and {formatCents(maxCents)}.
+        </p>
+      )}
     </div>
   );
 }
