@@ -37,6 +37,12 @@ export function buildEmbeddedCheckoutSessionRequest(
   if (!Number.isInteger(input.tip_cents) || input.tip_cents < 0) {
     throw new Error('buildEmbeddedCheckoutSessionRequest: tip_cents must be a non-negative integer');
   }
+  const applicationFeeCents = input.application_fee_cents ?? 0;
+  if (!Number.isInteger(applicationFeeCents) || applicationFeeCents < 0) {
+    throw new Error(
+      'buildEmbeddedCheckoutSessionRequest: application_fee_cents must be a non-negative integer when supplied',
+    );
+  }
 
   const line_items = input.items.map((item) => ({
     price_data: {
@@ -101,7 +107,7 @@ export function buildEmbeddedCheckoutSessionRequest(
     });
   }
 
-  return {
+  const request: StripeEmbeddedCheckoutSessionRequest = {
     mode: 'payment',
     ui_mode: 'embedded_page',
     line_items,
@@ -118,6 +124,10 @@ export function buildEmbeddedCheckoutSessionRequest(
       },
     },
   };
+  if (applicationFeeCents > 0) {
+    request.payment_intent_data.application_fee_amount = applicationFeeCents;
+  }
+  return request;
 }
 
 /**
