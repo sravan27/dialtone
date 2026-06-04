@@ -29,6 +29,11 @@ export interface CreateCheckoutOutcome {
   mode: 'live' | 'mock';
 }
 
+export interface StripeConnectOptions {
+  /** Connected restaurant account for Stripe Connect direct charges. */
+  connectedAccountId?: string;
+}
+
 /**
  * Create a Stripe Embedded Checkout Session. Returns a `client_secret`
  * for the React `<EmbeddedCheckout>` component to consume; the customer
@@ -40,6 +45,7 @@ export interface CreateCheckoutOutcome {
  */
 export async function createEmbeddedCheckoutSession(
   input: EmbeddedCheckoutSessionInput,
+  options: StripeConnectOptions = {},
 ): Promise<CreateCheckoutOutcome> {
   const secret = optionalEnv('STRIPE_SECRET_KEY');
   const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
@@ -64,10 +70,7 @@ export async function createEmbeddedCheckoutSession(
   const body = stripeFormBody(buildEmbeddedCheckoutSessionRequest(input));
   const res = await fetch(`${STRIPE_API_BASE}/checkout/sessions`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${secret}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
+    headers: stripeHeaders(secret, options.connectedAccountId),
     body,
   });
 
@@ -182,6 +185,7 @@ export async function createRefund(
   paymentIntentId: string,
   amountCents: number,
   idempotencyKey?: string,
+  connectedAccountId?: string,
 ): Promise<CreateRefundOutcome> {
   const secret = optionalEnv('STRIPE_SECRET_KEY');
   const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
@@ -210,10 +214,7 @@ export async function createRefund(
   // Idempotency-Key lets the caller retry safely. Stripe returns the
   // original response for replays within 24h, preventing a double-refund
   // when the caller retries after a mid-flight failure.
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${secret}`,
-    'Content-Type': 'application/x-www-form-urlencoded',
-  };
+  const headers = stripeHeaders(secret, connectedAccountId);
   if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
 
   const res = await fetch(`${STRIPE_API_BASE}/refunds`, {
@@ -229,4 +230,16 @@ export async function createRefund(
 
   const refund = (await res.json()) as StripeRefund;
   return { mode: 'live', refund };
+}
+
+function stripeHeaders(secret: string, connectedAccountId?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${secret}`,
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+  const account = connectedAccountId?.trim();
+  if (account) {
+    headers['Stripe-Account'] = account;
+  }
+  return headers;
 }

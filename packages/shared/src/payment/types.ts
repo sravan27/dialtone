@@ -43,6 +43,11 @@ export interface EmbeddedCheckoutSessionInput {
    * absent or for non-delivery orders.
    */
   carrier_tip_cents?: number;
+  /**
+   * Stripe Connect platform fee for voice/card orders. Omitted or 0
+   * means "no platform fee" and keeps manual/web orders unchanged.
+   */
+  application_fee_cents?: number;
   return_url: string;
 }
 
@@ -72,6 +77,7 @@ export interface StripeEmbeddedCheckoutSessionRequest {
   metadata: Record<string, string>;
   payment_intent_data: {
     metadata: Record<string, string>;
+    application_fee_amount?: number;
   };
 }
 

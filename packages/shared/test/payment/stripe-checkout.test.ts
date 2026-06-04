@@ -170,6 +170,30 @@ describe('buildEmbeddedCheckoutSessionRequest', () => {
     ).toThrow(/carrier_tip_cents/);
   });
 
+  it('adds application_fee_amount only when application_fee_cents is positive', () => {
+    const withFee = buildEmbeddedCheckoutSessionRequest(
+      embeddedInput({ application_fee_cents: 123 }),
+    );
+    expect(withFee.payment_intent_data.application_fee_amount).toBe(123);
+
+    const zeroFee = buildEmbeddedCheckoutSessionRequest(
+      embeddedInput({ application_fee_cents: 0 }),
+    );
+    expect(zeroFee.payment_intent_data.application_fee_amount).toBeUndefined();
+
+    const omittedFee = buildEmbeddedCheckoutSessionRequest(embeddedInput());
+    expect(omittedFee.payment_intent_data.application_fee_amount).toBeUndefined();
+  });
+
+  it('rejects negative or non-integer application_fee_cents', () => {
+    expect(() =>
+      buildEmbeddedCheckoutSessionRequest(embeddedInput({ application_fee_cents: -1 })),
+    ).toThrow(/application_fee_cents/);
+    expect(() =>
+      buildEmbeddedCheckoutSessionRequest(embeddedInput({ application_fee_cents: 1.25 })),
+    ).toThrow(/application_fee_cents/);
+  });
+
   it('rejects empty items array', () => {
     expect(() => buildEmbeddedCheckoutSessionRequest(embeddedInput({ items: [] }))).toThrow(
       /items must be non-empty/,
@@ -219,5 +243,13 @@ describe('buildEmbeddedCheckoutSessionRequest', () => {
     expect(params.get('line_items[0][price_data][product_data][name]')).toBe(
       'California Roll',
     );
+  });
+
+  it('serializes application_fee_amount into payment_intent_data', () => {
+    const req = buildEmbeddedCheckoutSessionRequest(
+      embeddedInput({ application_fee_cents: 321 }),
+    );
+    const params = new URLSearchParams(stripeFormBody(req));
+    expect(params.get('payment_intent_data[application_fee_amount]')).toBe('321');
   });
 });
