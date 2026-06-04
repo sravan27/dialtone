@@ -141,6 +141,16 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
   const tagline = branding?.tagline ?? null;
   const logoSrc = safeLogoUrl(branding?.logo_url);
 
+  // Public customer pages should use a customer-facing tab title.
+  // The static index.html title is only the fallback before JS boots.
+  useEffect(() => {
+    const suffix = kind === 'paid' ? 'Payment received' : 'Checkout cancelled';
+    document.title = `${displayName} ${suffix}`;
+    return () => {
+      document.title = 'DialTone';
+    };
+  }, [displayName, kind]);
+
   if (!loaded) {
     return (
       <div

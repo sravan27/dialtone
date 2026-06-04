@@ -281,6 +281,16 @@ export function PaymentPage() {
   const tagline = branding?.tagline ?? null;
   const logoSrc = safeLogoUrl(branding?.logo_url);
 
+  // Keep the browser/tab title customer-facing on the public /p/<code>
+  // route. The HTML shell title is a neutral fallback; once branding
+  // loads, switch to the restaurant name for this payment flow.
+  useEffect(() => {
+    document.title = `${displayName} Payment`;
+    return () => {
+      document.title = 'DialTone';
+    };
+  }, [displayName]);
+
   useEffect(() => {
     if (!fontHref) return;
     const link = document.createElement('link');

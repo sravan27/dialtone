@@ -4,6 +4,23 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 3, 2026 — Customer-facing page titles for payment links
+
+Updated the customer-facing payment pages so browser/tab titles use the restaurant name instead of the admin-shell default. Also changed the static app-shell `<title>` to a neutral fallback so unfurls no longer show "DialTone Admin" before JS loads.
+
+**What changed:**
+
+- `apps/admin/index.html` title changed from `DialTone Admin` to `DialTone` (neutral fallback title).
+- `apps/admin/src/pages/payment/payment-page.tsx` now sets `document.title` to `<Restaurant Name> Payment` once branding data is available.
+- `apps/admin/src/pages/orders/order-result-page.tsx` now sets `document.title` to `<Restaurant Name> Payment received` or `<Restaurant Name> Checkout cancelled`.
+
+**Why:**
+
+- Public `/p/<short_code>` and `/orders/:id/{paid,cancel}` routes are customer-facing surfaces, so admin wording in the page title hurts trust and polish.
+- A neutral static title gives cleaner unfurls when crawlers don’t execute JS; runtime title updates handle in-browser branding after hydration.
+
+---
+
 ## June 3, 2026 — Admin manual-order menu picker redesign
 
 Redesigned the admin New Manual Order menu picker to make item selection faster and easier on tablets. The old layout used compact rows inside each category; the new layout keeps order fields in one Order Details section and opens a dedicated right-side menu slide-out with card-style items, clearer price display, surfaced descriptions, and a fixed 3-column scan pattern while preserving the existing modifier flow.
