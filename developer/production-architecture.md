@@ -74,6 +74,27 @@ There is also a **third Supabase project** named `dialtone-dev` (ref `klzznfagrt
 
 **What breaks if it goes down:** admin + kitchen apps unreachable; customer post-payment pages unreachable. Voice agent is unaffected (Vapi → Supabase Edge Function direct). DNS would also be down so `*.dialtone.menu` doesn't resolve at all, including the inbound voice routing if the Vapi assistant looks up by hostname (it doesn't — Vapi calls hit the Supabase functions URL directly).
 
+#### Branded customer payment host (`*.pay.dialtone.menu`, issue #395)
+
+Customer SMS payment links are branded per-restaurant: `https://<slug>.pay.dialtone.menu/p/<short_code>` (e.g. `suis-sushi.pay.dialtone.menu`). The URL builder is `customerBaseUrlForSlug(slug)` in `supabase/functions/_shared/env.ts`; the host comes from the per-env Edge Function secret `DIALTONE_CUSTOMER_PAY_HOST`. The page is served by the **same admin Worker** — no new app or pipeline. The slug subdomain is cosmetic for trust; `short_code` is still the only lookup key.
+
+**One-time activation (Cloudflare dashboard ops — per env):**
+
+1. **TLS:** Advanced Certificate Manager → order a wildcard cert for `*.pay.dialtone.menu` (prod) / `*.pay-staging.dialtone.menu` (staging). Free Universal SSL only covers one level (`*.dialtone.menu`), so a 2-level wildcard needs ACM (~$10/mo) or Cloudflare for SaaS.
+2. **DNS:** add a proxied (orange-cloud) wildcard record `*.pay` (prod) / `*.pay-staging` (staging) pointing at the admin Worker.
+3. **Route:** bind the custom hostname `*.pay.dialtone.menu/*` to `dialtone-admin` (prod) / `*.pay-staging.dialtone.menu/*` to `dialtone-admin-staging` (staging).
+4. **Edge Function secret:** set `DIALTONE_CUSTOMER_PAY_HOST=pay.dialtone.menu` on the prod Supabase project and `=pay-staging.dialtone.menu` on staging (Dashboard → Edge Functions → Secrets). This is what makes prod SMS never emit a staging host.
+5. Apex `admin.dialtone.menu` keeps serving `/p` — older links don't break.
+
+**Runbook — never send staging links to real customers.** Staging payment links (`*.pay-staging.dialtone.menu`) are for internal rehearsal only; sending one to a customer phone both looks fishy and points at the staging Supabase project (test Stripe). Before any external send, confirm the env: the host in the SMS must read `<slug>.pay.dialtone.menu` with no `-staging`.
+
+**Validation checklist (confirm from a real phone, not just logs):**
+
+- [ ] Place a real test order in **staging** → open the actual SMS thread on a phone → host reads `<slug>.pay-staging.dialtone.menu`, link loads the tip page, pays (test Stripe), redirects to `/orders/:id/paid` on the same branded host.
+- [ ] Repeat in **prod** → host reads `<slug>.pay.dialtone.menu` (no `-staging`), full pay flow completes on the branded host.
+- [ ] Open an **older** `admin.dialtone.menu/p/<code>` link → still loads (back-compat).
+- [ ] A restaurant with an empty/missing slug falls back to `customerFacingBaseUrl()` (apex host) without error.
+
 ---
 
 ### Supabase (database, Edge Functions, auth, storage, realtime)
@@ -100,7 +121,8 @@ There is also a **third Supabase project** named `dialtone-dev` (ref `klzznfagrt
   - `TELNYX_API_KEY`
   - `TELNYX_MESSAGING_PROFILE_ID` (10DLC-registered for US compliance) OR `TELNYX_FROM_NUMBER` (if profile not yet wired)
   - `OPENAI_API_KEY`
-  - `DIALTONE_CUSTOMER_BASE_URL` (preferred host for customer-facing `/p/<short_code>` and `/orders/...` routes)
+  - `DIALTONE_CUSTOMER_PAY_HOST` (#395 — host for branded per-restaurant pay links `<slug>.pay.dialtone.menu`; `pay.dialtone.menu` prod / `pay-staging.dialtone.menu` staging)
+  - `DIALTONE_CUSTOMER_BASE_URL` (fallback host for customer-facing `/p/<short_code>` and `/orders/...` routes when a restaurant has no slug)
   - `DIALTONE_PUBLIC_BASE_URL` (legacy fallback; kept for backward compatibility)
   - **NEVER** `DIALTONE_DEBUG_MODE` in prod — staging-only flag (per [CLAUDE.md](../CLAUDE.md))
 
@@ -218,7 +240,7 @@ Secrets live in **three places**, by design:
 | Location | What's there | Why there |
 |---|---|---|
 | GitHub Actions secrets | `STAGING_*` / `PROD_*` Supabase project refs + URL + anon key + DB password; `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_ACCESS_TOKEN` | Build-time bake into Worker bundles + CI auth to vendors |
-| Supabase Edge Functions secrets (per project) | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID`, `OPENAI_API_KEY`, `DIALTONE_CUSTOMER_BASE_URL`, `DIALTONE_PUBLIC_BASE_URL` | Runtime; Edge Functions read at invocation. Not visible in code. |
+| Supabase Edge Functions secrets (per project) | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID`, `OPENAI_API_KEY`, `DIALTONE_CUSTOMER_PAY_HOST`, `DIALTONE_CUSTOMER_BASE_URL`, `DIALTONE_PUBLIC_BASE_URL` | Runtime; Edge Functions read at invocation. Not visible in code. |
 | Cloudflare Workers env vars | none sensitive (anon key is public by design; RLS is the real gate) | Static assets only; no per-request secret lookups |
 
 **Rotation cadence (recommended; not yet enforced):**

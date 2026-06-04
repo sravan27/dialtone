@@ -14,7 +14,7 @@ import { z } from 'zod';
 
 import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
 import { loadCallState } from '../_shared/call-state.ts';
-import { customerFacingBaseUrl } from '../_shared/env.ts';
+import { customerBaseUrlForSlug } from '../_shared/env.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { dispatchSms } from '../_shared/sms.ts';
 import { serviceClient } from '../_shared/supabase.ts';
@@ -106,17 +106,18 @@ Deno.serve(async (req) => {
 
     const { data: restaurant, error: restaurantErr } = await client
       .from('restaurants')
-      .select('name, display_name')
+      .select('name, display_name, slug')
       .eq('id', voiceCall.restaurant_id)
       .single();
     if (restaurantErr) throw restaurantErr;
 
     // Stripe Checkout Session creation has been deferred to the
     // tip-selection page (`create_payment_session`, issue #91). The SMS
-    // body now points to <customer-host>/p/<short_code>; the
-    // customer picks a tip there, which triggers the actual Stripe
-    // session creation, then the page redirects to Stripe Checkout.
-    const publicBaseUrl = customerFacingBaseUrl();
+    // body now points to <slug>.pay.dialtone.menu/p/<short_code> — the
+    // branded per-restaurant host (#395). The customer picks a tip
+    // there, which triggers the actual Stripe session creation, then the
+    // page redirects to Stripe Checkout.
+    const publicBaseUrl = customerBaseUrlForSlug(restaurant.slug);
     const paymentUrl = `${publicBaseUrl}/p/${order.payment_short_code}`;
 
     const body = paymentLinkSms({

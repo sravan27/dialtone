@@ -22,7 +22,7 @@ import { z } from 'zod';
 
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
-import { customerFacingBaseUrl, requireEnv } from '../_shared/env.ts';
+import { customerBaseUrlForSlug, requireEnv } from '../_shared/env.ts';
 import {
   badRequest,
   handlePreflight,
@@ -140,12 +140,12 @@ Deno.serve(async (req) => {
 
     const { data: restaurant } = await service
       .from('restaurants')
-      .select('name, display_name')
+      .select('name, display_name, slug')
       .eq('id', order.restaurant_id)
       .single();
     const restaurantName = restaurant?.display_name ?? restaurant?.name ?? 'Your order';
 
-    const publicBaseUrl = customerFacingBaseUrl();
+    const publicBaseUrl = customerBaseUrlForSlug(restaurant?.slug);
     const paymentUrl = `${publicBaseUrl}/p/${order.payment_short_code}`;
 
     const outcome = await dispatchSms(service, {

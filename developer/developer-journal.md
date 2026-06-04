@@ -4,6 +4,45 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 4, 2026 — Branded per-restaurant payment subdomain (issue #395 implementation)
+
+Implemented the trust follow-up filed below: customer SMS payment links now carry the restaurant brand in the URL host itself — `https://<slug>.pay.dialtone.menu/p/<short_code>` — not just in the SMS body text. The pay link is the highest-sensitivity customer touchpoint, and an opaque/generic host (worse, a visible `*-staging` one) reads as fishy.
+
+**What changed:**
+
+- New URL helpers in `supabase/functions/_shared/env.ts`: `customerPayHost()` (reads the per-env Edge Function secret `DIALTONE_CUSTOMER_PAY_HOST`, default `pay.dialtone.menu`) and `customerBaseUrlForSlug(slug)` (builds `https://<slug>.<host>`, falling back to the existing `customerFacingBaseUrl()` when slug is empty — back-compat for slug-less callers).
+- Threaded the restaurant `slug` into all six pay-link / Stripe-return-URL call sites: `vapi_finalize_order`, `vapi_send_payment_link`, `vapi_call_end`, `admin_resend_payment_link`, `admin_create_manual_order`, and `create_payment_session`'s `return_url`. Each adds `slug` to its existing restaurant `select` (finalize does an explicit slug fetch via `state.restaurant_id`).
+- The branded host is served by the **same admin Worker** (reuses the public `/p` + `/orders` routes) — no new app or build pipeline. Documented the one-time Cloudflare ops (ACM wildcard cert for `*.pay.dialtone.menu`, proxied `*.pay` DNS, custom-hostname binding) + the `DIALTONE_CUSTOMER_PAY_HOST` per-env secret in `apps/admin/wrangler.toml`, `AGENTS.md`, and `developer/production-architecture.md` (with runbook "never send staging links externally" + a real-phone validation checklist).
+- Integration assertions in `voice.test.ts` / `payment.test.ts` updated to the branded host (`suis-sushi.pay.dialtone.menu`, the seed slug).
+
+**Decisions:**
+
+- Per-restaurant subdomain over a path slug (`pay.dialtone.menu/<slug>/<code>`) — strongest brand feel; accepted the ACM wildcard cert cost (~$10/mo, Universal SSL only covers one level).
+- Slug is **cosmetic for trust**; `short_code` stays the only lookup key (`get_order_for_payment`). Apex `admin.dialtone.menu`/`pay.dialtone.menu` keep serving `/p` so older links don't break.
+
+**Still ops (not code):** ACM cert + DNS + custom-hostname binding in Cloudflare, and setting `DIALTONE_CUSTOMER_PAY_HOST` per Supabase project. Until those land, the helper falls back to the apex host, so nothing breaks pre-activation.
+
+---
+
+## June 4, 2026 — SMS payment-link trust follow-up (issue #395)
+
+Captured a product-trust follow-up after validating the customer-facing host switch in staging. The functional fix was in place (`DIALTONE_CUSTOMER_BASE_URL`), but customer perception risk remains if staging links are ever sent externally or if the raw short-code path looks suspicious in isolation.
+
+**What changed:**
+
+- Filed issue [#395](https://github.com/ByteStreams-AI/dialtone/issues/395): "Customer trust concern: SMS payment link visibly exposes staging host and opaque /p/<code> path".
+- Clarified acceptance criteria in the issue for production hygiene and UX follow-up:
+  - Never send staging hosts in production SMS.
+  - Keep a clearly trusted customer payment host (`pay.dialtone.menu`).
+  - Consider a cleaner alias route (`/pay/<code>`) while preserving `/p/<code>` backward compatibility.
+  - Add explicit runbook checks that validate what customers actually see in SMS threads.
+
+**Why:**
+
+- Payment-link SMS is the highest-sensitivity trust touchpoint. Even technically correct links can create fraud anxiety when hostname/path appearance does not match customer expectations.
+
+---
+
 ## June 3, 2026 — Decoupled customer payment-link host from admin host
 
 Implemented a trust-focused URL split so customer SMS/payment links can use a branded public domain while admin tooling remains on admin-oriented domains.

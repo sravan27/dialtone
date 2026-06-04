@@ -31,3 +31,31 @@ export function customerFacingBaseUrl(): string {
     'https://admin.dialtone.menu'
   );
 }
+
+/**
+ * Host (no scheme) for branded per-restaurant customer payment links,
+ * e.g. "pay.dialtone.menu". Set per-env in the Supabase Edge Function
+ * secrets so production never emits a staging host:
+ *   prod    → pay.dialtone.menu
+ *   staging → pay-staging.dialtone.menu
+ */
+export function customerPayHost(): string {
+  return optionalEnv('DIALTONE_CUSTOMER_PAY_HOST') ?? 'pay.dialtone.menu';
+}
+
+/**
+ * Branded per-restaurant base URL for customer-facing links, e.g.
+ * `https://suis-sushi.pay.dialtone.menu`. Putting the restaurant slug in
+ * the host (not just the SMS body) makes the payment link visibly belong
+ * to the restaurant — the SMS pay link is the highest-sensitivity
+ * customer touchpoint, and a generic/opaque host reads as fishy (#395).
+ *
+ * Falls back to `customerFacingBaseUrl()` (the apex/admin host) when the
+ * slug is missing — keeps older links and slug-less callers working.
+ */
+export function customerBaseUrlForSlug(slug?: string | null): string {
+  if (slug && slug.trim()) {
+    return `https://${slug.trim()}.${customerPayHost()}`;
+  }
+  return customerFacingBaseUrl();
+}

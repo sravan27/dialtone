@@ -240,13 +240,15 @@ describe('admin_create_manual_order — card path', () => {
     // Stripe Checkout Session creation is deferred to the tip-selection
     // page (#91); admin_create_manual_order's card path now persists
     // the order with a payment_short_code and SMSes a DialTone-hosted
-    // /p/<code> URL. The Stripe session id and URL are NOT populated
-    // until the customer picks a tip and create_payment_session fires.
+    // /p/<code> URL on the branded per-restaurant pay subdomain
+    // <slug>.pay.dialtone.menu (#395; Sui's Sushi slug is `suis-sushi`).
+    // The Stripe session id and URL are NOT populated until the customer
+    // picks a tip and create_payment_session fires.
     expect(json.status).toBe('ok');
     createdOrderIds.push(json.order_id);
     expect(json.payment_short_code).toMatch(/^[a-z0-9]{6}$/);
     expect(json.payment_url).toBe(
-      `https://admin.dialtone.menu/p/${json.payment_short_code}`,
+      `https://suis-sushi.pay.dialtone.menu/p/${json.payment_short_code}`,
     );
     expect(json.sms_outcome?.delivered).toBe(true);
     expect(json.sms_outcome?.mode).toBe('mock');

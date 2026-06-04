@@ -34,7 +34,7 @@
 
 import { z } from 'zod';
 
-import { customerFacingBaseUrl } from '../_shared/env.ts';
+import { customerBaseUrlForSlug } from '../_shared/env.ts';
 import {
   badRequest,
   handlePreflight,
@@ -230,12 +230,14 @@ Deno.serve(async (req) => {
 
     const { data: restaurant, error: restaurantErr } = await client
       .from('restaurants')
-      .select('name, display_name')
+      .select('name, display_name, slug')
       .eq('id', order.restaurant_id)
       .single();
     if (restaurantErr) throw restaurantErr;
 
-    const publicBaseUrl = customerFacingBaseUrl();
+    // Keep the Stripe return URL on the branded per-restaurant host so the
+    // customer stays on <slug>.pay.dialtone.menu through the redirect (#395).
+    const publicBaseUrl = customerBaseUrlForSlug(restaurant?.slug);
 
     // Stripe substitutes {CHECKOUT_SESSION_ID} server-side at redirect
     // time so we don't need to pass session_id through the URL ourselves.

@@ -1042,10 +1042,12 @@ describe('vapi_finalize_order', () => {
     // Stripe Checkout Session creation is deferred to the tip-selection
     // page (#91); finalize now returns a DialTone-hosted short URL that
     // points at /p/<short_code>, where the customer picks a tip and the
-    // page kicks off the Stripe session.
+    // page kicks off the Stripe session. The URL is hosted on the branded
+    // per-restaurant pay subdomain <slug>.pay.dialtone.menu (#395); Sui's
+    // Sushi's slug is `suis-sushi`.
     expect(json.payment_short_code).toMatch(/^[a-z0-9]{6}$/);
     expect(json.payment_link_url).toBe(
-      `https://admin.dialtone.menu/p/${json.payment_short_code}`,
+      `https://suis-sushi.pay.dialtone.menu/p/${json.payment_short_code}`,
     );
     expect(json.totals.subtotal_cents).toBe(999);
     // Chicago tax @ 10.25% on 999 = 102.3975 → 102

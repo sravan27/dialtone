@@ -34,7 +34,7 @@ import { z } from 'zod';
 
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
-import { customerFacingBaseUrl, requireEnv } from '../_shared/env.ts';
+import { customerBaseUrlForSlug, requireEnv } from '../_shared/env.ts';
 import {
   badRequest,
   handlePreflight,
@@ -331,18 +331,17 @@ Deno.serve(async (req) => {
 
     const { data: restaurant } = await service
       .from('restaurants')
-      .select('name, display_name')
+      .select('name, display_name, slug')
       .eq('id', body.restaurant_id)
       .single();
 
     // The post-payment landing pages (`/orders/:id/paid` + `/cancel`)
-    // and the new tip-selection page (`/p/<short_code>`) all live in
-    // the admin app at admin.dialtone.menu — public routes the customer
-    // can hit without an admin session. NOT the marketing site at
-    // dialtone.menu (separate repo, no /p or /orders routes). Set
-    // DIALTONE_CUSTOMER_BASE_URL overrides customer links so operators
-    // can keep admin on one host and customer-facing pages on another.
-    const publicBaseUrl = customerFacingBaseUrl();
+    // and the tip-selection page (`/p/<short_code>`) are public admin-app
+    // routes the customer hits without a session. They now serve on the
+    // branded per-restaurant host <slug>.pay.dialtone.menu (#395) so the
+    // SMS link visibly belongs to the restaurant; the apex/admin host
+    // (customerBaseUrlForSlug fallback) still serves them for back-compat.
+    const publicBaseUrl = customerBaseUrlForSlug(restaurant?.slug);
     const paymentUrl = `${publicBaseUrl}/p/${orderRow.payment_short_code}`;
 
     // The payment-link SMS can fail (provider outage) without failing

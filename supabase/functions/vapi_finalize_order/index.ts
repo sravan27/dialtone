@@ -33,7 +33,7 @@ import { localDayOfWeek } from '../../../packages/shared/src/voice/hours.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { loadCallState } from '../_shared/call-state.ts';
-import { customerFacingBaseUrl } from '../_shared/env.ts';
+import { customerBaseUrlForSlug } from '../_shared/env.ts';
 import {
   formatSpokenPickup,
   validateTargetServeTime,
@@ -310,9 +310,16 @@ Deno.serve(async (req) => {
       throw new Error('finalize_voice_order did not allocate a payment_short_code');
     }
 
-    // See comment in admin_create_manual_order — landing pages live in
-    // the admin app at admin.dialtone.menu, NOT the marketing site.
-    const publicBaseUrl = customerFacingBaseUrl();
+    const { data: restaurantRow } = await client
+      .from('restaurants')
+      .select('slug')
+      .eq('id', state.restaurant_id)
+      .single();
+
+    // SMS link points at the branded per-restaurant host
+    // <slug>.pay.dialtone.menu/p/<code> (#395). The page itself is the
+    // admin app's public /p route, served on the pay subdomain too.
+    const publicBaseUrl = customerBaseUrlForSlug(restaurantRow?.slug);
     const paymentLinkUrl = `${publicBaseUrl}/p/${orderRow.payment_short_code}`;
 
     // Pre-format the spoken target_serve_time once — used by both
