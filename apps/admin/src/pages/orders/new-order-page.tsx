@@ -758,22 +758,44 @@ export function NewOrderPage() {
       )}
 
       {menuOpen && (
-        <div className="fixed inset-0 z-50">
+        <div className="fixed inset-0 z-40">
           <button
             type="button"
             aria-label="Close menu panel"
             onClick={() => setMenuOpen(false)}
             className="absolute inset-0 bg-black/45"
           />
-          <aside className="absolute right-0 top-0 h-full w-full max-w-[1200px] overflow-y-auto border-l border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-neutral-950 p-5 md:p-7">
-            <div className="mb-5 flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold text-stone-900 dark:text-stone-100">Menu</h2>
-                <p className="text-sm text-stone-500">Select an item to configure modifiers and add it to the order.</p>
-              </div>
-              <Button type="button" variant="secondary" onClick={() => setMenuOpen(false)}>
+          <div className="absolute right-0 top-0 flex h-full w-full max-w-[1200px]">
+            {/* Vertical close handle on the left edge. Stays put while the
+                modifier picker layers on top — operators add several items,
+                then click this to dismiss the menu. */}
+            <button
+              type="button"
+              aria-label="Close menu"
+              title="Close menu"
+              onClick={() => setMenuOpen(false)}
+              className="group my-3 flex w-10 shrink-0 flex-col items-center justify-center gap-2 rounded-l-2xl bg-[color-mix(in_srgb,var(--brand-primary)_50%,transparent)] text-white transition-colors hover:bg-[color-mix(in_srgb,var(--brand-primary)_70%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-5 w-5"
+                aria-hidden="true"
+              >
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+              <span className="text-sm font-semibold uppercase tracking-wide [writing-mode:vertical-rl]">
                 Close
-              </Button>
+              </span>
+            </button>
+            <aside className="h-full flex-1 overflow-y-auto border-l border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-neutral-950 p-5 md:p-7">
+            <div className="mb-5">
+              <h2 className="text-lg font-semibold text-stone-900 dark:text-stone-100">Menu</h2>
+              <p className="text-sm text-stone-500">Add as many items as you like — the menu stays open. Close it when you&apos;re done.</p>
             </div>
 
             <div className="space-y-6">
@@ -816,11 +838,10 @@ export function NewOrderPage() {
                             type="button"
                             onClick={() => {
                               setPickerItem(item);
-                              setMenuOpen(false);
                             }}
                             style={{
                               backgroundColor:
-                                'color-mix(in srgb, var(--brand-primary) 10%, transparent)',
+                                'color-mix(in srgb, var(--brand-primary) 6%, transparent)',
                             }}
                             className={
                               'flex h-full min-h-[9.5rem] flex-col justify-between rounded-2xl border p-4 text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-stone-50 dark:focus-visible:ring-offset-neutral-950 ' +
@@ -885,7 +906,8 @@ export function NewOrderPage() {
                 );
               })}
             </div>
-          </aside>
+            </aside>
+          </div>
         </div>
       )}
     </div>
