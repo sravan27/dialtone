@@ -22,7 +22,7 @@
  * customer-facing tip-selection page after the caller picks a tip.
  * Finalize now writes only the order tree and a `payment_short_code`
  * (allocated by the SQL RPC); the SMS body points to
- * `admin.dialtone.menu/p/<short_code>` rather than directly to Stripe.
+ * `<customer-host>/p/<short_code>` rather than directly to Stripe.
  */
 
 import { z } from 'zod';
@@ -33,7 +33,7 @@ import { localDayOfWeek } from '../../../packages/shared/src/voice/hours.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { loadCallState } from '../_shared/call-state.ts';
-import { optionalEnv } from '../_shared/env.ts';
+import { customerFacingBaseUrl } from '../_shared/env.ts';
 import {
   formatSpokenPickup,
   validateTargetServeTime,
@@ -65,7 +65,6 @@ const RequestSchema = z.object({
   call_id: z.string().min(1),
   arguments: z.object({
     customer_name: z.string().min(1),
-    // #336 — fulfillment may also come in via call state (set by
     // vapi_get_menu on the first menu lookup). Either source is fine;
     // resolveVoiceFulfillment below prefers the args value (more
     // recent caller intent) and falls back to state, then 'pickup'.
@@ -188,8 +187,6 @@ Deno.serve(async (req) => {
     // #336 — delivery requires the dropoff address inline. Surfacing
     // this as `validation_error` rather than a generic 400 lets the
     // prompt's recovery handler ask the caller for the missing fields
-    // and retry, instead of dropping the order. Coverage is NOT
-    // checked here — DoorDash quote on /p/<short_code> is the source
     // of truth (out-of-radius surfaces there with a fall-back-to-
     // pickup option).
     if (fulfillment === 'delivery' && !args.delivery_address) {
@@ -315,8 +312,7 @@ Deno.serve(async (req) => {
 
     // See comment in admin_create_manual_order — landing pages live in
     // the admin app at admin.dialtone.menu, NOT the marketing site.
-    const publicBaseUrl =
-      optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
+    const publicBaseUrl = customerFacingBaseUrl();
     const paymentLinkUrl = `${publicBaseUrl}/p/${orderRow.payment_short_code}`;
 
     // Pre-format the spoken target_serve_time once — used by both

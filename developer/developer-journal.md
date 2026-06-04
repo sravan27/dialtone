@@ -4,6 +4,34 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 3, 2026 — Decoupled customer payment-link host from admin host
+
+Implemented a trust-focused URL split so customer SMS/payment links can use a branded public domain while admin tooling remains on admin-oriented domains.
+
+**What changed:**
+
+- Added `customerFacingBaseUrl()` in `supabase/functions/_shared/env.ts` with this fallback chain:
+  - `DIALTONE_CUSTOMER_BASE_URL` (new, preferred)
+  - `DIALTONE_PUBLIC_BASE_URL` (legacy fallback)
+  - `https://admin.dialtone.menu` (safe default)
+- Switched all payment-link URL generation call sites to use the shared helper:
+  - `supabase/functions/admin_create_manual_order/index.ts`
+  - `supabase/functions/vapi_finalize_order/index.ts`
+  - `supabase/functions/vapi_send_payment_link/index.ts`
+  - `supabase/functions/vapi_call_end/index.ts`
+  - `supabase/functions/admin_resend_payment_link/index.ts`
+- Switched Stripe embedded checkout return URL host selection in `supabase/functions/create_payment_session/index.ts` to the same helper, so the full customer payment journey stays on the same branded host.
+- Updated deploy/docs references for env secrets:
+  - `.github/workflows/deploy.yml`
+  - `developer/production-architecture.md`
+
+**Why:**
+
+- Sending customers links with `admin-*` hostnames creates fraud anxiety and weakens brand trust at the most sensitive step (card payment).
+- This keeps backward compatibility while allowing staged rollout of a clean customer-facing domain.
+
+---
+
 ## June 3, 2026 — Customer-facing page titles for payment links
 
 Updated the customer-facing payment pages so browser/tab titles use the restaurant name instead of the admin-shell default. Also changed the static app-shell `<title>` to a neutral fallback so unfurls no longer show "DialTone Admin" before JS loads.

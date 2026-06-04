@@ -4,7 +4,7 @@
  *
  * Flow:
  *
- *   1. Customer taps the SMS payment link → admin.dialtone.menu/p/<short_code>
+ *   1. Customer taps the SMS payment link → <customer-host>/p/<short_code>
  *   2. Page loads order summary, presents tip presets (restaurant + driver)
  *   3. Customer picks tip(s) + clicks "Continue to Pay"
  *   4. Page POSTs to this function with `{ order_id, tip_cents,
@@ -34,7 +34,7 @@
 
 import { z } from 'zod';
 
-import { optionalEnv } from '../_shared/env.ts';
+import { customerFacingBaseUrl } from '../_shared/env.ts';
 import {
   badRequest,
   handlePreflight,
@@ -235,8 +235,7 @@ Deno.serve(async (req) => {
       .single();
     if (restaurantErr) throw restaurantErr;
 
-    const publicBaseUrl =
-      optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
+    const publicBaseUrl = customerFacingBaseUrl();
 
     // Stripe substitutes {CHECKOUT_SESSION_ID} server-side at redirect
     // time so we don't need to pass session_id through the URL ourselves.

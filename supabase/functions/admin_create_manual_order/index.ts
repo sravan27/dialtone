@@ -34,7 +34,7 @@ import { z } from 'zod';
 
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
-import { optionalEnv, requireEnv } from '../_shared/env.ts';
+import { customerFacingBaseUrl, requireEnv } from '../_shared/env.ts';
 import {
   badRequest,
   handlePreflight,
@@ -340,9 +340,9 @@ Deno.serve(async (req) => {
     // the admin app at admin.dialtone.menu — public routes the customer
     // can hit without an admin session. NOT the marketing site at
     // dialtone.menu (separate repo, no /p or /orders routes). Set
-    // DIALTONE_PUBLIC_BASE_URL to override for staging.
-    const publicBaseUrl =
-      optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
+    // DIALTONE_CUSTOMER_BASE_URL overrides customer links so operators
+    // can keep admin on one host and customer-facing pages on another.
+    const publicBaseUrl = customerFacingBaseUrl();
     const paymentUrl = `${publicBaseUrl}/p/${orderRow.payment_short_code}`;
 
     // The payment-link SMS can fail (provider outage) without failing

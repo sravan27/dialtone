@@ -459,6 +459,7 @@ If the operator has an existing number to port, that's a separate Telnyx port-in
 1. Telnyx → Mission Control → Numbers → "Search & buy"
 2. Filter by area code matching the restaurant's location
 3. Buy — assign to a Messaging Profile (10DLC-registered) AND a Vapi-compatible voice profile
+4. Confirm the DID is attached to the active SMS campaign route (10DLC campaign / profile mapping used for outbound). A DID can show Active + queued API responses but still fail handset delivery if campaign linkage is missing.
 
 ### 9b. Wire the number to a Vapi assistant
 
@@ -608,7 +609,7 @@ If all 5 pass, the restaurant is live. Tell the operator + add them to the [docs
 |---|---|---|
 | Vapi: "Couldn't get Assistant" on every call | `vapi_call_start` deployed without `--no-verify-jwt` OR `restaurants.phone_number` doesn't match Telnyx DID OR stale `voice_id` and ElevenLabs key not configured on Vapi | Edge Function logs; redeploy with `--no-verify-jwt`; null `voice_id` |
 | Agent says "we're closed" during business hours | `restaurants.timezone` wrong, or `operating_hours.day_of_week` mis-mapped (0=Sunday, not Monday) | `select day_of_week, open_time, close_time from operating_hours order by day_of_week` |
-| SMS payment link never arrives | Telnyx config missing OR customer phone not E.164 OR `restaurants.alcohol_enabled` mismatch causing finalize to refuse | Edge Function logs for `vapi_finalize_order` + `send_payment_link` |
+| SMS payment link never arrives | Telnyx config missing OR DID not attached to active campaign route OR customer phone not E.164 OR `restaurants.alcohol_enabled` mismatch causing finalize to refuse | Edge Function logs for `vapi_finalize_order` + `send_payment_link`, Telnyx message detail/final status |
 | Order stuck at `pending_payment` after Stripe Checkout completes | Stripe webhook not pointed at our endpoint OR webhook secret mismatch OR Connect account not associated | Stripe Workbench → Webhooks → recent events; check `stripe_account_id` matches |
 | Knowledge tool not offered to agent | No `knowledge_sources` row with `index_status='ready'` for this restaurant | `select index_status, count(*) from knowledge_sources where restaurant_id=<...> group by index_status` |
 | Owner signs in but lands on "no restaurant" | `staff` row missing or `is_active=false` | `select * from staff where user_id = (select id from auth.users where email = '<...>')` |
@@ -623,7 +624,7 @@ If all 5 pass, the restaurant is live. Tell the operator + add them to the [docs
 - **Stripe Connect onboarding from the admin Payments page** — also M12. Today this is "create the account in Stripe dashboard, then SQL-update `stripe_account_id`."
 - **In-app user invites** — owners can't invite their own staff; ops must add `staff` rows manually after each user accepts a Supabase Auth invite.
 - **Multi-location** — schema supports `is_primary=false` rows but the agent's context lookup picks `is_primary=true` only. Don't seed multiple locations per restaurant in v1.
-- **Per-restaurant Telnyx DIDs** — all SMS dispatches go through the shared `TELNYX_MESSAGING_PROFILE_ID`. The restaurant's phone number is the inbound voice DID only.
+- **Per-restaurant Telnyx DIDs** — supported via `restaurants.sms_from_number`, but each DID must be attached to the same active outbound campaign path in Telnyx (10DLC/profile mapping) or messages may stay queued and never reach the handset.
 - **Stale `pending_payment` sweeper** — if a customer abandons the Stripe Checkout link, the order sits at `pending_payment` forever. M12 will add a sweeper. For now, manually flip stale rows via SQL if asked.
 - **Server-side state alcohol enforcement** — UI gates `alcohol_enabled=true` for deny-list states, but a SQL update can bypass. Trust ops + operator. M12/M13 may move this to a check constraint.
 

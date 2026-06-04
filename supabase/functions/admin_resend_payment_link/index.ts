@@ -22,7 +22,7 @@ import { z } from 'zod';
 
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
-import { optionalEnv, requireEnv } from '../_shared/env.ts';
+import { customerFacingBaseUrl, requireEnv } from '../_shared/env.ts';
 import {
   badRequest,
   handlePreflight,
@@ -145,8 +145,7 @@ Deno.serve(async (req) => {
       .single();
     const restaurantName = restaurant?.display_name ?? restaurant?.name ?? 'Your order';
 
-    const publicBaseUrl =
-      optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
+    const publicBaseUrl = customerFacingBaseUrl();
     const paymentUrl = `${publicBaseUrl}/p/${order.payment_short_code}`;
 
     const outcome = await dispatchSms(service, {

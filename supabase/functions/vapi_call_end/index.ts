@@ -18,7 +18,7 @@ import { z } from 'zod';
 
 import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
 import { serviceClient } from '../_shared/supabase.ts';
-import { optionalEnv } from '../_shared/env.ts';
+import { customerFacingBaseUrl } from '../_shared/env.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { dispatchSms } from '../_shared/sms.ts';
 
@@ -165,11 +165,10 @@ async function dispatchOrderPaymentSms(
 
   // Stripe Checkout Session creation is deferred to the tip-selection
   // page (`create_payment_session`, issue #91). The SMS body now points
-  // to admin.dialtone.menu/p/<short_code>; the customer picks a tip
+  // to <customer-host>/p/<short_code>; the customer picks a tip
   // there, which triggers the actual Stripe session creation, then the
   // page redirects to Stripe Checkout.
-  const publicBaseUrl =
-    optionalEnv('DIALTONE_PUBLIC_BASE_URL') ?? 'https://admin.dialtone.menu';
+  const publicBaseUrl = customerFacingBaseUrl();
   const paymentUrl = `${publicBaseUrl}/p/${order.payment_short_code}`;
 
   const body = paymentLinkSms({

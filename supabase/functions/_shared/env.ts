@@ -14,3 +14,20 @@ export function requireEnv(key: string): string {
 export function optionalEnv(key: string): string | undefined {
   return Deno.env.get(key) ?? undefined;
 }
+
+/**
+ * Customer-facing links (SMS payment link + Stripe return pages) should
+ * use a trustable public host, not an admin-oriented hostname.
+ *
+ * Priority:
+ * 1) DIALTONE_CUSTOMER_BASE_URL (new)
+ * 2) DIALTONE_PUBLIC_BASE_URL   (legacy)
+ * 3) admin.dialtone.menu        (safe default)
+ */
+export function customerFacingBaseUrl(): string {
+  return (
+    optionalEnv('DIALTONE_CUSTOMER_BASE_URL') ??
+    optionalEnv('DIALTONE_PUBLIC_BASE_URL') ??
+    'https://admin.dialtone.menu'
+  );
+}

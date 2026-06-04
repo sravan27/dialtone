@@ -25,7 +25,8 @@ name: Deploy
 #   STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
 #   TELNYX_API_KEY, TELNYX_MESSAGING_PROFILE_ID (or TELNYX_FROM_NUMBER)
 #   OPENAI_API_KEY
-#   DIALTONE_PUBLIC_BASE_URL  (admin-staging.dialtone.menu vs admin.dialtone.menu)
+#   DIALTONE_CUSTOMER_BASE_URL (preferred for SMS/payment links)
+#   DIALTONE_PUBLIC_BASE_URL   (legacy fallback)
 
 on:
   workflow_dispatch:

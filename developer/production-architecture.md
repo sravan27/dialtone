@@ -100,7 +100,8 @@ There is also a **third Supabase project** named `dialtone-dev` (ref `klzznfagrt
   - `TELNYX_API_KEY`
   - `TELNYX_MESSAGING_PROFILE_ID` (10DLC-registered for US compliance) OR `TELNYX_FROM_NUMBER` (if profile not yet wired)
   - `OPENAI_API_KEY`
-  - `DIALTONE_PUBLIC_BASE_URL` (defaults to `https://admin.dialtone.menu`; set explicitly for clarity)
+  - `DIALTONE_CUSTOMER_BASE_URL` (preferred host for customer-facing `/p/<short_code>` and `/orders/...` routes)
+  - `DIALTONE_PUBLIC_BASE_URL` (legacy fallback; kept for backward compatibility)
   - **NEVER** `DIALTONE_DEBUG_MODE` in prod — staging-only flag (per [CLAUDE.md](../CLAUDE.md))
 
 **Deployment:**
@@ -217,7 +218,7 @@ Secrets live in **three places**, by design:
 | Location | What's there | Why there |
 |---|---|---|
 | GitHub Actions secrets | `STAGING_*` / `PROD_*` Supabase project refs + URL + anon key + DB password; `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `SUPABASE_ACCESS_TOKEN` | Build-time bake into Worker bundles + CI auth to vendors |
-| Supabase Edge Functions secrets (per project) | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID`, `OPENAI_API_KEY`, `DIALTONE_PUBLIC_BASE_URL` | Runtime; Edge Functions read at invocation. Not visible in code. |
+| Supabase Edge Functions secrets (per project) | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID`, `OPENAI_API_KEY`, `DIALTONE_CUSTOMER_BASE_URL`, `DIALTONE_PUBLIC_BASE_URL` | Runtime; Edge Functions read at invocation. Not visible in code. |
 | Cloudflare Workers env vars | none sensitive (anon key is public by design; RLS is the real gate) | Static assets only; no per-request secret lookups |
 
 **Rotation cadence (recommended; not yet enforced):**
