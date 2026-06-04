@@ -136,8 +136,18 @@ async function callOpenAIBatch(inputs: string[], key: string): Promise<number[][
     body: JSON.stringify({ model: EMBEDDING_MODEL, input: inputs }),
   });
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`OpenAI embeddings ${res.status}: ${body.slice(0, 500)}`);
+    // Parse the error body for the structured `code` field only — do NOT
+    // include the raw body in the thrown message, as it may contain partial
+    // key material (e.g. OpenAI's 401 "Incorrect API key provided: sk_…").
+    let errorCode: string | undefined;
+    try {
+      const errJson = (await res.json()) as { error?: { code?: string; type?: string } };
+      errorCode = errJson?.error?.code ?? errJson?.error?.type;
+    } catch {
+      // Non-JSON error body — fall through to generic message.
+    }
+    const detail = errorCode ? ` (${errorCode})` : '';
+    throw new Error(`OpenAI embeddings ${res.status}${detail}`);
   }
   const json = (await res.json()) as { data: { embedding: number[] }[] };
   return json.data.map((d) => d.embedding);

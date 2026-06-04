@@ -47,6 +47,18 @@ Run all five against **staging**, never production. Output: a rehearsal log per 
 
 **Pass:** Every SMS path logs a `failed` row, and every caller's primary action still completed.
 
+### FR-1 rehearsal — 2026-06-03 — scotton
+- Induced: staging TELNYX_API_KEY set to invalid_m11_rehearsal; DIALTONE_DEBUG_MODE confirmed not true
+- Observed:
+  - Admin card order: order created and warning shown; payment-link SMS failed as expected.
+  - Reservation booking: reservation created; no UI error shown during outage.
+  - Kitchen advance to Preparing: status advanced; no UI error shown during outage; SMS not delivered.
+  - After restoring TELNYX key: reservation SMS delivered successfully; advancing kitchen order Preparing -> Ready delivered SMS successfully
+  - Note that no SMS was sent when the order was moved from "NEW" to "PREPARING". 
+- Matches expected: yes for primary-action resilience and provider recovery; partial for operator visibility (silent failures in reservation + kitchen UIs).
+- Bugs filed: #388, #389
+- Restored: yes — verified by successful post-restore reservation SMS and kitchen Ready SMS
+
 ---
 
 ## FR-2 — Stripe outage
@@ -75,6 +87,15 @@ Run all five against **staging**, never production. Output: a rehearsal log per 
 
 **Pass:** Failure is contained (tip page degrades visibly, no contradictory order state) AND, after restore, a real payment flips the order to `paid` via the webhook.
 
+FR-2 rehearsal — 2026-06-03 — scotton
+Induced: staging STRIPE_SECRET_KEY set to invalid_m11_rehearsal (present-but-invalid)
+Observed:
+/p/<short_code> failed on Continue to pay with user-safe error: Couldn't start payment. Try again in a moment.
+After restoring STRIPE_SECRET_KEY from Stripe staging, checkout succeeded and showed Payment received.
+Matches expected: yes — contained failure during outage, clean recovery after restore
+Bugs filed: none
+Restored: yes — verified by successful payment flow post-restore
+
 ---
 
 ## FR-3 — Edge Function 5xx mid voice call (gap — not in the test plan)
@@ -82,7 +103,7 @@ Run all five against **staging**, never production. Output: a rehearsal log per 
 **Covers:** #255 scenario 3 · no existing e2e-test-plan test
 
 **Induce:** Tool calls are dispatched through `vapi_call_start`, so a per-tool failure needs a code change, not an env flip. Temporarily deploy a staging build of `vapi_call_start` where the `add_item` dispatch branch throws unconditionally (a one-line `throw new Error('FR-3 fault inject')`). Revert by redeploying the real build.
-> Follow-up worth filing for M12: a `DIALTONE_FAULT_INJECT` env gate in the dispatcher would make this repeatable without a deploy.
+> Follow-up filed for M12: #392 (`DIALTONE_FAULT_INJECT` env gate in the dispatcher would make this repeatable without a deploy).
 
 **Steps:** Place a voice call and try to add an item.
 
@@ -114,6 +135,18 @@ Run all five against **staging**, never production. Output: a rehearsal log per 
 
 **Pass:** No missed orders after reconnect; badge/unread counts correct.
 
+### FR-4 rehearsal — 2026-06-03 — steve
+- Induced: kitchen tablet Wi-Fi disconnected for ~60s during active board session
+- Observed:
+  - While offline, kitchen UI showed disconnected state/badge.
+  - During outage, a separate device created a paid order.
+  - After reconnect, board recovered and showed the order created during disconnect.
+  - Badge/unread counters: <correct | incorrect — details>.
+  - Admin reservations realtime view recovery: <ok | issue — details>.
+- Matches expected: <yes/no> — <brief reason>
+- Bugs filed: <none or #...>
+- Restored: yes — reconnect stable, board resumed live updates
+
 ---
 
 ## FR-5 — OpenAI embedding failure during reindex
@@ -133,6 +166,73 @@ Run all five against **staging**, never production. Output: a rehearsal log per 
 **Restore:** Real `OPENAI_API_KEY` back; reindex; confirm `index_status='ready'`.
 
 **Pass:** Atomic failure — error surfaced, no half-replaced chunks, prior chunks intact.
+
+### FR-5 rehearsal — 2026-06-03 — scotton
+- Induced: staging OPENAI_API_KEY set to invalid_m11_rehearsal (present-but-invalid)
+- Observed:
+  - Reindex failed while the key was invalid, then recovered cleanly after the real key was restored.
+  - Admin showed the intermediate indexing state and then returned the source to ready.
+  - knowledge_sources.index_status moved error -> indexing -> ready after restore.
+  - knowledge_chunks remained intact through the failure and recovery.
+  - Optional voice KB query behavior: graceful fallback while the source was not ready.
+- Matches expected: yes — failure stayed atomic, then reindex completed normally after restore
+- Bugs filed: #391
+- Restored: yes — OPENAI_API_KEY restored; reindex completed; index_status -> ready
+
+---
+
+## Rehearsal logs (2026-06-03)
+
+### FR-2 rehearsal — 2026-06-03 — scotton
+- Induced: staging STRIPE_SECRET_KEY set to invalid_m11_rehearsal (present-but-invalid)
+- Observed:
+  - /p/<short_code> tip page failed on Continue to pay with user-safe error: "Couldn't start payment. Try again in a moment."
+  - No stack or error internals shown to user; order stayed pending_payment.
+  - After restoring STRIPE_SECRET_KEY from Stripe staging, checkout succeeded and showed Payment received.
+- Matches expected: yes — failure contained during outage, clean recovery after restore
+- Bugs filed: none
+- Restored: yes — verified by successful post-restore payment flow
+
+### FR-1 rehearsal — 2026-06-03 — scotton
+- Induced: staging TELNYX_API_KEY set to invalid_m11_rehearsal; DIALTONE_DEBUG_MODE confirmed not true
+- Observed:
+  - Admin card order: order created; payment-link SMS failed; UI showed warning with fallback payment link. ✅
+  - Reservation creation: reservation persisted; confirmation SMS failed; no UI warning shown to admin. ⚠️
+  - Kitchen advance paid -> preparing: status advanced; order_preparing SMS failed; no UI warning shown. ⚠️
+  - After restore: reservation SMS delivered successfully.
+  - Kitchen: advancing preparing -> ready sent order_ready SMS successfully; order_preparing was permanently missed (no backfill).
+- Matches expected: partial
+  - Pass: all primary actions (order create, reservation create, status advance) remained non-blocking during outage.
+  - Gap 1: order_preparing SMS is not retried/backfilled after provider recovery — notification permanently lost.
+  - Gap 2: reservation and kitchen surfaces show no SMS-failure feedback to operator.
+- Bugs filed: #387, #388, #389
+- Restored: yes — verified by successful post-restore reservation SMS and kitchen ready SMS
+
+### FR-4 rehearsal — 2026-06-03 — scotton
+- Induced: kitchen tablet Wi-Fi disconnected for ~60s during active board session
+- Observed:
+  - Kitchen board: showed offline/disconnected alert while offline. ✅
+  - During outage, a paid order was advanced on a separate device.
+  - After reconnect: kitchen board refreshed to correct state; order showed updated status. ✅
+  - Admin /reservations view: reservations disappeared silently while offline — no disconnect indicator shown. ⚠️
+  - Admin /reservations on reconnect: reservations re-appeared correctly. ✅
+- Matches expected: partial
+  - Kitchen pass: offline alert + post-reconnect state reconciliation both correct.
+  - Gap: admin reservations view has no offline/disconnected indicator — reservations silently vanish with no user feedback.
+- Bugs filed: #390
+- Restored: yes — Wi-Fi reconnected; both views resumed live updates
+
+### FR-5 rehearsal — 2026-06-03 — scotton
+- Induced: staging OPENAI_API_KEY set to invalid_m11_rehearsal (present-but-invalid)
+- Observed:
+  - Reindex failed with the invalid key, then recovered after the real key was restored.
+  - Admin showed indexing during recovery and then returned the source to ready.
+  - knowledge_sources.index_status moved error -> indexing -> ready.
+  - knowledge_chunks stayed unchanged through the failure and recovery.
+  - Optional voice KB query behavior: graceful fallback while the source was not ready.
+- Matches expected: yes — failure stayed atomic, then reindex completed normally after restore
+- Bugs filed: #391
+- Restored: yes — OPENAI_API_KEY restored; reindex completed; index_status -> ready
 
 ---
 

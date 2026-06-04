@@ -4,6 +4,25 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 3, 2026 — Admin manual-order menu picker redesign
+
+Redesigned the admin New Manual Order menu picker to make item selection faster and easier on tablets. The old layout used compact rows inside each category; the new layout keeps order fields in one Order Details section and opens a dedicated right-side menu slide-out with card-style items, clearer price display, surfaced descriptions, and a fixed 3-column scan pattern while preserving the existing modifier flow.
+
+**What changed:**
+
+- `apps/admin/src/pages/orders/new-order-page.tsx` now keeps all order-entry inputs in one Order Details section and adds a `Menu` button that opens a right-side slide-out panel.
+- The slide-out panel renders menu cards in a fixed 3-column desktop grid (`xl:grid-cols-3`) so selection is fast and consistent in demos.
+- Menu item cards in that slide-out now use the restaurant primary branding color at 10% opacity for the card background, so the menu surface reads as brand-forward at a glance.
+- Each card is the tap target, shows the item name, price, description, and cart count more clearly, and includes a stronger add affordance.
+- The add flow still opens the existing modifier picker, so behavior stays the same even though the surface is more scannable.
+
+**Why:**
+
+- Manual order entry should favor quick visual scanning and low-miss tap targets.
+- The redesign keeps the interaction familiar but reduces the density that made the picker harder to use on a tablet.
+
+---
+
 ## May 15, 2026 — Doc cleanup, voice polish, closed-state Vapi-architecture trap
 
 Big-shape ship day followed by a deep diagnostic chase that didn't fully close. Fifteen-ish PRs total; the closed-state-hangup bug stays open as #206 with a workaround.

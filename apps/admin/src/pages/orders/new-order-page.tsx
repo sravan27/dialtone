@@ -50,6 +50,7 @@ export function NewOrderPage() {
   const [optionsByGroup, setOptionsByGroup] = useState<Record<string, ModifierOption[]>>({});
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
   const [pickerItem, setPickerItem] = useState<MenuItem | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -254,6 +255,11 @@ export function NewOrderPage() {
     return m;
   }, [lineItems]);
 
+  const cartItemCount = useMemo(
+    () => lineItems.reduce((sum, line) => sum + line.quantity, 0),
+    [lineItems],
+  );
+
   const subtotal = lineItems.reduce((sum, l) => sum + l.line_total_cents, 0);
   const taxPreview = Math.round((subtotal * taxRateBps) / 10000);
   const totalPreview = subtotal + taxPreview;
@@ -401,9 +407,12 @@ export function NewOrderPage() {
         <div className="grid grid-cols-1 gap-6 md:gap-8 lg:grid-cols-2">
           {/* Left: customer info + menu */}
           <div className="space-y-6">
-            {/* Customer */}
+            {/* Order details */}
             <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-5 space-y-4">
-              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Customer</h2>
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Order Details</h2>
+                <span className="text-xs text-stone-500">{cartItemCount} items in cart</span>
+              </div>
               <div className="space-y-1.5">
                 <Label htmlFor="phone">Phone</Label>
                 {/* #349 — controlled natural-format US mask. The +1 prefix
@@ -421,6 +430,14 @@ export function NewOrderPage() {
                 <Label htmlFor="name">Name (optional)</Label>
                 <Input id="name" {...register('customer_name')} />
               </div>
+              <Button
+                type="button"
+                size="lg"
+                className="w-full"
+                onClick={() => setMenuOpen(true)}
+              >
+                Open Menu
+              </Button>
               <div className="space-y-1.5">
                 <Label>Fulfillment</Label>
                 <div className="flex flex-col gap-2">
@@ -615,80 +632,6 @@ export function NewOrderPage() {
                 </p>
               </div>
             </section>
-
-            {/* Menu picker */}
-            <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-5 space-y-4">
-              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Menu</h2>
-              {categories.map((cat) => {
-                const window = formatServingHoursWindow(cat.serving_start_time, cat.serving_end_time);
-                const outsideWindow =
-                  window !== null &&
-                  !voice.isCategoryServingNow(
-                    {
-                      serving_start_time: cat.serving_start_time,
-                      serving_end_time: cat.serving_end_time,
-                    },
-                    new Date(),
-                    restaurant?.timezone ?? undefined,
-                  );
-                return (
-                <div key={cat.id}>
-                  <p className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-stone-500">
-                    <span>{cat.name}</span>
-                    {window && (
-                      <span className="text-[10px] normal-case tracking-normal text-stone-600">
-                        {window}
-                      </span>
-                    )}
-                    {outsideWindow && (
-                      <span className="rounded-full bg-amber-100 dark:bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-amber-700 dark:text-amber-300">
-                        Outside serving hours
-                      </span>
-                    )}
-                  </p>
-                  <div className="space-y-1">
-                    {(visibleItemsByCategory[cat.id] ?? []).map((item) => {
-                      const qty = qtyByItemId.get(item.id) ?? 0;
-                      const inCart = qty > 0;
-                      return (
-                        <div
-                          key={item.id}
-                          className={
-                            'flex items-center justify-between rounded-lg px-3 py-2 transition-colors ' +
-                            (inCart
-                              ? 'bg-[var(--brand-primary-tint-10)] ring-1 ring-[var(--brand-primary-tint-30)]'
-                              : 'hover:bg-stone-100 dark:hover:bg-white/5')
-                          }
-                        >
-                          <div className="flex items-center gap-2">
-                            {inCart && (
-                              <span
-                                className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums text-stone-950"
-                                style={{ backgroundColor: 'var(--brand-primary)' }}
-                                aria-label={`${qty} in cart`}
-                              >
-                                {qty}
-                              </span>
-                            )}
-                            <div>
-                              <p className="text-sm text-stone-800 dark:text-stone-200">{item.name}</p>
-                              <p className="text-xs text-stone-500">{formatCents(item.base_price_cents)}</p>
-                            </div>
-                          </div>
-                          <Button size="md" variant="secondary" type="button" onClick={() => setPickerItem(item)}>
-                            + Add
-                          </Button>
-                        </div>
-                      );
-                    })}
-                    {(visibleItemsByCategory[cat.id] ?? []).length === 0 && (
-                      <p className="text-xs text-stone-600">No available items.</p>
-                    )}
-                  </div>
-                </div>
-                );
-              })}
-            </section>
           </div>
 
           {/* Right: order summary + submit */}
@@ -812,6 +755,138 @@ export function NewOrderPage() {
           onConfirm={(modifiers, notes) => onPickerConfirm(pickerItem, modifiers, notes)}
           onCancel={() => setPickerItem(null)}
         />
+      )}
+
+      {menuOpen && (
+        <div className="fixed inset-0 z-50">
+          <button
+            type="button"
+            aria-label="Close menu panel"
+            onClick={() => setMenuOpen(false)}
+            className="absolute inset-0 bg-black/45"
+          />
+          <aside className="absolute right-0 top-0 h-full w-full max-w-[1200px] overflow-y-auto border-l border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-neutral-950 p-5 md:p-7">
+            <div className="mb-5 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-stone-900 dark:text-stone-100">Menu</h2>
+                <p className="text-sm text-stone-500">Select an item to configure modifiers and add it to the order.</p>
+              </div>
+              <Button type="button" variant="secondary" onClick={() => setMenuOpen(false)}>
+                Close
+              </Button>
+            </div>
+
+            <div className="space-y-6">
+              {categories.map((cat) => {
+                const window = formatServingHoursWindow(cat.serving_start_time, cat.serving_end_time);
+                const outsideWindow =
+                  window !== null &&
+                  !voice.isCategoryServingNow(
+                    {
+                      serving_start_time: cat.serving_start_time,
+                      serving_end_time: cat.serving_end_time,
+                    },
+                    new Date(),
+                    restaurant?.timezone ?? undefined,
+                  );
+                return (
+                  <section key={cat.id} className="space-y-3">
+                    <p className="flex items-center gap-2 text-xs uppercase tracking-wide text-stone-500">
+                      <span>{cat.name}</span>
+                      {window && (
+                        <span className="text-[10px] normal-case tracking-normal text-stone-600">
+                          {window}
+                        </span>
+                      )}
+                      {outsideWindow && (
+                        <span className="rounded-full bg-amber-100 dark:bg-amber-500/20 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-amber-700 dark:text-amber-300">
+                          Outside serving hours
+                        </span>
+                      )}
+                    </p>
+
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                      {(visibleItemsByCategory[cat.id] ?? []).map((item) => {
+                        const qty = qtyByItemId.get(item.id) ?? 0;
+                        const inCart = qty > 0;
+                        const hasSpecialPrice = item.special_price_cents != null && item.special_price_cents > 0;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setPickerItem(item);
+                              setMenuOpen(false);
+                            }}
+                            style={{
+                              backgroundColor:
+                                'color-mix(in srgb, var(--brand-primary) 10%, transparent)',
+                            }}
+                            className={
+                              'flex h-full min-h-[9.5rem] flex-col justify-between rounded-2xl border p-4 text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-stone-50 dark:focus-visible:ring-offset-neutral-950 ' +
+                              (inCart
+                                ? 'border-[var(--brand-primary-tint-30)] shadow-[0_0_0_1px_rgba(0,0,0,0.03)]'
+                                : 'border-stone-200 hover:-translate-y-0.5 hover:border-stone-300 dark:border-white/10 dark:hover:border-white/20')
+                            }
+                          >
+                            <div className="space-y-3">
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <p className="truncate text-sm font-semibold text-stone-900 dark:text-stone-100">
+                                      {item.name}
+                                    </p>
+                                    {hasSpecialPrice && (
+                                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200">
+                                        Special
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-xs text-stone-500">
+                                    {hasSpecialPrice
+                                      ? `${formatCents(item.special_price_cents!)} today · ${formatCents(item.base_price_cents)} regular`
+                                      : formatCents(item.base_price_cents)}
+                                  </p>
+                                </div>
+                                {inCart ? (
+                                  <span
+                                    className="inline-flex h-7 min-w-7 items-center justify-center rounded-full px-2 text-[11px] font-semibold tabular-nums text-stone-950"
+                                    style={{ backgroundColor: 'var(--brand-primary)' }}
+                                    aria-label={`${qty} in cart`}
+                                  >
+                                    {qty}
+                                  </span>
+                                ) : (
+                                  <span className="rounded-full bg-stone-200 px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-stone-600 dark:bg-white/10 dark:text-stone-300">
+                                    Tap to add
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs leading-5 text-stone-500">
+                                {item.description?.trim() || 'Tap to open modifiers, notes, and quantity controls.'}
+                              </p>
+                            </div>
+                            <div className="mt-4 flex items-center justify-between gap-3">
+                              <span className="text-[11px] font-medium uppercase tracking-wide text-stone-500">
+                                {inCart ? 'Selected' : 'Browse'}
+                              </span>
+                              <span className="inline-flex items-center justify-center rounded-lg bg-stone-900 px-3 py-2 text-sm font-semibold text-white dark:bg-white dark:text-stone-950">
+                                + Add
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {(visibleItemsByCategory[cat.id] ?? []).length === 0 && (
+                        <p className="text-xs text-stone-600">No available items.</p>
+                      )}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          </aside>
+        </div>
       )}
     </div>
   );
