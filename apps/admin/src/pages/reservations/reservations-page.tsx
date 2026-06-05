@@ -12,17 +12,23 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { Database } from '@dialtone/shared';
+import { type Database, voice } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
 import { canCreateReservations } from '../../lib/role';
 import { dayGroupLabel, formatTimeInTz } from '../../lib/format';
+import { tzDayKey } from '../../lib/timeline';
 import { Button } from '../../components/ui/button';
 import { Spinner } from '../../components/ui/spinner';
+import { ReservationsTimeline } from './reservations-timeline';
 
 type Reservation = Database['public']['Tables']['reservations']['Row'];
 type DiningTable = Database['public']['Tables']['dining_tables']['Row'];
+type OperatingHours = Database['public']['Tables']['operating_hours']['Row'];
 type ReservationStatus = Database['public']['Enums']['reservation_status'];
+
+type ReservationsView = 'list' | 'timeline';
+const VIEW_STORAGE_KEY = 'dialtone.reservations.view';
 
 const FILTERS: { value: ReservationStatus | 'all'; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -71,19 +77,36 @@ export function ReservationsPage() {
   const canBook = staffRole ? canCreateReservations(staffRole) : false;
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [tables, setTables] = useState<DiningTable[]>([]);
+  const [hours, setHours] = useState<OperatingHours[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<ReservationStatus | 'all'>('all');
   const [todayOnly, setTodayOnly] = useState(false);
+  const [view, setView] = useState<ReservationsView>(() =>
+    (typeof localStorage !== 'undefined' && localStorage.getItem(VIEW_STORAGE_KEY)) === 'timeline'
+      ? 'timeline'
+      : 'list',
+  );
+  // Day offset from today (0..6) for the single-day timeline.
+  const [timelineOffset, setTimelineOffset] = useState(0);
   const [selected, setSelected] = useState<Reservation | null>(null);
   const [error, setError] = useState<BoardError | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const setViewPersisted = useCallback((next: ReservationsView) => {
+    setView(next);
+    try {
+      localStorage.setItem(VIEW_STORAGE_KEY, next);
+    } catch {
+      // Private-mode / storage-disabled: in-memory state still works.
+    }
+  }, []);
 
   const load = useCallback(async () => {
     if (!restaurant) return;
     setLoading(true);
     const startIso = new Date().toISOString();
     const endIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    const [{ data: rData }, { data: tData }] = await Promise.all([
+    const [{ data: rData }, { data: tData }, { data: hData }] = await Promise.all([
       supabase
         .from('reservations')
         .select('*')
@@ -97,9 +120,15 @@ export function ReservationsPage() {
         .eq('restaurant_id', restaurant.id)
         .eq('is_active', true)
         .order('label', { ascending: true }),
+      supabase
+        .from('operating_hours')
+        .select('*')
+        .eq('restaurant_id', restaurant.id)
+        .order('day_of_week', { ascending: true }),
     ]);
     setReservations(rData ?? []);
     setTables(tData ?? []);
+    setHours(hData ?? []);
     setLoading(false);
   }, [restaurant]);
 
@@ -203,16 +232,31 @@ export function ReservationsPage() {
     setBusyId(null);
   };
 
-  // Filter + group
+  // Filter + group. `statusFiltered` (status only) feeds the timeline,
+  // which does its own single-day bucketing; the list additionally honors
+  // the "today only" toggle.
+  const statusFiltered = useMemo(
+    () => (filter === 'all' ? reservations : reservations.filter((r) => r.status === filter)),
+    [reservations, filter],
+  );
+
   const filtered = useMemo(() => {
-    let xs = reservations;
-    if (filter !== 'all') xs = xs.filter((r) => r.status === filter);
-    if (todayOnly) {
-      const today = dayGroupLabel(new Date().toISOString(), tz);
-      xs = xs.filter((r) => dayGroupLabel(r.requested_for, tz) === today);
-    }
-    return xs;
-  }, [reservations, filter, todayOnly, tz]);
+    if (!todayOnly) return statusFiltered;
+    const today = dayGroupLabel(new Date().toISOString(), tz);
+    return statusFiltered.filter((r) => dayGroupLabel(r.requested_for, tz) === today);
+  }, [statusFiltered, todayOnly, tz]);
+
+  // Timeline targets a single restaurant-local day, navigated by offset
+  // within the loaded 7-day window.
+  const timelineDate = useMemo(
+    () => new Date(Date.now() + timelineOffset * 24 * 60 * 60 * 1000),
+    [timelineOffset],
+  );
+  const timelineDayKey = tzDayKey(timelineDate.toISOString(), tz);
+  const timelineHoursRow = useMemo(() => {
+    const dow = voice.localDayOfWeek(timelineDate, tz);
+    return hours.find((h) => h.day_of_week === dow) ?? null;
+  }, [hours, timelineDate, tz]);
 
   const grouped = useMemo(() => {
     const out: { label: string; rows: Reservation[] }[] = [];
@@ -265,6 +309,51 @@ export function ReservationsPage() {
               </Button>
             </Link>
           )}
+          {/* List ⇄ Timeline toggle (persisted in localStorage). */}
+          <div className="inline-flex overflow-hidden rounded-lg border border-stone-200 dark:border-white/10">
+            {(['list', 'timeline'] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setViewPersisted(v)}
+                className={`px-3 py-1.5 text-sm capitalize transition-colors ${
+                  view === v
+                    ? 'bg-[var(--brand-primary)] text-stone-950'
+                    : 'bg-white text-stone-600 hover:bg-stone-100 dark:bg-stone-900 dark:text-stone-300 dark:hover:bg-white/5'
+                }`}
+                aria-pressed={view === v}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+
+          {view === 'timeline' && (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setTimelineOffset((o) => Math.max(0, o - 1))}
+                disabled={timelineOffset === 0}
+                aria-label="Previous day"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 text-stone-600 transition-colors hover:bg-stone-100 disabled:opacity-40 dark:border-white/10 dark:text-stone-300 dark:hover:bg-white/5"
+              >
+                ‹
+              </button>
+              <span className="min-w-[7.5rem] text-center text-sm font-medium text-stone-800 dark:text-stone-200">
+                {dayGroupLabel(timelineDate.toISOString(), tz)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setTimelineOffset((o) => Math.min(6, o + 1))}
+                disabled={timelineOffset === 6}
+                aria-label="Next day"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 text-stone-600 transition-colors hover:bg-stone-100 disabled:opacity-40 dark:border-white/10 dark:text-stone-300 dark:hover:bg-white/5"
+              >
+                ›
+              </button>
+            </div>
+          )}
+
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value as ReservationStatus | 'all')}
@@ -274,15 +363,17 @@ export function ReservationsPage() {
               <option key={f.value} value={f.value}>{f.label}</option>
             ))}
           </select>
-          <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
-            <input
-              type="checkbox"
-              checked={todayOnly}
-              onChange={(e) => setTodayOnly(e.target.checked)}
-              className="accent-[var(--brand-primary)]"
-            />
-            Today only
-          </label>
+          {view === 'list' && (
+            <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-400">
+              <input
+                type="checkbox"
+                checked={todayOnly}
+                onChange={(e) => setTodayOnly(e.target.checked)}
+                className="accent-[var(--brand-primary)]"
+              />
+              Today only
+            </label>
+          )}
         </div>
 
         {error && (
@@ -291,20 +382,31 @@ export function ReservationsPage() {
           </div>
         )}
 
-        {/* List */}
-        <div className="flex-1 overflow-auto">
-          {loading ? (
-            <div className="flex h-full items-center justify-center">
-              <Spinner size="lg" />
-            </div>
-          ) : grouped.length === 0 ? (
-            <p className="px-4 py-12 text-sm text-stone-500 md:px-6">
-              {reservationsEnabledHint
-                ? 'No reservations in the next 7 days yet.'
-                : 'No reservations match the current filter.'}
-            </p>
-          ) : (
-            <div className="divide-y divide-stone-200 dark:divide-white/5">
+        {/* Body: timeline or list */}
+        {loading ? (
+          <div className="flex flex-1 items-center justify-center">
+            <Spinner size="lg" />
+          </div>
+        ) : view === 'timeline' ? (
+          <ReservationsTimeline
+            reservations={statusFiltered}
+            tables={tables}
+            tz={tz}
+            dayKey={timelineDayKey}
+            hoursRow={timelineHoursRow}
+            selectedId={selected?.id ?? null}
+            onSelect={setSelected}
+          />
+        ) : (
+          <div className="flex-1 overflow-auto">
+            {grouped.length === 0 ? (
+              <p className="px-4 py-12 text-sm text-stone-500 md:px-6">
+                {reservationsEnabledHint
+                  ? 'No reservations in the next 7 days yet.'
+                  : 'No reservations match the current filter.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-stone-200 dark:divide-white/5">
               {grouped.map((g) => (
                 <div key={g.label}>
                   <div className="sticky top-0 z-10 bg-stone-50/95 dark:bg-stone-950/95 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-stone-500 md:px-6">
@@ -352,9 +454,10 @@ export function ReservationsPage() {
                   })}
                 </div>
               ))}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Right: detail panel. Full-width sheet on mobile; 384px aside on
