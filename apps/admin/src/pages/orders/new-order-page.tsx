@@ -51,6 +51,16 @@ export function NewOrderPage() {
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
   const [pickerItem, setPickerItem] = useState<MenuItem | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Expanded category ids in the fly-out menu. Empty = all collapsed, so
+  // opening the menu shows a compact list of category headers to drill into.
+  const [expandedCats, setExpandedCats] = useState<Set<string>>(() => new Set());
+  const toggleCategory = (id: string) =>
+    setExpandedCats((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -817,10 +827,34 @@ export function NewOrderPage() {
                     new Date(),
                     restaurant?.timezone ?? undefined,
                   );
+                const catItems = visibleItemsByCategory[cat.id] ?? [];
+                const collapsed = !expandedCats.has(cat.id);
+                const catCartQty = catItems.reduce(
+                  (sum, it) => sum + (qtyByItemId.get(it.id) ?? 0),
+                  0,
+                );
                 return (
                   <section key={cat.id} className="space-y-3">
-                    <p className="flex items-center gap-2 text-xs uppercase tracking-wide text-stone-500">
-                      <span>{cat.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory(cat.id)}
+                      aria-expanded={!collapsed}
+                      className="flex w-full items-center gap-2 rounded-md py-1 text-left text-xs uppercase tracking-wide text-stone-500 transition-colors hover:text-stone-700 dark:hover:text-stone-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={2.5}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className={`h-3.5 w-3.5 shrink-0 transition-transform ${collapsed ? '' : 'rotate-90'}`}
+                        aria-hidden="true"
+                      >
+                        <path d="m9 18 6-6-6-6" />
+                      </svg>
+                      <span className="font-medium">{cat.name}</span>
+                      <span className="text-stone-400 dark:text-stone-500">{catItems.length}</span>
                       {window && (
                         <span className="text-[10px] normal-case tracking-normal text-stone-600">
                           {window}
@@ -831,10 +865,20 @@ export function NewOrderPage() {
                           Outside serving hours
                         </span>
                       )}
-                    </p>
+                      {catCartQty > 0 && (
+                        <span
+                          className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums text-stone-950"
+                          style={{ backgroundColor: 'var(--brand-primary)' }}
+                          aria-label={`${catCartQty} in cart`}
+                        >
+                          {catCartQty}
+                        </span>
+                      )}
+                    </button>
 
+                    {!collapsed && (
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                      {(visibleItemsByCategory[cat.id] ?? []).map((item) => {
+                      {catItems.map((item) => {
                         const qty = qtyByItemId.get(item.id) ?? 0;
                         const inCart = qty > 0;
                         const hasSpecialPrice = item.special_price_cents != null && item.special_price_cents > 0;
@@ -904,10 +948,11 @@ export function NewOrderPage() {
                           </button>
                         );
                       })}
-                      {(visibleItemsByCategory[cat.id] ?? []).length === 0 && (
+                      {catItems.length === 0 && (
                         <p className="text-xs text-stone-600">No available items.</p>
                       )}
                     </div>
+                    )}
                   </section>
                 );
               })}
