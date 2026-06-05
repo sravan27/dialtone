@@ -122,7 +122,11 @@ beforeAll(async () => {
   globalHoursSnapshot = (hoursRows as GlobalHoursSnapshot[]) ?? [];
   await serviceClient
     .from('operating_hours')
-    .update({ open_time: '00:00:00', close_time: '23:59:59', is_closed: false })
+    // `00:00 → 00:00` is the always-open sentinel: isOpenNow treats
+    // close <= open as cross-midnight (open every minute). A literal
+    // `23:59:59` close left a one-minute hole at 23:59 local — when CI ran
+    // in that minute every startCall test failed closed.
+    .update({ open_time: '00:00:00', close_time: '00:00:00', is_closed: false })
     .eq('location_id', SUIS_SUSHI_LOCATION_ID);
   await serviceClient
     .from('knowledge_sources')
@@ -826,11 +830,12 @@ describe('vapi_get_menu', () => {
     });
 
     it('keeps a category whose serving window covers now', async () => {
-      // Wide-open Chicago window (00:00 to 23:59). The wall-clock-
-      // dependent assertion is that ANY current time falls inside.
+      // Wide-open window. `isCategoryServingNow` uses an exclusive end
+      // (`minutesNow < endM`), so a `23:59` end left a one-minute hole at
+      // 23:59 local; `24:00:00` (endM=1440 > any minute) is open all day.
       await serviceClient
         .from('menu_categories')
-        .update({ serving_start_time: '00:00', serving_end_time: '23:59' })
+        .update({ serving_start_time: '00:00', serving_end_time: '24:00:00' })
         .eq('id', SUSHI_ROLLS_CATEGORY_ID);
 
       const keepCallId = uniqueCallId('serve-keep');

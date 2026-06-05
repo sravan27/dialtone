@@ -189,6 +189,14 @@ let functionsAvailable = false;
 // closed branch (#206) returns `firstMessage=''` and `startCall`
 // treats that as a failure. Snapshot is restored in afterAll so
 // cross-file tests reading seed shape still see the original hours.
+//
+// `00:00 → 00:00` is the always-open sentinel: both `isOpenNow` and the
+// SQL `reservation_within_operating_hours` guard (#401/0046) treat
+// close <= open as a cross-midnight window open at every minute. A literal
+// `23:59:59` close left a one-minute hole at 23:59 local — when CI happened
+// to run in that minute, every startCall test failed closed.
+const WIDE_OPEN = { open_time: '00:00:00', close_time: '00:00:00', is_closed: false };
+
 type HoursSnapshot = {
   day_of_week: number;
   open_time: string;
@@ -217,7 +225,7 @@ beforeAll(async () => {
   hoursSnapshot = (hoursRows as HoursSnapshot[]) ?? [];
   await serviceClient
     .from('operating_hours')
-    .update({ open_time: '00:00:00', close_time: '23:59:59', is_closed: false })
+    .update(WIDE_OPEN)
     .eq('location_id', SUIS_SUSHI_LOCATION_ID);
 });
 
@@ -376,6 +384,86 @@ describe('vapi_check_availability', () => {
         .from('dining_tables')
         .update({ is_active: true })
         .in('id', others.map((t) => t.id));
+    }
+  });
+});
+
+// ===========================================================================
+// Operating-hours guard (#401) — check_reservation_availability must reject
+// bookings outside the day's open window. The suite's beforeAll widens all
+// days to 00:00–23:59, so each test narrows the relevant weekday and
+// restores it to wide-open in `finally`.
+// ===========================================================================
+
+describe('operating-hours guard', () => {
+  const callerPhone = uniquePhone();
+  const callId = uniqueCallId('hours');
+
+  beforeAll(async () => startCall(callId, callerPhone));
+  afterAll(async () => cleanupCallAndReservations(callId, callerPhone));
+
+  /** Weekday (0=Sun..6=Sat) of a 'YYYY-MM-DD' restaurant-local date. */
+  const dowOf = (date: string): number => {
+    const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+    return new Date(y, m - 1, d).getDay();
+  };
+
+  const setDayHours = (
+    dow: number,
+    patch: { open_time?: string; close_time?: string; is_closed: boolean },
+  ) =>
+    serviceClient
+      .from('operating_hours')
+      .update({ open_time: '11:00:00', close_time: '21:30:00', ...patch })
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+      .eq('day_of_week', dow);
+
+  const restoreWideOpen = (dow: number) =>
+    serviceClient
+      .from('operating_hours')
+      .update(WIDE_OPEN)
+      .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+      .eq('day_of_week', dow);
+
+  const checkSlot = (slot: { date: string; time: string }) =>
+    callFn<{ available: boolean; reason?: string }>('vapi_check_availability', {
+      call_id: callId,
+      arguments: { date: slot.date, time: slot.time, party_size: 2 },
+    });
+
+  it('rejects a booking on a closed day', async () => {
+    const slot = tomorrowAtHour(14); // 2 PM — well inside any normal window
+    const dow = dowOf(slot.date);
+    try {
+      await setDayHours(dow, { is_closed: true });
+      const { json } = await checkSlot(slot);
+      expect(json.available).toBe(false);
+      expect(json.reason).toBe('outside_hours');
+    } finally {
+      await restoreWideOpen(dow);
+    }
+  });
+
+  it('rejects a time before open and after close, but accepts one inside', async () => {
+    const open = tomorrowAtHour(14); // inside 11:00–21:30
+    const early = tomorrowAtHour(2); // 2 AM — before open
+    const late = tomorrowAtHour(23); // 11 PM — after close
+    const dow = dowOf(open.date);
+    try {
+      await setDayHours(dow, { open_time: '11:00:00', close_time: '21:30:00', is_closed: false });
+
+      const before = await checkSlot(early);
+      expect(before.json.available).toBe(false);
+      expect(before.json.reason).toBe('outside_hours');
+
+      const after = await checkSlot(late);
+      expect(after.json.available).toBe(false);
+      expect(after.json.reason).toBe('outside_hours');
+
+      const inside = await checkSlot(open);
+      expect(inside.json.available).toBe(true);
+    } finally {
+      await restoreWideOpen(dow);
     }
   });
 });

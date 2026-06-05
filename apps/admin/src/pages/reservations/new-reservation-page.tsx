@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -6,6 +6,11 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
 import { localDateTimeToRestaurantIso } from '../../lib/datetime';
+import {
+  checkReservationHours,
+  formatHoursWindow,
+  type OperatingHoursLite,
+} from '../../lib/reservation-hours';
 import {
   ManualReservationSchema,
   type ManualReservationValues,
@@ -36,6 +41,26 @@ export function NewReservationPage() {
   // sensitive `'Booth' = ANY(tags)` foot-gun. Null = still loading;
   // empty array = no tags configured → hide the field entirely.
   const [seatingTags, setSeatingTags] = useState<string[] | null>(null);
+  // Weekly operating hours for the proactive hours guard (#401). The
+  // server (migration 0046) is the source of truth and rejects out-of-
+  // hours bookings; this just warns before submit.
+  const [hours, setHours] = useState<OperatingHoursLite[]>([]);
+
+  useEffect(() => {
+    if (!location) return;
+    let cancelled = false;
+    void (async () => {
+      const { data } = await supabase
+        .from('operating_hours')
+        .select('day_of_week, open_time, close_time, is_closed')
+        .eq('location_id', location.id);
+      if (cancelled) return;
+      setHours((data as OperatingHoursLite[]) ?? []);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [location]);
 
   useEffect(() => {
     if (!location) return;
@@ -72,6 +97,7 @@ export function NewReservationPage() {
   const {
     register,
     setValue,
+    watch,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<ManualReservationValues>({
@@ -87,11 +113,41 @@ export function NewReservationPage() {
     },
   });
 
+  // Live hours check on the chosen slot — drives the inline warning and
+  // blocks submit. Empty input (nothing picked yet) shows nothing.
+  const requestedForLocal = watch('requested_for_local');
+  const hoursCheck = useMemo(() => {
+    if (!requestedForLocal || hours.length === 0) return null;
+    return checkReservationHours(requestedForLocal, hours);
+  }, [requestedForLocal, hours]);
+  const hoursWarning =
+    hoursCheck && !hoursCheck.ok
+      ? hoursCheck.reason === 'closed_day'
+        ? 'The restaurant is closed that day. Pick a day it’s open.'
+        : hoursCheck.row
+          ? `Outside opening hours (${formatHoursWindow(hoursCheck.row)}). Pick a time within the window.`
+          : 'Outside opening hours. Pick a time while the restaurant is open.'
+      : null;
+
   const onSubmit = async (values: ManualReservationValues): Promise<void> => {
     setSubmitError(null);
 
     if (!restaurant || !location) {
       setSubmitError('Restaurant or location not loaded yet — please refresh.');
+      return;
+    }
+
+    // Proactive guard rail — server enforces this too, but fail fast with
+    // clearer copy than the generic slot-unavailable message.
+    const guard = checkReservationHours(values.requested_for_local, hours);
+    if (hours.length > 0 && !guard.ok) {
+      setSubmitError(
+        guard.reason === 'closed_day'
+          ? 'The restaurant is closed that day. Pick a day it’s open.'
+          : guard.row
+            ? `That time is outside opening hours (${formatHoursWindow(guard.row)}).`
+            : 'That time is outside opening hours.',
+      );
       return;
     }
 
@@ -210,9 +266,13 @@ export function NewReservationPage() {
               <Input
                 id="requested_for_local"
                 type="datetime-local"
+                aria-invalid={hoursWarning ? true : undefined}
                 {...register('requested_for_local')}
               />
               <FieldError message={errors.requested_for_local?.message} />
+              {hoursWarning && (
+                <p className="mt-1 text-sm text-amber-600 dark:text-amber-400">{hoursWarning}</p>
+              )}
             </div>
             <div>
               <Label htmlFor="party_size">Party size</Label>
@@ -295,7 +355,7 @@ export function NewReservationPage() {
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
+            <Button type="submit" disabled={isSubmitting || Boolean(hoursWarning)}>
               {isSubmitting ? 'Booking…' : 'Book reservation'}
             </Button>
           </div>

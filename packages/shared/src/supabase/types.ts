@@ -1797,6 +1797,10 @@ export type Database = {
         Returns: number
       }
       next_order_number: { Args: { p_restaurant_id: string }; Returns: number }
+      reservation_within_operating_hours: {
+        Args: { p_location_id: string; p_requested_for: string }
+        Returns: boolean
+      }
       user_owned_restaurant_ids: { Args: never; Returns: string[] }
       user_restaurant_ids: { Args: never; Returns: string[] }
       vapi_create_reservation: {

@@ -144,7 +144,11 @@ beforeAll(async () => {
   hoursSnapshot = (hoursRows as HoursSnapshot[]) ?? [];
   await serviceClient
     .from('operating_hours')
-    .update({ open_time: '00:00:00', close_time: '23:59:59', is_closed: false })
+    // `00:00 → 00:00` is the always-open sentinel: isOpenNow treats
+    // close <= open as cross-midnight (open every minute). A literal
+    // `23:59:59` close left a one-minute hole at 23:59 local — when CI ran
+    // in that minute every startCall test failed closed.
+    .update({ open_time: '00:00:00', close_time: '00:00:00', is_closed: false })
     .eq('location_id', SUIS_SUSHI_LOCATION_ID);
 });
 
