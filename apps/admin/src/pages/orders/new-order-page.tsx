@@ -228,6 +228,13 @@ export function NewOrderPage() {
     });
   }, [visibleItemsByCategory, fulfillmentValue, setValue]);
 
+  // Clear the fulfillment-specific field that's now hidden so a stale
+  // pickup time or table number from a previous selection isn't submitted.
+  useEffect(() => {
+    if (fulfillmentValue !== 'pickup') setValue('target_serve_time', '');
+    if (fulfillmentValue !== 'dine_in') setValue('table_number', '');
+  }, [fulfillmentValue, setValue]);
+
   const syncLineItems = (updater: (previous: LineItem[]) => LineItem[]) => {
     setLineItems((previous) => {
       const next = updater(previous);
@@ -448,6 +455,9 @@ export function NewOrderPage() {
               >
                 Open Menu
               </Button>
+              {/* Each fulfillment option's field renders directly beneath
+                  its own radio (indented) so the relevant input is grouped
+                  with the choice — minimal travel, especially on phones. */}
               <div className="space-y-1.5">
                 <Label>Fulfillment</Label>
                 <div className="flex flex-col gap-2">
@@ -463,6 +473,25 @@ export function NewOrderPage() {
                       <p className="text-xs text-stone-500">Customer picks up; to-go containers.</p>
                     </div>
                   </label>
+                  {fulfillmentValue === 'pickup' && (
+                    <div className="space-y-1.5 pl-7">
+                      <Label htmlFor="pickup-time">Pickup time (optional)</Label>
+                      <Input
+                        id="pickup-time"
+                        type="datetime-local"
+                        // step=60 (1-min granularity) — Chrome's datetime-local
+                        // picker silently breaks click-to-select on the calendar
+                        // grid when step != 60 (#220).
+                        step={60}
+                        {...register('target_serve_time')}
+                      />
+                      <p className="text-xs text-stone-500">
+                        Leave blank for ASAP. Scheduled orders sit on the kitchen tablet's
+                        Scheduled section until ~30 min before this time, then promote to
+                        the urgent New column.
+                      </p>
+                    </div>
+                  )}
                   <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-3 hover:border-white/20">
                     <input
                       type="radio"
@@ -472,9 +501,24 @@ export function NewOrderPage() {
                     />
                     <div>
                       <p className="text-sm text-stone-800 dark:text-stone-200">🍽 Dine-in</p>
-                      <p className="text-xs text-stone-500">Plate for the dining room. Set a table number below.</p>
+                      <p className="text-xs text-stone-500">Plate for the dining room.</p>
                     </div>
                   </label>
+                  {fulfillmentValue === 'dine_in' && (
+                    <div className="space-y-1.5 pl-7">
+                      <Label htmlFor="table-number">Table (optional)</Label>
+                      <Input
+                        id="table-number"
+                        placeholder="e.g. 4 or Patio-2"
+                        maxLength={40}
+                        {...register('table_number')}
+                      />
+                      <p className="text-xs text-stone-500">
+                        Set when taking a dine-in walk-up. Surfaces on the kitchen card
+                        so the runner knows where to bring the food.
+                      </p>
+                    </div>
+                  )}
                   {/* #318 — Delivery radio is gated on the location offering
                       delivery. When location.delivery_enabled is false, the
                       backend would reject delivery orders anyway, so we hide
@@ -497,6 +541,70 @@ export function NewOrderPage() {
                       </div>
                     </label>
                   )}
+                  {/* #318 — delivery address. The four core fields are required
+                      (enforced by ManualOrderSchema.superRefine); line2 +
+                      instructions are optional. */}
+                  {fulfillmentValue === 'delivery' && (
+                    <div className="ml-7 space-y-3 rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50/60 dark:bg-white/[0.02] p-3">
+                      <div className="text-xs font-medium uppercase tracking-wider text-stone-500">
+                        Delivery address
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="delivery_address_line1">Street address</Label>
+                        <Input
+                          id="delivery_address_line1"
+                          placeholder="123 Main St"
+                          {...register('delivery_address_line1')}
+                        />
+                        <FieldError message={errors.delivery_address_line1?.message} />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="delivery_address_line2">Apt / suite (optional)</Label>
+                        <Input
+                          id="delivery_address_line2"
+                          placeholder="Apt 4B"
+                          {...register('delivery_address_line2')}
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_120px_120px]">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="delivery_city">City</Label>
+                          <Input id="delivery_city" {...register('delivery_city')} />
+                          <FieldError message={errors.delivery_city?.message} />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="delivery_state">State</Label>
+                          <Input
+                            id="delivery_state"
+                            placeholder="GA"
+                            maxLength={2}
+                            {...register('delivery_state')}
+                          />
+                          <FieldError message={errors.delivery_state?.message} />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="delivery_postal_code">Zip</Label>
+                          <Input
+                            id="delivery_postal_code"
+                            placeholder="30308"
+                            maxLength={10}
+                            {...register('delivery_postal_code')}
+                          />
+                          <FieldError message={errors.delivery_postal_code?.message} />
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="delivery_instructions">
+                          Delivery instructions (optional)
+                        </Label>
+                        <Input
+                          id="delivery_instructions"
+                          placeholder="Leave at front desk"
+                          {...register('delivery_instructions')}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <FieldError message={errors.fulfillment?.message} />
                 {removedNotice && (
@@ -505,72 +613,6 @@ export function NewOrderPage() {
                   </p>
                 )}
               </div>
-
-              {/* #318 — delivery address. Rendered only when Delivery is
-                  picked. The four core fields are required (enforced by
-                  ManualOrderSchema.superRefine); line2 + instructions are
-                  optional. */}
-              {fulfillmentValue === 'delivery' && (
-                <div className="space-y-3 rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50/60 dark:bg-white/[0.02] p-3">
-                  <div className="text-xs font-medium uppercase tracking-wider text-stone-500">
-                    Delivery address
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="delivery_address_line1">Street address</Label>
-                    <Input
-                      id="delivery_address_line1"
-                      placeholder="123 Main St"
-                      {...register('delivery_address_line1')}
-                    />
-                    <FieldError message={errors.delivery_address_line1?.message} />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="delivery_address_line2">Apt / suite (optional)</Label>
-                    <Input
-                      id="delivery_address_line2"
-                      placeholder="Apt 4B"
-                      {...register('delivery_address_line2')}
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_120px_120px]">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="delivery_city">City</Label>
-                      <Input id="delivery_city" {...register('delivery_city')} />
-                      <FieldError message={errors.delivery_city?.message} />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="delivery_state">State</Label>
-                      <Input
-                        id="delivery_state"
-                        placeholder="GA"
-                        maxLength={2}
-                        {...register('delivery_state')}
-                      />
-                      <FieldError message={errors.delivery_state?.message} />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="delivery_postal_code">Zip</Label>
-                      <Input
-                        id="delivery_postal_code"
-                        placeholder="30308"
-                        maxLength={10}
-                        {...register('delivery_postal_code')}
-                      />
-                      <FieldError message={errors.delivery_postal_code?.message} />
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="delivery_instructions">
-                      Delivery instructions (optional)
-                    </Label>
-                    <Input
-                      id="delivery_instructions"
-                      placeholder="Leave at front desk"
-                      {...register('delivery_instructions')}
-                    />
-                  </div>
-                </div>
-              )}
               <div className="space-y-1.5">
                 <Label>Payment method</Label>
                 <div className="flex flex-col gap-2">
@@ -603,36 +645,6 @@ export function NewOrderPage() {
                     </div>
                   </label>
                 </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="pickup-time">{fulfillmentValue === 'dine_in' ? 'Serve time (optional)' : 'Pickup time (optional)'}</Label>
-                <Input
-                  id="pickup-time"
-                  type="datetime-local"
-                  // step=60 (1-min granularity) — Chrome's datetime-local
-                  // picker silently breaks click-to-select on the calendar
-                  // grid when step != 60 (#220).
-                  step={60}
-                  {...register('target_serve_time')}
-                />
-                <p className="text-xs text-stone-500">
-                  Leave blank for ASAP. Scheduled orders sit on the kitchen tablet's
-                  Scheduled section until ~30 min before this time, then promote to
-                  the urgent New column.
-                </p>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="table-number">Table (optional)</Label>
-                <Input
-                  id="table-number"
-                  placeholder="e.g. 4 or Patio-2"
-                  maxLength={40}
-                  {...register('table_number')}
-                />
-                <p className="text-xs text-stone-500">
-                  Set when taking a dine-in walk-up. Surfaces on the kitchen card
-                  so the runner knows where to bring the food.
-                </p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="notes">Notes (optional)</Label>
