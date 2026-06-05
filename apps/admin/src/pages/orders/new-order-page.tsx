@@ -747,18 +747,24 @@ export function NewOrderPage() {
         </div>
       </form>
 
+      {/* z-[70] wrapper forms a stacking context so the picker layers above
+          the menu fly-out (z-[60]), which itself sits above the app sidebar
+          (z-50) — otherwise the sidebar paints over the fly-out's left edge
+          on narrow viewports (iPad portrait, resized desktop windows). */}
       {pickerItem && (
-        <ItemPicker
-          item={pickerItem}
-          groups={groupsByItem[pickerItem.id] ?? []}
-          optionsByGroup={optionsByGroup}
-          onConfirm={(modifiers, notes) => onPickerConfirm(pickerItem, modifiers, notes)}
-          onCancel={() => setPickerItem(null)}
-        />
+        <div className="relative z-[70]">
+          <ItemPicker
+            item={pickerItem}
+            groups={groupsByItem[pickerItem.id] ?? []}
+            optionsByGroup={optionsByGroup}
+            onConfirm={(modifiers, notes) => onPickerConfirm(pickerItem, modifiers, notes)}
+            onCancel={() => setPickerItem(null)}
+          />
+        </div>
       )}
 
       {menuOpen && (
-        <div className="fixed inset-0 z-40">
+        <div className="fixed inset-0 z-[60]">
           <button
             type="button"
             aria-label="Close menu panel"
