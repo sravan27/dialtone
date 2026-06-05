@@ -1,14 +1,21 @@
 # DialTone — Project Status (clean-start snapshot)
 
-**Snapshot date:** May 5, 2026
+**Snapshot date:** June 4, 2026 (original clean-start authored May 5, 2026)
 
 This doc replaces the implicit "where are we" picture you'd have to assemble from `docs/project-status.md`, the developer journal, and the open issue list. It's an honest reset — written mid-project, after a regression chain (PRs #28→#30) exposed gaps in our release process. It captures where the system actually is, what's broken, what governance rules now apply, and what gets us to a stable production posture.
 
 `docs/project-status.md` stays as the milestone-tracking document; this one focuses on **operational readiness and governance**.
 
+## June 4, 2026 refresh (current state)
+
+- **M11 is closed** (issue [#255](https://github.com/ByteStreams-AI/dialtone/issues/255) closed May 31, 2026). Failure-mode rehearsals executed and logged in `developer/m11-failure-mode-rehearsals.md`.
+- The clean-start blockers from early May are now closed: [#31](https://github.com/ByteStreams-AI/dialtone/issues/31) (prod branch deploy gate), [#32](https://github.com/ByteStreams-AI/dialtone/issues/32) (Vapi assistant config bisect), [#33](https://github.com/ByteStreams-AI/dialtone/issues/33) (staging environment), [#34](https://github.com/ByteStreams-AI/dialtone/issues/34) (prod-bug-resistance umbrella).
+- Current focus has moved to **M12 polish/hardening** with follow-up issues from M11 rehearsals: [#387](https://github.com/ByteStreams-AI/dialtone/issues/387), [#388](https://github.com/ByteStreams-AI/dialtone/issues/388), [#389](https://github.com/ByteStreams-AI/dialtone/issues/389), [#390](https://github.com/ByteStreams-AI/dialtone/issues/390), [#391](https://github.com/ByteStreams-AI/dialtone/issues/391), [#392](https://github.com/ByteStreams-AI/dialtone/issues/392).
+- Customer trust follow-up for payment-link URL appearance is tracked in [#395](https://github.com/ByteStreams-AI/dialtone/issues/395).
+
 ---
 
-## Why a clean start now
+## Why a clean start now (historical context from May 5)
 
 Through M1–M10 we shipped at speed, tested locally, and pushed straight to a single cloud Supabase project that doubled as our only environment. That worked while there were no real users. It stopped working on May 4–5 2026:
 
@@ -21,7 +28,7 @@ The lesson isn't that the changes were wrong (the underlying SMS-not-arriving bu
 
 ---
 
-## Where we actually are (functionally)
+## Where we actually are (functionally, historical at reset time)
 
 ### Working in cloud (verified May 5, 2026)
 
@@ -33,7 +40,7 @@ The lesson isn't that the changes were wrong (the underlying SMS-not-arriving bu
 - **Knowledge base retrieval** — embeddings, kNN, per-category thresholds, mock-mode fallback.
 - **Reservation pipeline** — availability check, double-booking lock, confirmation SMS, scheduled reminders (cron requires manual setup in cloud, see open follow-up #4 in [AGENTS.md](../AGENTS.md)).
 
-### Currently broken in cloud
+### Currently broken in cloud (historical)
 
 - **Voice path** — every test call hits `"Couldn't get assistant"` from Vapi. Bisect issue: **#32**. Telnyx → Vapi handoff is fine, our Edge Function returns 200, Vapi's runtime validator rejects the assistant config. Suspected fields: `endCallFunctionEnabled`, `endCallPhrases`, per-tool `messages` arrays.
 - **Voice path SMS dispatch** — the original symptom that motivated the regression chain. `vapi_call_end` never fires because Vapi doesn't deliver `end-of-call-report` to our serverUrl. Fix path requires either a static Vapi assistant binding or a different subscription mechanism. Solved end-to-end as part of #32 + #33 work.
@@ -108,21 +115,22 @@ Only after Tier 1 + Tier 2 are in place. Onboarding the first restaurant before 
 - The codebase itself is sound. M1–M10 deliverables work. The architectural decisions in [developer/dialtone-tech-stack.md](../developer/dialtone-tech-stack.md) and [developer/dialtone-schema.sql](../developer/dialtone-schema.sql) hold up.
 - Stripe + Telnyx + Vapi credentials in cloud production stay where they are.
 - The `klzznfagrtormretqsgb` Supabase project remains production. Staging will be a NEW second project, not a replacement.
-- All milestone definitions in [docs/project-status.md](./project-status.md) and the PRD in [docs/PRD-DialTone-2026-04-17.md](./PRD-DialTone-2026-04-17.md) hold. M11 is testing; M12 is staff/polish/settings; M13 is production readiness. The reset is operational, not architectural.
-- The unfinished M11 testing work resumes after Step 1–3 are done. The cart-integrity, customer-name, phone-confirmation, and KB retrieval improvements from PRs #25–#27 stay in main.
+- All milestone definitions in [docs/project-status.md](./project-status.md) and the PRD in [docs/PRD-DialTone-2026-04-17.md](./PRD-DialTone-2026-04-17.md) hold. At the May 5 reset point, M11 was the active milestone; as of the June 4 refresh above, M11 is closed and focus has moved to M12.
+- The earlier "resume unfinished M11 testing after Step 1–3" guidance is now historical: those blockers were resolved (#31/#32/#33), #255 was completed/closed, and the remaining work items are tracked as M12 follow-ups.
 
 ---
 
-## Open Issues at the time of this snapshot
+## Current open issues (June 4, 2026)
 
 | # | Title | Tier | Status |
 |---|---|---|---|
-| 32 | Vapi assistant config bisect | Bug fix (urgent) | open |
-| 33 | Stand up staging environment | Tier 1 (foundational) | open |
-| 31 | Prod branch as deploy gate | Tier 1 (foundational) | open |
-| 34 | Prod-bug-resistance checklist (umbrella) | Tracking | open |
-| 19 | M11 ramp incident docs | Documentation | open |
-| 16 | Three deploy gaps observed during M10/M11 ramp | Documentation | open |
+| 387 | Kitchen Preparing SMS is not retried after Telnyx recovery | M12 follow-up | open |
+| 388 | Reservation SMS failures are not surfaced to operators | M12 follow-up | open |
+| 389 | Kitchen SMS failures are not surfaced to operators | M12 follow-up | open |
+| 390 | Admin reservations view needs an offline indicator | M12 follow-up | open |
+| 391 | OpenAI embedding failures should not leak raw error bodies | M12 follow-up | open |
+| 392 | Add a repeatable fault-injection path for FR-3 voice 5xx rehearsals | M12 hardening | open |
+| 395 | Customer trust concern: SMS payment link URL appearance in SMS | Product trust | open |
 
 ---
 
