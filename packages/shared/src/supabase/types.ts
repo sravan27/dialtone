@@ -1796,6 +1796,19 @@ export type Database = {
         Args: { p_chunks: Json; p_source_id: string }
         Returns: number
       }
+      list_restaurant_staff: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          created_at: string
+          email: string
+          is_active: boolean
+          last_sign_in_at: string
+          role: Database["public"]["Enums"]["staff_role"]
+          staff_id: string
+          user_id: string
+        }[]
+      }
+      lookup_auth_user_by_email: { Args: { p_email: string }; Returns: string }
       next_order_number: { Args: { p_restaurant_id: string }; Returns: number }
       reservation_within_operating_hours: {
         Args: { p_location_id: string; p_requested_for: string }
