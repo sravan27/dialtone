@@ -39,9 +39,18 @@ The system has six runtime dependencies that can each fail independently: **Supa
 | Stripe Workbench (Shell + Sandboxes) | dashboard → Workbench |
 | Telnyx Mission Control | `https://portal.telnyx.com` |
 | Vapi dashboard | `https://dashboard.vapi.ai` |
-| Sentry | (project linked at deploy time; URL in env var) |
+| Sentry | `https://sentry.io` → org → `dialtone-prod` / `dialtone-staging` projects |
 | GitHub repo | `https://github.com/ByteStreams-AI/dialtone` |
 | GitHub Actions | repo → Actions |
+
+### Observability (Sentry)
+
+Unified error capture across all three surfaces (#188):
+
+- **Edge Functions** — every `serverError()` 5xx forwards to Sentry, tagged `error_code` + `request_id` (matches the stderr log line) and, where the handler passes it, `restaurant_id`. No-ops unless the `SENTRY_DSN` Edge Function secret is set.
+- **Admin + kitchen apps** — `@sentry/react` with a root `ErrorBoundary`; events tagged `restaurant_id` (set once auth resolves), `env`, and `release` (git SHA). PII is scrubbed: E.164 phone numbers are redacted via `beforeSend` and `sendDefaultPii` is off.
+- **Triage:** filter the Sentry project by the `restaurant_id` tag to scope to one tenant; cross-reference `request_id` against the Edge Function log stream for full server-side detail.
+- **Config:** per-env Sentry projects. Browser DSN is the `STAGING_/PROD_VITE_SENTRY_DSN` Actions secret; Edge Functions read the `SENTRY_DSN` Supabase secret. Alert rule (>10 errors / 5 min → Slack/email) is configured in the Sentry project itself.
 
 ### Critical IDs
 

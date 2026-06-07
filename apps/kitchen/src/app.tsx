@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Database } from '@dialtone/shared';
 import {
@@ -147,6 +148,7 @@ export function App() {
     setRestaurantBranding(null);
     setStaffRole(null);
     setUser(null);
+    Sentry.setTag('restaurant_id', undefined);
   }, []);
 
   const loadStaffAccess = useCallback(async (userId: string) => {
@@ -163,6 +165,7 @@ export function App() {
       setRestaurantId(null);
       setRestaurantBranding(null);
       setStaffRole(null);
+      Sentry.setTag('restaurant_id', undefined);
       return;
     }
 
@@ -171,12 +174,15 @@ export function App() {
       setRestaurantId(null);
       setRestaurantBranding(null);
       setStaffRole(null);
+      Sentry.setTag('restaurant_id', undefined);
       return;
     }
 
     setStaffRole(staffRow.role);
     setRestaurantId(staffRow.restaurant_id);
     setAccessError(null);
+    // Tag Sentry events with the tenant (opaque UUID, PII-safe) for triage.
+    Sentry.setTag('restaurant_id', staffRow.restaurant_id);
 
     const { data: restaurantRow, error: restaurantError } = await supabase
       .from('restaurants')

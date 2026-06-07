@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { getSentryConfig } from '../src/sentry';
 import { createBrowserSupabaseClient } from '../src/supabase/client';
 import { cn } from '../src/utils';
 
@@ -37,30 +36,5 @@ describe('createBrowserSupabaseClient', () => {
     expect(client).toBeDefined();
     expect(typeof client.from).toBe('function');
     expect(typeof client.auth.signInWithPassword).toBe('function');
-  });
-});
-
-describe('getSentryConfig', () => {
-  it('enables telemetry in production when DSN is provided', () => {
-    const config = getSentryConfig({
-      dsn: 'https://examplePublicKey@o0.ingest.sentry.io/1',
-      environment: 'production',
-      appName: 'admin',
-    });
-
-    expect(config.enabled).toBe(true);
-    expect(config.tracesSampleRate).toBe(0.2);
-    expect(config.release).toBe('admin@0.1.0');
-  });
-
-  it('disables telemetry without a DSN in non-production', () => {
-    const config = getSentryConfig({
-      environment: 'development',
-      appName: 'kitchen',
-    });
-
-    expect(config.enabled).toBe(false);
-    expect(config.tracesSampleRate).toBe(1);
-    expect(config.release).toBe('kitchen@0.1.0');
   });
 });

@@ -14,6 +14,8 @@ name: Deploy
 #   STAGING_VITE_SUPABASE_URL        PROD_VITE_SUPABASE_URL
 #   STAGING_VITE_SUPABASE_ANON_KEY   PROD_VITE_SUPABASE_ANON_KEY
 #   STAGING_SUPABASE_PROJECT_REF     PROD_SUPABASE_PROJECT_REF
+#   STAGING_VITE_SENTRY_DSN          PROD_VITE_SENTRY_DSN  (browser DSN;
+#                                    optional — Sentry no-ops when unset)
 #
 # Shared (no env split):
 #   CLOUDFLARE_API_TOKEN     — Workers edit permission on the dialtone.menu zone
@@ -27,6 +29,9 @@ name: Deploy
 #   OPENAI_API_KEY
 #   DIALTONE_CUSTOMER_BASE_URL (preferred for SMS/payment links)
 #   DIALTONE_PUBLIC_BASE_URL   (legacy fallback)
+#   SENTRY_DSN                 (Edge Function error capture; no-ops when unset)
+#   SENTRY_ENVIRONMENT         (staging|production; defaults to DIALTONE_ENV)
+#   SENTRY_RELEASE             (optional git SHA tag)
 
 on:
   workflow_dispatch:
@@ -187,6 +192,8 @@ jobs:
           VITE_STRIPE_PUBLISHABLE_KEY: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_STRIPE_PUBLISHABLE_KEY || secrets.STAGING_STRIPE_PUBLISHABLE_KEY }}
           VITE_DIALTONE_ENV: ${{ needs.guard.outputs.env }}
           VITE_SENTRY_ENVIRONMENT: ${{ needs.guard.outputs.sentry_environment }}
+          VITE_SENTRY_DSN: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SENTRY_DSN || secrets.STAGING_VITE_SENTRY_DSN }}
+          VITE_SENTRY_RELEASE: ${{ github.sha }}
         run: pnpm build
 
       - name: Deploy admin to Cloudflare Workers
@@ -233,6 +240,8 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_ANON_KEY || secrets.STAGING_VITE_SUPABASE_ANON_KEY }}
           VITE_DIALTONE_ENV: ${{ needs.guard.outputs.env }}
           VITE_SENTRY_ENVIRONMENT: ${{ needs.guard.outputs.sentry_environment }}
+          VITE_SENTRY_DSN: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SENTRY_DSN || secrets.STAGING_VITE_SENTRY_DSN }}
+          VITE_SENTRY_RELEASE: ${{ github.sha }}
         run: pnpm build
 
       - name: Deploy kitchen to Cloudflare Workers

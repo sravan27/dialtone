@@ -9,6 +9,9 @@
  * server callers, required for the browser case.
  */
 
+import { captureServerError } from './sentry.ts';
+import type { ServerErrorContext } from '../../../packages/shared/src/sentry.ts';
+
 const corsHeaders: Record<string, string> = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'POST, OPTIONS',
@@ -46,11 +49,20 @@ export function badRequest(message: string, detail?: unknown): Response {
  *
  * A short random `request_id` is generated for every 500 so support
  * can correlate a caller-reported error back to the exact server log.
+ *
+ * Every 500 is also forwarded to Sentry (no-op unless `SENTRY_DSN` is set)
+ * tagged with the same `request_id` + error `code`. Pass `context` to attach
+ * `restaurant_id` / function name for tenant-scoped triage.
  */
-export function serverError(code: string, cause?: unknown): Response {
+export function serverError(
+  code: string,
+  cause?: unknown,
+  context?: ServerErrorContext,
+): Response {
   const request_id = crypto.randomUUID();
   // Full detail stays server-side only.
   console.error(`[${code}] request_id=${request_id}`, cause);
+  captureServerError({ code, requestId: request_id, cause, context });
   return jsonResponse({ status: 'server_error', code, request_id }, 500);
 }
 

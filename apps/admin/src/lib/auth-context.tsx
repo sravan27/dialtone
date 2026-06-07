@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import * as Sentry from '@sentry/react';
 import type { Session, User } from '@supabase/supabase-js';
 import type { Database } from '@dialtone/shared';
 import { supabase } from './supabase';
@@ -58,10 +59,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setRestaurant(null);
       setLocation(null);
       setStaffRole(null);
+      Sentry.setTag('restaurant_id', undefined);
       return;
     }
 
     setStaffRole(staffRow.role as StaffRole);
+    // Tag Sentry events with the tenant so we can filter triage to one
+    // restaurant. PII-safe — restaurant_id is an opaque UUID.
+    Sentry.setTag('restaurant_id', staffRow.restaurant_id);
 
     const { data: restaurantRow } = await supabase
       .from('restaurants')
@@ -97,6 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setRestaurant(null);
         setLocation(null);
         setStaffRole(null);
+        Sentry.setTag('restaurant_id', undefined);
       }
       setLoading(false);
     };
