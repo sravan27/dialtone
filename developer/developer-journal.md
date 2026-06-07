@@ -1196,3 +1196,34 @@ Long session, eight PRs landed and four follow-up issues filed. The Admin Orders
 
 - The release-script `git merge --squash -X theirs` pattern from #116 kept holding through the day's prod releases.
 - CI integration tests on PR #139 (admin_cancel_order) failed once with `Bus error (core dumped)` in the supabase-edge-runtime Docker container. Flaky / resource-related on the GitHub runner; retry was clean. Worth watching if it recurs.
+
+---
+
+## June 6, 2026 — Reservations timeline + operating-hours guard + menu fly-out polish ship to prod; M12 planned
+
+Multi-day arc landed in prod via release **#406**, then M12 was planned and the project docs squared up to a clean stopping point.
+
+**What shipped to prod (release #406):**
+
+| # | Title | Notes |
+|---|---|---|
+| #403 | Reservations timeline / floor-grid view | List ⇄ Timeline toggle on `/reservations` (persisted in `localStorage`). Tables on the Y-axis, time-of-day on the X-axis, each reservation a duration-sized status-colored block. Sticky time header + sticky table-label column, hour gridlines, closed-hour shading from `operating_hours`, a live "now" line, overlap lane-packing, an Unassigned lane, party/cover footer. Presentational only — reuses the existing detail aside / status actions / Realtime channel; does no data fetching of its own. Pure tz-correct math in `apps/admin/src/lib/timeline.ts` (`minutesIntoDay`, `tzDayKey`, `axisBounds`, `assignLanes`, `hourTicks`) with full unit coverage — the cross-midnight-UTC case is the one a naive `getHours()` gets wrong. |
+| #404 | Reservation operating-hours booking guard | Closed a real gap: a reservation could be booked for a closed time (2 AM, or an `is_closed` day) because `check_reservation_availability` never consulted `operating_hours`. Migration `0046` adds `reservation_within_operating_hours()` + rewires the availability RPC to reject `outside_hours` starts and skip out-of-hours alternatives. Rule: **start-within-hours** (seated-near-close may finish after). One RPC change closes voice + admin + manual. Admin form mirrors it client-side via `apps/admin/src/lib/reservation-hours.ts`. |
+| #393 / #398 / #405 | Manual-order menu fly-out redesign | Card-style picker in a full-screen fly-out (#393/#398): stays open across adds (modifier picker layers above at `z-[70]` > fly-out `z-[60]` > sidebar `z-50`), brand-colored vertical close handle. Then (#405) collapsible categories (default collapsed → compact header list) and per-fulfillment field grouping — Pickup→pickup time, Dine-in→table, Delivery→address each nested directly under its own radio; Notes always visible; switching fulfillment clears the now-hidden field. |
+
+**Patterns / gotchas recorded:**
+
+- **The `23:59:59` always-open test hole.** The reservation/voice/knowledge integration suites widen `operating_hours` so `startCall` paths don't hit the closed-greeting branch. They used `00:00 → 23:59:59`, but `isOpenNow` (and now the `0046` SQL guard) use an exclusive end, so minute 1439 (23:59 local) read as *closed* — every `startCall` test failed when CI happened to run in that minute. Fixed by switching to the always-open cross-midnight sentinel `00:00 → 00:00` (open every minute) across all three suites; menu-category "covers now" got the analogous `24:00:00` end.
+- **`gh pr merge` is server-side.** Clarified during the release: it merges the PR via GitHub's API regardless of local branch/checkout — the release branch never needs to be local. `git merge`/`push` are local-first and *would* need it. This is also why `--squash` via `gh` is the right tool for the `prod` ruleset (which blocks merge commits + direct pushes).
+- **#405 landed as a non-squash merge commit on `main`** (`Merge remote-tracking branch …`) from a manual local merge rather than a GitHub squash — diverges from the squash-merge convention, but content was correct and CI green, and the release script squash-syncs main's *tree* into prod regardless. Noted as a one-off, not a pattern.
+- **Cross-branch import bit CI once.** `reservation-hours.ts` imported `timeToMinutes` from `./timeline` (which lived on the *other* PR branch), breaking typecheck on the hours-guard branch in isolation. Fixed by inlining the small parser so each PR is self-contained — accept the tiny duplication over coupling the PRs.
+
+**Prod release mechanics:** prod migrate (`0046`) run + verified (`0046 | 0046 | 0046`) *before* the deploy; release #406 squash-merged; prod Deploy (Edge Functions + admin + kitchen) all green (the `workflow_run`-triggered Deploy is labeled with the default branch `main`/`865f3d9` — a GitHub quirk; the `Resolve env` step confirmed `target env: production`).
+
+**M12 planned + docs squared up:**
+
+- New `developer/m12-action-plan.md` mirrors the M11 plan. M12 is the **inverse of M11** — a build phase (many PRs grouped by surface), not a testing gauntlet. Five phases: Settings build-out → Observability → M11 reliability fixes → Polish → RAG tuning.
+- Verified three corrections to the stale milestone row: `sms_status_updates` is **already done** (#262 — `0040` + Settings toggle + `kitchen_advance_order` gate); a Settings shell already exists (`settings/index-page.tsx`), leaving only `tax_rate_bps` + delivery; three line items had no issue.
+- Filed the three gap issues: **#408** (order drill-down), **#409** (loading/empty/error-state pass), **#410** (tax + delivery settings editor). M12 is now issue-complete.
+- Decision: the logo Storage-bucket RLS stays folded into **#261** (intrinsic to the feature), not a separate "RLS validation" issue — a standalone RLS issue is only for a broad audit, which already happened as M11 #258. Sharpened #261's policy to `owner`/`manager`-scoped writes.
+- Housekeeping: closed #393 (delivered), deleted merged `feat/reservation-hours-guard` (local + remote), dropped 3 stale stashes, removed the stale local `prod` branch.
