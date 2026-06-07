@@ -29,6 +29,7 @@ function buildRaw(): RawMenuData {
         id: 'i1',
         category_id: 'c2',
         name: 'Edamame',
+        spoken_name: 'eh-dah-MAH-meh',
         description: null,
         base_price_cents: 599,
         sort_order: 0,
@@ -143,6 +144,14 @@ describe('normalizeMenu', () => {
   it('sorts categories by sort_order and drops inactive ones', () => {
     const menu = normalizeMenu(buildRaw());
     expect(menu.categories.map((c) => c.name)).toEqual(['Apps', 'Drinks']);
+  });
+
+  it('maps spoken_name through (#420); null when the column is unset', () => {
+    const menu = normalizeMenu(buildRaw());
+    const edamame = menu.categories.find((c) => c.name === 'Apps')!.items.find((i) => i.name === 'Edamame')!;
+    expect(edamame.spoken_name).toBe('eh-dah-MAH-meh');
+    const tea = menu.categories.find((c) => c.name === 'Drinks')!.items.find((i) => i.name === 'Green Tea')!;
+    expect(tea.spoken_name).toBeNull();
   });
 
   it('drops unavailable + inactive items and empty categories', () => {

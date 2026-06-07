@@ -31,6 +31,13 @@ export interface MenuModifierGroup {
 export interface MenuItem {
   id: string;
   name: string;
+  /**
+   * #420 — optional phonetic respelling (or inline SSML) for how the agent
+   * should SAY this item's name (e.g. "kah feh ssu-ah dah"). The agent speaks
+   * this when present; `name` remains the canonical label recorded on orders,
+   * kitchen tickets, and SMS. Null = read `name` as written.
+   */
+  spoken_name: string | null;
   description: string | null;
   /**
    * The price the agent quotes and the cart records — the discounted
@@ -83,6 +90,12 @@ export interface CartModifier {
 export interface CartItem {
   menu_item_id: string;
   name: string;
+  /**
+   * #420 — spoken form snapshotted from `menu_items.spoken_name` at add time.
+   * Used only for what the agent SAYS (item_summary + readback); `name` is
+   * what finalize_voice_order persists to order_items. Null = speak `name`.
+   */
+  spoken_name: string | null;
   base_price_cents: number;
   quantity: number;
   modifiers: CartModifier[];

@@ -54,12 +54,16 @@ export function buildCartItem(
   return {
     menu_item_id: item.id,
     name: item.name,
+    spoken_name: item.spoken_name ?? null,
     base_price_cents: item.base_price_cents,
     quantity,
     modifiers,
     notes,
     line_total_cents,
-    item_summary: buildItemSummary(item.name, quantity, modifiers),
+    // item_summary is spoken back to the caller as the add confirmation, so
+    // it uses the spoken form when set. The canonical `name` above is what
+    // finalize_voice_order persists to order_items / kitchen / SMS.
+    item_summary: buildItemSummary(item.spoken_name ?? item.name, quantity, modifiers),
     is_alcohol: item.is_alcohol,
   };
 }
@@ -145,7 +149,9 @@ export function readbackText(
  */
 function spokenCartItem(i: Cart['items'][number]): string {
   const realMods = i.modifiers.filter((m) => m.option_name.toLowerCase() !== 'none');
-  const base = spokenQuantity(i.quantity, i.name);
+  // Speak the phonetic form when the operator set one (#420); `i.name` stays
+  // the canonical label that finalize persisted to the order.
+  const base = spokenQuantity(i.quantity, i.spoken_name ?? i.name);
   const withMods =
     realMods.length === 0
       ? base

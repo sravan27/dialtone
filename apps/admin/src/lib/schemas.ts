@@ -61,6 +61,9 @@ export const MenuItemSchema = z
   .object({
     name: z.string().min(1, 'Name is required').max(200),
     description: z.string().max(1000).optional(),
+    // #420 — optional phonetic respelling for the voice agent's TTS. Spoken
+    // path only; the canonical `name` is what records/kitchen/SMS use.
+    spoken_name: z.string().max(200).optional(),
     base_price_cents: z.number().int().min(0, 'Price cannot be negative'),
     sort_order: z.number().int().min(0),
     is_available: z.boolean(),

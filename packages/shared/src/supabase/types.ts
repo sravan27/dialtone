@@ -580,6 +580,7 @@ export type Database = {
           restaurant_id: string
           sort_order: number
           special_price_cents: number | null
+          spoken_name: string | null
           updated_at: string
         }
         Insert: {
@@ -599,6 +600,7 @@ export type Database = {
           restaurant_id: string
           sort_order?: number
           special_price_cents?: number | null
+          spoken_name?: string | null
           updated_at?: string
         }
         Update: {
@@ -618,6 +620,7 @@ export type Database = {
           restaurant_id?: string
           sort_order?: number
           special_price_cents?: number | null
+          spoken_name?: string | null
           updated_at?: string
         }
         Relationships: [

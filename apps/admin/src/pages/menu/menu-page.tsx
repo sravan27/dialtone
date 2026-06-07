@@ -176,6 +176,7 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
       ? {
           name: editing.name,
           description: editing.description ?? '',
+          spoken_name: editing.spoken_name ?? '',
           base_price_cents: editing.base_price_cents,
           sort_order: editing.sort_order,
           is_available: editing.is_available,
@@ -188,6 +189,7 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
       : {
           name: '',
           description: '',
+          spoken_name: '',
           base_price_cents: 0,
           sort_order: 0,
           is_available: true,
@@ -210,6 +212,8 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
         typeof values.special_price_cents === 'number' && Number.isFinite(values.special_price_cents)
           ? values.special_price_cents
           : null,
+      // #420 — store no pronunciation (null) rather than an empty string.
+      spoken_name: values.spoken_name && values.spoken_name.trim() !== '' ? values.spoken_name.trim() : null,
     };
     if (editing) {
       const { error } = await supabase.from('menu_items').update(payload).eq('id', editing.id);
@@ -241,6 +245,17 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
         <div className="space-y-1.5">
           <Label htmlFor="item-desc">Description</Label>
           <Textarea id="item-desc" rows={2} {...register('description')} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="item-spoken">
+            Spoken name <span className="text-xs font-normal text-stone-500 dark:text-gray-500">(optional)</span>
+          </Label>
+          <Input id="item-spoken" {...register('spoken_name')} placeholder="e.g. kah feh ssu-ah dah" />
+          <p className="text-xs text-stone-500 dark:text-gray-500">
+            How the voice agent should say this item. Leave blank to read the name as written.
+            Doesn't change kitchen tickets or receipts.
+          </p>
+          <FieldError message={errors.spoken_name?.message} />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="item-price">Price (cents)</Label>

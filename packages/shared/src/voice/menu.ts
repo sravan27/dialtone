@@ -46,6 +46,8 @@ interface RawItem {
   category_id: string;
   name: string;
   description: string | null;
+  /** #420 — optional phonetic respelling for TTS; null = read name as written. */
+  spoken_name?: string | null;
   base_price_cents: number;
   sort_order: number;
   is_available: boolean;
@@ -229,6 +231,7 @@ export function normalizeMenu(raw: RawMenuData, options: NormalizeMenuOptions = 
     list.push({
       id: it.id,
       name: it.name,
+      spoken_name: it.spoken_name ?? null,
       description: it.description,
       base_price_cents: effectivePrice,
       original_price_cents: originalPrice,

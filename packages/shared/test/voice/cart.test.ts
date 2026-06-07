@@ -37,6 +37,20 @@ const TEA: MenuItem = {
   modifier_groups: [],
 };
 
+// #420 — item with a pronunciation override. spoken_name is what the agent
+// SAYS; name is the canonical label finalize persists.
+const CA_PHE: MenuItem = {
+  id: 'caphe',
+  name: 'Cà Phê Sữa Đá',
+  spoken_name: 'kah feh ssu-ah dah',
+  description: null,
+  base_price_cents: 199,
+  sort_order: 0,
+  is_available: true,
+  is_alcohol: false,
+  modifier_groups: [],
+} as MenuItem;
+
 const RICE_BROWN: ValidatedSelection = {
   modifier_group_id: 'rice',
   modifier_option_id: 'brown',
@@ -110,6 +124,33 @@ describe('totals', () => {
     const delivery = computeTotals(cart, 'delivery', 1025, 399);
     expect(delivery.delivery_fee_cents).toBe(399);
     expect(delivery.total_cents).toBe(999 + taxCents(999, 1025) + 399);
+  });
+});
+
+describe('spoken_name (#420)', () => {
+  it('buildCartItem keeps name canonical and snapshots the spoken form', () => {
+    const item = buildCartItem(CA_PHE, [], 1, null);
+    // Canonical label for finalize → order_items / kitchen / SMS.
+    expect(item.name).toBe('Cà Phê Sữa Đá');
+    expect(item.spoken_name).toBe('kah feh ssu-ah dah');
+    // The spoken confirmation uses the phonetic form, not the canonical name.
+    expect(item.item_summary).toBe('kah feh ssu-ah dah');
+  });
+
+  it('falls back to name when no spoken_name is set', () => {
+    const item = buildCartItem(ROLL, [], 1, null);
+    expect(item.spoken_name).toBeNull();
+    expect(item.item_summary).toBe('California Roll');
+  });
+
+  it('readback speaks the phonetic form but leaves the snapshot name canonical', () => {
+    const cart = { items: [buildCartItem(CA_PHE, [], 1, null)] };
+    const totals = computeTotals(cart, 'pickup', 0, 0);
+    const text = readbackText(cart, 'pickup', totals);
+    expect(text).toContain('kah feh ssu-ah dah');
+    expect(text).not.toContain('Cà Phê Sữa Đá');
+    // The persisted line name is unchanged — what the kitchen/receipt sees.
+    expect(cart.items[0]!.name).toBe('Cà Phê Sữa Đá');
   });
 });
 
