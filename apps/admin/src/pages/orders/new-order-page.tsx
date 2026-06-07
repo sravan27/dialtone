@@ -417,7 +417,7 @@ export function NewOrderPage() {
         >
           ← Orders
         </button>
-        <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">New Manual Order</h1>
+        <h1 className="text-xl font-semibold text-stone-900 dark:text-stone-100">New Order</h1>
       </div>
 
       <form onSubmit={handleSubmit(onSubmit)} noValidate>
