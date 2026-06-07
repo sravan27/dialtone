@@ -21,14 +21,21 @@ not_found_handling = "single-page-application"
 # Branded customer payment host (issue #395): this same Worker also serves
 # the public customer pages (/p/<code>, /orders/:id/{paid,cancel}) on the
 # per-restaurant wildcard host *.pay.dialtone.menu — e.g.
-# suis-sushi.pay.dialtone.menu. To activate (one-time, dashboard ops):
+# suis-sushi.pay.dialtone.menu. Use a WILDCARD WORKER ROUTE, not per-slug
+# Custom Domains — Custom Domains reject wildcards, so per-slug silently
+# breaks the 2nd restaurant's pay link. To activate (one-time, dashboard ops):
 #   1. Advanced Certificate Manager: order a wildcard cert for
 #      *.pay.dialtone.menu (Universal SSL only covers *.dialtone.menu).
-#   2. DNS: add a proxied (orange-cloud) wildcard record *.pay → this Worker.
-#   3. Bind the custom hostname *.pay.dialtone.menu/* to this Worker.
+#   2. DNS: add a proxied (orange-cloud) wildcard CNAME *.pay →
+#      admin.dialtone.menu (a Route needs DNS; it doesn't auto-create it).
+#   3. Add a Worker ROUTE (Settings → Domains & Routes → Route pattern)
+#      *.pay.dialtone.menu/* → this Worker. NOT a Custom Domain.
 #   4. Set Edge Function secret DIALTONE_CUSTOMER_PAY_HOST=pay.dialtone.menu
 #      on the prod Supabase project (the SMS URL builder reads it).
-# The apex admin.dialtone.menu keeps serving /p so older links don't break.
+# All three (cert + DNS + Route) are required together; one wildcard covers
+# every slug. See developer/production-architecture.md §"Branded customer
+# payment host". The apex admin.dialtone.menu keeps serving /p so older
+# links don't break.
 # ---------------------------------------------------------------------------
 [env.production]
 name = "dialtone-admin"

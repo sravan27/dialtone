@@ -4,6 +4,24 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 7, 2026 — Branded pay host activated multi-tenant via wildcard Worker Route (#395 infra)
+
+Closed a latent, customer-facing infrastructure gap in the #395 branded pay link. The code has been emitting `https://<slug>.pay.dialtone.menu/p/<code>` correctly, but the host was only *reachable* for `suis-sushi` — every other slug NXDOMAIN'd. Surfaced when a staging test order for "Al's Place" produced `https://als-place.pay-staging.dialtone.menu/p/...` that wouldn't load, while `admin-staging.dialtone.menu/p/...` did.
+
+**Root cause — per-slug Custom Domains instead of a wildcard.** The original activation bound each restaurant as a Cloudflare **Custom Domain** (`suis-sushi.pay.dialtone.menu`, `suis-sushi.pay-staging.dialtone.menu`). Custom Domains auto-create DNS + cert, so suis-sushi "just worked" — but Cloudflare Custom Domains **reject wildcards**, so this approach silently requires a new entry per restaurant. The second restaurant's pay link breaks until someone notices. On prod this was a pre-onboarding time bomb: only Sui's worked; the next real restaurant's highest-trust touchpoint would have 404'd.
+
+**Fix — one wildcard Worker Route per env (covers all slugs, zero per-restaurant work).** Three pieces, all required together because a Route (unlike a Custom Domain) auto-creates neither DNS nor cert:
+
+1. ACM advanced cert `*.pay-staging.dialtone.menu` (staging) / `*.pay.dialtone.menu` (prod) — 2-level wildcard, Google Trust CA, TXT auto-validation, 3-mo auto-renew. (~$10/mo ACM, billed once for the shared `dialtone.menu` zone.)
+2. Proxied (orange-cloud) wildcard `CNAME` `*.pay-staging` / `*.pay` → the admin Worker host. Proxied is mandatory — a Route only fires on traffic that reaches CF's edge.
+3. Worker **Route** `*.pay-staging.dialtone.menu/*` → `dialtone-admin-staging` / `*.pay.dialtone.menu/*` → `dialtone-admin`. (NOT a Custom Domain — that's the whole point.)
+
+**Verified live (both envs):** `als-place.*` and a never-provisioned `brand-new-restaurant.*` slug both return 200 — proving onboarding now needs no Cloudflare step. Pre-existing per-slug Custom Domains left in place (more-specific match wins; harmless).
+
+**Docs updated to prevent recurrence:** `developer/production-architecture.md` §"Branded customer payment host" now leads with the Route-not-Custom-Domain decision + the per-slug trap; the `AGENTS.md` #395 convention bullet and `apps/admin/wrangler.toml` comments (which had said "bind the custom hostname" — the exact phrase that led to the per-slug dead-end) were corrected to "wildcard Worker Route." Staging pay links remain internal-rehearsal-only per the runbook.
+
+---
+
 ## June 4, 2026 — Branded per-restaurant payment subdomain (issue #395 implementation)
 
 Implemented the trust follow-up filed below: customer SMS payment links now carry the restaurant brand in the URL host itself — `https://<slug>.pay.dialtone.menu/p/<short_code>` — not just in the SMS body text. The pay link is the highest-sensitivity customer touchpoint, and an opaque/generic host (worse, a visible `*-staging` one) reads as fishy.
