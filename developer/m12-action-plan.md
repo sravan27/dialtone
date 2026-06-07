@@ -18,16 +18,18 @@ Three corrections to the stale M12 milestone row before planning:
 
 | Milestone line item | State | Issue(s) | PR? |
 |---|---|---|---|
-| Staff invite + role assignment (owner-only) | Not started | [#263](https://github.com/ByteStreams-AI/dialtone/issues/263) | Yes |
+| Staff invite + role assignment (owner-only) | **DONE** (PRs #417 + #418) | [#263](https://github.com/ByteStreams-AI/dialtone/issues/263) | Merged |
 | Order drill-down (items, transcript, payment status) | Not started | [#408](https://github.com/ByteStreams-AI/dialtone/issues/408) | Yes |
 | Error handling for payment/voice/retry failures | Not started | [#387](https://github.com/ByteStreams-AI/dialtone/issues/387) [#388](https://github.com/ByteStreams-AI/dialtone/issues/388) [#389](https://github.com/ByteStreams-AI/dialtone/issues/389) [#392](https://github.com/ByteStreams-AI/dialtone/issues/392) | Yes (several) |
 | Loading / empty / error-state polish | Not started | [#409](https://github.com/ByteStreams-AI/dialtone/issues/409) | Yes |
-| Sentry instrumentation + breadcrumbs | Not started | [#188](https://github.com/ByteStreams-AI/dialtone/issues/188) | Yes |
-| Admin Settings surface — `tax_rate_bps` + delivery settings | Partial (shell exists) | [#410](https://github.com/ByteStreams-AI/dialtone/issues/410) | Yes |
-| Restaurant branding editor + logo upload bucket | Not started | [#261](https://github.com/ByteStreams-AI/dialtone/issues/261) | Yes |
+| Sentry instrumentation + breadcrumbs | **DONE** (PR #413) | [#188](https://github.com/ByteStreams-AI/dialtone/issues/188) | Merged |
+| Admin Settings surface — `tax_rate_bps` + delivery settings | **DONE** (#259, PR #370) | [#410](https://github.com/ByteStreams-AI/dialtone/issues/410) (closed as dup) | — |
+| Restaurant branding editor + logo upload bucket | **DONE** (PR #416, migration `0047`) | [#261](https://github.com/ByteStreams-AI/dialtone/issues/261) | Merged |
 | `sms_status_updates` opt-out | **DONE** (#262) | — | — |
 | RAG threshold tuning + per-restaurant overrides | Not started (data-gated) | [#264](https://github.com/ByteStreams-AI/dialtone/issues/264) [#265](https://github.com/ByteStreams-AI/dialtone/issues/265) | Yes |
 | Reservations offline indicator | Not started | [#390](https://github.com/ByteStreams-AI/dialtone/issues/390) | Yes |
+| Decimal/currency price input in admin (research) | Not started (research first) | [#414](https://github.com/ByteStreams-AI/dialtone/issues/414) | Research → maybe |
+| Per-item voice pronunciation override (`menu_items.spoken_name`) | In review (PR #421, migration `0049`) | [#420](https://github.com/ByteStreams-AI/dialtone/issues/420) | Open |
 
 Related, M12-adjacent (pull in if capacity allows): [#194](https://github.com/ByteStreams-AI/dialtone/issues/194) tagline in SMS signatures, [#208](https://github.com/ByteStreams-AI/dialtone/issues/208) super-admin / multi-restaurant access, [#391](https://github.com/ByteStreams-AI/dialtone/issues/391) OpenAI error-body leak (security hardening).
 
@@ -37,18 +39,18 @@ The three line items that had no issue have now been filed:
 
 1. **Order drill-down** — [#408](https://github.com/ByteStreams-AI/dialtone/issues/408).
 2. **Loading / empty / error-state polish** — [#409](https://github.com/ByteStreams-AI/dialtone/issues/409) (umbrella; coordinates with #387–#390 and #391).
-3. **Settings: `tax_rate_bps` + delivery settings editor** — [#410](https://github.com/ByteStreams-AI/dialtone/issues/410) (extends the existing `settings/index-page.tsx`; branding #261 and staff #263 keep their own sub-pages).
+3. ~~**Settings: `tax_rate_bps` + delivery settings editor** — [#410](https://github.com/ByteStreams-AI/dialtone/issues/410)~~ **Already shipped** under #259 (PR #370, merged 2026-05-29) as `apps/admin/src/pages/settings/operations-page.tsx`. #410 was filed June 6 as a coverage gap without noticing #259 had landed a week earlier; closed as a duplicate. No work remains.
 
 ## PR grouping / phases
 
 Group by surface so each PR is independently reviewable and shippable. Suggested phases:
 
-- **Phase A — Settings build-out** (shares the existing Settings shell):
-  - `tax_rate_bps` + delivery settings editor — #410
-  - Branding editor + logo Storage bucket — #261
-  - Staff invite + role assignment — #263
-- **Phase B — Observability** (do early; everything after benefits from breadcrumbs):
-  - Sentry into Edge Functions + admin/kitchen — #188
+- **Phase A — Settings build-out** (shares the existing Settings shell) — **COMPLETE**:
+  - ~~`tax_rate_bps` + delivery settings editor — #410~~ **DONE** (shipped under #259 / PR #370; #410 closed as dup)
+  - ~~Branding editor + logo Storage bucket — #261~~ **DONE** (PR #416, migration `0047`)
+  - ~~Staff invite + role assignment — #263~~ **DONE** (PRs #417 backend + #418 UI)
+- **Phase B — Observability** (do early; everything after benefits from breadcrumbs) — **COMPLETE**:
+  - ~~Sentry into Edge Functions + admin/kitchen — #188~~ **DONE** (PR #413)
 - **Phase C — Reliability fixes from M11 rehearsals** (one PR each, small):
   - Kitchen Preparing SMS retry after Telnyx recovery — #387
   - Reservation SMS failure surfacing — #388
@@ -59,19 +61,20 @@ Group by surface so each PR is independently reviewable and shippable. Suggested
 - **Phase D — Polish**:
   - Order drill-down — #408
   - Loading/empty/error-state pass — #409
+  - Decimal/currency price input in admin — #414 (**research/feasibility first**; the menu price is already integer cents, NOT a string — this is purely an input-UX question of accepting `19.95` and converting at the form boundary, with storage left unchanged. Implementation only if the write-up green-lights it.)
 - **Phase E — RAG tuning** (gated on real voice-call data accumulating):
   - Per-restaurant threshold overrides — #264
   - `knowledge_queries` activity log — #265
 
 ## Execution sequence + dependencies
 
-1. ~~File the three gap issues~~ **Done** — #408 (drill-down), #409 (state polish), #410 (tax/delivery settings). Milestone is now issue-complete.
-2. **Phase B (#188 Sentry) first** — lands instrumentation so later phases ship with breadcrumbs; low blast radius.
+1. ~~File the three gap issues~~ **Done** — #408 (drill-down), #409 (state polish), #410 (tax/delivery settings; later found already shipped under #259 and closed as a dup). Milestone is issue-complete.
+2. ~~**Phase B (#188 Sentry) first**~~ **Done** — Sentry wired into Edge Functions + admin/kitchen (PR #413, merged); instrumentation is now in place so later phases ship with breadcrumbs.
 3. **Phase A** — the Settings work. **The logo Storage bucket (#261) is the one infra dependency** — provision it + its RLS *with* #261, not separately (see below). Staff invites (#263) may need an invite/email mechanism — confirm before starting.
 4. **Phase C** — the rehearsal fixes are small and independent; interleave with A/D as filler. #392 is test-only.
 5. **Phase D** — order drill-down + state polish; benefits from Sentry (B) being in place.
 6. **Phase E last** — RAG tuning is data-gated; defer until live calls have produced a corpus of real queries.
-7. **Per migration**, follow the staging-first `migrate.yml` gate (#261 logo bucket likely needs a migration/policy; the tax/delivery editor does not — those columns exist).
+7. **Per migration**, follow the staging-first `migrate.yml` gate (#261 logo bucket likely needs a migration/policy; the tax/delivery editor needed none — those columns already existed, and it shipped under #259).
 
 ## Storage-bucket RLS — fold into #261, don't split
 
