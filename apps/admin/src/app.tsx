@@ -13,6 +13,7 @@ import { OrderResultPage } from './pages/orders/order-result-page';
 import { PaymentPage } from './pages/payment/payment-page';
 import { PaymentsSettingsPage } from './pages/settings/payments-page';
 import { OperationsSettingsPage } from './pages/settings/operations-page';
+import { BrandingSettingsPage } from './pages/settings/branding-page';
 import { SettingsIndexPage } from './pages/settings/index-page';
 import { TablesPage } from './pages/settings/tables-page';
 import { ReservationRulesPage } from './pages/settings/reservation-rules-page';
@@ -153,6 +154,14 @@ function AppRoutes() {
           element={
             <ManagerRoute>
               <OperationsSettingsPage />
+            </ManagerRoute>
+          }
+        />
+        <Route
+          path="/settings/branding"
+          element={
+            <ManagerRoute>
+              <BrandingSettingsPage />
             </ManagerRoute>
           }
         />

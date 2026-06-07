@@ -62,6 +62,12 @@ const SUB_PAGE_CARDS: ReadonlyArray<{ to: string; title: string; description: st
       'Sales tax rate and delivery settings (enabled, radius, fee, order minimum) for this location.',
   },
   {
+    to: '/settings/branding',
+    title: 'Branding',
+    description:
+      'Logo, brand colors, and font shown in the admin, kitchen display, and customer payment pages.',
+  },
+  {
     to: '/settings/payments',
     title: 'Payments',
     description:

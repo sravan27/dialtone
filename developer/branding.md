@@ -70,6 +70,12 @@ The RPC is granted `execute` to `anon` and `authenticated`. It does NOT require 
 ## Where it's used
 
 - **`/orders/:id/paid` and `/orders/:id/cancel`** (admin app, public routes) — Stripe Checkout success/cancel landing pages. Render fully with per-restaurant identity.
-- **Admin Settings → Branding** (M11) — owner-editable form for `display_name`, `logo_url`, `primary_color`, `secondary_color`, `font`, `tagline`. Logo upload targets a Supabase Storage bucket (provisioning is part of M11).
+- **Admin Settings → Branding** (`/settings/branding`, ManagerRoute-gated; shipped #261) — owner/manager-editable form for `display_name`, `primary_color`, `secondary_color`, `font` (curated `ALLOWED_FONTS` list in `@dialtone/shared/branding`), plus logo upload, with a live preview. `tagline` stays on Settings → General to avoid duplication; the page cross-links to it. Writes validate via `isHexColor` / `isAllowedFont` before persisting.
+
+### Logo Storage bucket (`restaurant-logos`, migration 0047)
+
+- Public bucket; objects keyed `<restaurant_id>/logo.<ext>` so a re-upload upserts over the previous file (no orphans). Allowed types png/jpg/svg/webp, capped at 1 MiB (enforced by the bucket config + the client-side `validateLogoFile` in `apps/admin/src/lib/branding-editor.ts`).
+- **RLS** (`storage.objects`): public `select`; `insert`/`update`/`delete` restricted to active `owner`/`manager` staff whose `restaurant_id` equals the object's first path segment (`(storage.foldername(name))[1]::uuid`). A Sui's owner cannot write Rival Ramen's path — covered by `packages/shared/test/db/storage-logos.test.ts`.
+- `logo_url` is stored with a `?v=<timestamp>` cache-buster since the object path is stable across re-uploads.
 - **SMS templates** (post-M11) — payment-link / status-update SMS get a `tagline` signature line and (where supported by the carrier) the `display_name` as the sender display name.
 - **Voice greeting copy** (post-M11) — `vapi_call_start`'s prompt renderer uses `display_name` and `tagline` to personalize the greeting.

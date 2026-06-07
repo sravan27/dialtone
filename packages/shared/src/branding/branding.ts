@@ -20,6 +20,44 @@ export const SYSTEM_FONT_STACK =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 /**
+ * Curated Google Fonts the branding editor offers. Kept to a small,
+ * load-tested list rather than allowing arbitrary font strings — an
+ * arbitrary value would let bad input break layouts and defeats the
+ * point of `safeFontFamily` / `googleFontHref` sanitization. A restaurant
+ * with `font = null` renders in `SYSTEM_FONT_STACK`.
+ */
+export const ALLOWED_FONTS = [
+  'Inter',
+  'Poppins',
+  'Lato',
+  'Roboto',
+  'Montserrat',
+  'Open Sans',
+  'Work Sans',
+  'Nunito',
+  'Playfair Display',
+  'Merriweather',
+] as const;
+
+export type AllowedFont = (typeof ALLOWED_FONTS)[number];
+
+/**
+ * A font value is valid when it's null/empty (meaning "use the system
+ * default") or an exact member of the curated `ALLOWED_FONTS` list.
+ * Validated at write time so the DB never stores an off-list family.
+ */
+export function isAllowedFont(font: string | null | undefined): boolean {
+  if (font == null || font.trim() === '') return true;
+  return (ALLOWED_FONTS as readonly string[]).includes(font);
+}
+
+/** True when `value` is a `#RRGGBB` hex color — the DB CHECK constraint shape. */
+export function isHexColor(value: string | null | undefined): boolean {
+  if (value == null) return false;
+  return /^#[0-9a-fA-F]{6}$/.test(value);
+}
+
+/**
  * Bundle of brand fallback values, useful when callers want a single import
  * for "give me sensible defaults for any null brand column."
  */

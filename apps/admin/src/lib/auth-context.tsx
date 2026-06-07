@@ -30,6 +30,13 @@ interface AuthState {
   loading: boolean;
   /** Signs out the current user and clears all state. */
   signOut: () => Promise<void>;
+  /**
+   * Re-fetches the current restaurant row into context. Call after editing
+   * restaurant-scoped settings (e.g. branding) so chrome that reads
+   * `restaurant` — the sidebar wordmark, brand color — updates without a
+   * full reload.
+   */
+  refreshRestaurant: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -128,9 +135,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await supabase.auth.signOut();
   }, []);
 
+  const refreshRestaurant = useCallback(async () => {
+    if (!restaurant) return;
+    const { data } = await supabase
+      .from('restaurants')
+      .select('*')
+      .eq('id', restaurant.id)
+      .single();
+    if (data) setRestaurant(data);
+  }, [restaurant]);
+
   return (
     <AuthContext.Provider
-      value={{ user, session, restaurant, location, staffRole, loading, signOut }}
+      value={{ user, session, restaurant, location, staffRole, loading, signOut, refreshRestaurant }}
     >
       {children}
     </AuthContext.Provider>

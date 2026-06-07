@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALLOWED_FONTS,
   BRAND_FALLBACKS,
   FALLBACK_PRIMARY,
   FALLBACK_SECONDARY,
   SYSTEM_FONT_STACK,
   googleFontHref,
   hexToRgba,
+  isAllowedFont,
+  isHexColor,
   safeFontFamily,
   safeLogoUrl,
 } from '../../src/branding/branding';
@@ -244,5 +247,42 @@ describe('safeLogoUrl', () => {
 
   it('rejects malformed input', () => {
     expect(safeLogoUrl('not a url')).toBeNull();
+  });
+});
+
+describe('isAllowedFont', () => {
+  it('accepts null/empty (means use the system default)', () => {
+    expect(isAllowedFont(null)).toBe(true);
+    expect(isAllowedFont(undefined)).toBe(true);
+    expect(isAllowedFont('')).toBe(true);
+    expect(isAllowedFont('   ')).toBe(true);
+  });
+
+  it('accepts every curated font', () => {
+    for (const font of ALLOWED_FONTS) {
+      expect(isAllowedFont(font)).toBe(true);
+    }
+  });
+
+  it('rejects off-list fonts (case-sensitive exact match)', () => {
+    expect(isAllowedFont('Comic Sans MS')).toBe(false);
+    expect(isAllowedFont('inter')).toBe(false); // wrong case
+    expect(isAllowedFont('Inter; }')).toBe(false); // injection attempt
+  });
+});
+
+describe('isHexColor', () => {
+  it('accepts #RRGGBB in either case', () => {
+    expect(isHexColor('#1F4068')).toBe(true);
+    expect(isHexColor('#abcdef')).toBe(true);
+  });
+
+  it('rejects shorthand, missing hash, wrong length, and null', () => {
+    expect(isHexColor('#FFF')).toBe(false);
+    expect(isHexColor('1F4068')).toBe(false);
+    expect(isHexColor('#1F40688')).toBe(false);
+    expect(isHexColor('rgb(0,0,0)')).toBe(false);
+    expect(isHexColor(null)).toBe(false);
+    expect(isHexColor(undefined)).toBe(false);
   });
 });
