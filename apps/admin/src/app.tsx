@@ -5,6 +5,8 @@ import { canManageMenu } from './lib/role';
 import { AppLayout } from './components/layout/app-layout';
 import { Spinner } from './components/ui/spinner';
 import { SignInPage } from './pages/sign-in';
+import { AcceptInvitePage } from './pages/accept-invite';
+import { StaffSettingsPage } from './pages/settings/staff-page';
 import { MenuPage } from './pages/menu/menu-page';
 import { HoursPage } from './pages/hours/hours-page';
 import { OrdersPage } from './pages/orders/orders-page';
@@ -102,6 +104,12 @@ function AppRoutes() {
         once the customer picks a tip and Stripe returns a client_secret.
       */}
       <Route path="/p/:short_code" element={<PaymentPage />} />
+      {/*
+        Staff invite acceptance. Public — the recipient arrives from the
+        Supabase invite email with an invite session (detectSessionInUrl)
+        but no password yet, and has no business landing on /sign-in.
+      */}
+      <Route path="/accept-invite" element={<AcceptInvitePage />} />
 
       {/* Protected */}
       <Route
@@ -162,6 +170,14 @@ function AppRoutes() {
           element={
             <ManagerRoute>
               <BrandingSettingsPage />
+            </ManagerRoute>
+          }
+        />
+        <Route
+          path="/settings/staff"
+          element={
+            <ManagerRoute>
+              <StaffSettingsPage />
             </ManagerRoute>
           }
         />

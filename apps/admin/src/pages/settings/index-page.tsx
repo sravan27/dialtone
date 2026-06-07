@@ -97,6 +97,12 @@ const SUB_PAGE_CARDS: ReadonlyArray<{ to: string; title: string; description: st
     description:
       'Master gate for alcohol items. When off, the agent literally cannot offer them.',
   },
+  {
+    to: '/settings/staff',
+    title: 'Staff',
+    description:
+      'Who can sign in to the admin and kitchen apps. Owners invite staff and set roles.',
+  },
 ];
 
 export function SettingsIndexPage() {
