@@ -4,6 +4,23 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 7, 2026 — Tool-wait filler spam: ban the behavior, not the phrases
+
+A live "Al's Place" order call read back as robotic — the agent prefaced nearly every tool call with a throwaway line: "This will just take a sec.", "Just a sec.", "Give me a moment.", "1 moment.", "Give me a moment." over and over across `get_menu` / `add_item` / `get_cart_state` / `finalize_order` / `send_payment_link`. Owner feedback: a 2-second silence would sound more natural than the repetition.
+
+**Root cause — two compounding bugs, both in `packages/shared/src/voice/prompt.ts` §"Tone and voice":**
+
+1. **A promise the runtime no longer keeps.** The prompt told the model "The Vapi runtime plays a single short filler automatically when a tool call exceeds three seconds — you do not need to (and must not) duplicate it." That was true for ~2 days in early May, then the **May 6 rollback stripped all per-tool `messages` arrays** (`request-response-delayed` etc.) because Vapi rejected the transient assistant payload with "Couldn't get assistant". After the rollback there is no auto-filler at all — a tool call is real dead air (up to `timeoutSeconds: 20`). The model, sensing the silence the prompt promised would be filled, filled it itself.
+2. **A phrase blocklist invites synonym evasion.** The ban listed specific strings ("just a sec", "one moment", "1 moment", "hold on", "let me check", "give me a second"). The live transcript's "**give me a moment**" and "**this will just take a sec**" aren't literally on that list, so the model treated them as fair game. (Same failure shape as the #356 "1 moment" digit-form loophole — we keep patching the list instead of the behavior.)
+
+**Fix (prompt-only — no config change).** Rewrote the instruction to ban the *behavior* ("When you call a tool, just call it and stay quiet… Do NOT narrate the wait… the ban is on the BEHAVIOR, not a list of words"), name the evasive synonyms as examples-not-exhaustive, drop the false auto-filler claim, and explicitly bless a 1–2s pause as the desired, natural outcome ("A brief pause of a second or two… is normal and sounds natural on a phone call"). Updated the coupled test `packages/shared/test/voice/prompt.test.ts` → "bans narrating the tool-wait and blesses brief silence" (asserts the behavioral ban + silence guidance + the two synonyms that evaded the old list). Full prompt suite green (71/71).
+
+**Why not a Vapi-side fix.** The deterministic fix would be Vapi-side filler config, but that's exactly the surface the May 6 rollback closed (M5 "Couldn't get assistant" rejection). Re-introducing per-tool `messages` needs a fresh Vapi acceptance test first; until then the prompt is the only lever. Documented the trap in `AGENTS.md` (Vapi section) so the false-auto-filler claim and the blocklist-vs-behavior lesson don't get re-introduced.
+
+**Caveat.** This is a prompt-strength fix — it depends on the model obeying, which is softer than a config gate. Watch the next batch of call transcripts to confirm fillers actually drop before considering this closed.
+
+---
+
 ## June 7, 2026 — Branded pay host activated multi-tenant via wildcard Worker Route (#395 infra)
 
 Closed a latent, customer-facing infrastructure gap in the #395 branded pay link. The code has been emitting `https://<slug>.pay.dialtone.menu/p/<code>` correctly, but the host was only *reachable* for `suis-sushi` — every other slug NXDOMAIN'd. Surfaced when a staging test order for "Al's Place" produced `https://als-place.pay-staging.dialtone.menu/p/...` that wouldn't load, while `admin-staging.dialtone.menu/p/...` did.

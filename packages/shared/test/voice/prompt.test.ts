@@ -235,18 +235,27 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('"anything else?" as a done signal');
   });
 
-  it('bans LLM-generated filler phrases (Vapi handles legitimate tool-wait fillers)', () => {
+  it('bans narrating the tool-wait and blesses brief silence', () => {
     const rendered = renderPrompt(baseContext());
-    expect(rendered).toContain('Do NOT generate filler phrases');
+    // Ban the BEHAVIOR, not a phrase list — earlier versions listed
+    // specific phrases and the LLM routed around them with synonyms
+    // ("give me a moment", "this will just take a sec" on a live call).
+    expect(rendered).toContain('Do NOT narrate the wait');
+    expect(rendered).toContain('ban is on the BEHAVIOR, not a list of words');
+    // Brief silence is the desired behavior, not a failure to apologize for.
+    expect(rendered).toContain('normal and sounds natural');
+    // Keep the concrete examples, including the synonyms that evaded the
+    // old blocklist and the #356 digit-form ("1 moment") loophole.
     expect(rendered).toContain('"just a sec"');
-    // Make sure we didn't accidentally tell the LLM the runtime threshold —
-    // the prompt notes it ("three seconds") for context but the LLM should
-    // not reason about real-time silence durations.
-    expect(rendered).toContain('Vapi runtime plays a single short filler');
-    // #356 — agent said "1 moment" (digit form) on a live call; the list
-    // had "one moment" only and the LLM rationalized the digit form as
-    // not banned. Explicit "1 moment" entry closes that loophole.
     expect(rendered).toContain('"1 moment"');
+    expect(rendered).toContain('"give me a moment"');
+    expect(rendered).toContain('"this will just take a sec"');
+    // Negative guard: the obsolete claim that Vapi auto-plays a filler must
+    // NOT come back. It became false after the May 6 rollback stripped the
+    // per-tool `messages` arrays, and its presence is what made the model
+    // fill the silence it was promised would be filled.
+    expect(rendered).not.toMatch(/runtime plays a single short filler/i);
+    expect(rendered).not.toMatch(/plays a (single )?(short )?filler automatically/i);
   });
 
   it('forbids volunteering optional modifier groups (#356 regression)', () => {
