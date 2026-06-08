@@ -24,7 +24,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import { optionalEnv } from './env.ts';
-import { sendSms as telnyxSendSms, type SendSmsOutcome } from './telnyx.ts';
+import {
+  sendSms as telnyxSendSms,
+  TelnyxSendError,
+  type SendSmsOutcome,
+} from './telnyx.ts';
 
 type SmsPurpose = Database['public']['Enums']['sms_purpose'];
 
@@ -42,6 +46,52 @@ export interface DispatchSmsOutcome {
   mode: 'live' | 'mock';
   twilio_sid: string;
   twilio_status: string | null;
+}
+
+/**
+ * Translate a `dispatchSms` failure into operator-facing copy so the
+ * admin UI can tell a staffer *why* a payment-link text didn't send —
+ * the difference between "fix the phone number" and "wait and retry".
+ * Returns the Telnyx error `code` (when known), a short `reason`, and
+ * `clientCorrectable` so callers can pick the right HTTP status.
+ *
+ * `clientCorrectable` is true ONLY for a Telnyx **4xx** — Telnyx
+ * inspected the request and refused the destination, which the operator
+ * can act on (re-check the number). A Telnyx **5xx**, a network throw, or
+ * the no-DID config guard is transient/server-side: the caller must let
+ * it surface as a 5xx (→ `serverError` → Sentry), NOT a client-error 422
+ * (#426 review). The 40021 "not a mobile" case is the common typo'd-number
+ * path (#425), so it gets the most specific copy.
+ */
+export function describeSmsFailure(e: unknown): {
+  code: string | null;
+  reason: string;
+  clientCorrectable: boolean;
+} {
+  if (e instanceof TelnyxSendError && e.httpStatus >= 400 && e.httpStatus < 500) {
+    if (e.code === '40021') {
+      return {
+        code: e.code,
+        clientCorrectable: true,
+        reason:
+          "That number can't receive texts — double-check it's a mobile number " +
+          '(landlines and most VoIP numbers can’t get SMS).',
+      };
+    }
+    const detail = e.title ?? e.detail;
+    return {
+      code: e.code,
+      clientCorrectable: true,
+      reason: detail
+        ? `The carrier rejected the number: ${detail}. Double-check the phone number.`
+        : 'The carrier rejected the number. Double-check the phone number.',
+    };
+  }
+  return {
+    code: e instanceof TelnyxSendError ? e.code : null,
+    clientCorrectable: false,
+    reason: 'The text service is temporarily unavailable. Try Resend in a moment.',
+  };
 }
 
 export async function dispatchSms(

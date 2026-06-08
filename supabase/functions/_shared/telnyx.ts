@@ -34,6 +34,47 @@ import { optionalEnv } from './env.ts';
 
 const TELNYX_API_BASE = 'https://api.telnyx.com/v2';
 
+/**
+ * Thrown when Telnyx rejects a send with a non-2xx response. Parses the
+ * Telnyx error envelope so callers can surface an operator-actionable
+ * reason (e.g. code 40021 "Destination is not a mobile phone" → "check
+ * the number is a mobile") instead of an opaque 500. `.message` keeps the
+ * same shape as the old generic Error so `sms_messages.error_message`
+ * diagnostics are unchanged.
+ */
+export class TelnyxSendError extends Error {
+  readonly httpStatus: number;
+  readonly code: string | null;
+  readonly title: string | null;
+  readonly detail: string | null;
+
+  constructor(httpStatus: number, body: string) {
+    let code: string | null = null;
+    let title: string | null = null;
+    let detail: string | null = null;
+    try {
+      const json = JSON.parse(body) as {
+        errors?: Array<{ code?: string; title?: string; detail?: string }>;
+      };
+      const first = json.errors?.[0];
+      if (first) {
+        code = first.code ?? null;
+        title = first.title ?? null;
+        detail = first.detail ?? null;
+      }
+    } catch {
+      // Non-JSON body (gateway HTML, empty) — leave the structured
+      // fields null; the raw body still rides along in `.message`.
+    }
+    super(`Telnyx /v2/messages failed ${httpStatus}: ${body.slice(0, 500)}`);
+    this.name = 'TelnyxSendError';
+    this.httpStatus = httpStatus;
+    this.code = code;
+    this.title = title;
+    this.detail = detail;
+  }
+}
+
 export interface SendSmsInput {
   to: string;   // E.164
   body: string;
@@ -108,7 +149,7 @@ export async function sendSms(input: SendSmsInput): Promise<SendSmsOutcome> {
 
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Telnyx /v2/messages failed ${res.status}: ${text.slice(0, 500)}`);
+    throw new TelnyxSendError(res.status, text);
   }
 
   const json = (await res.json()) as {

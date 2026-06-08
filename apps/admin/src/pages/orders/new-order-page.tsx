@@ -68,7 +68,10 @@ export function NewOrderPage() {
   // send. The order exists at pending_payment with a valid link — we keep
   // the operator on the page and surface the link so they can resend or
   // share it, instead of silently navigating away (#362).
-  const [smsWarning, setSmsWarning] = useState<{ paymentUrl: string } | null>(null);
+  const [smsWarning, setSmsWarning] = useState<{
+    paymentUrl: string;
+    reason?: string;
+  } | null>(null);
   const [taxRateBps, setTaxRateBps] = useState(0);
   // #148 — names of cart lines auto-removed when staff switch fulfillment
   // to a path the item isn't eligible for. Shown as a one-line notice.
@@ -355,7 +358,7 @@ export function NewOrderPage() {
       message?: string;
       payment_method?: 'cash' | 'card';
       payment_url?: string;
-      sms_outcome?: { delivered: boolean } | null;
+      sms_outcome?: { delivered: boolean; reason?: string } | null;
     };
     if (result.status !== 'ok') {
       setSubmitError(result.message ?? 'Order creation failed.');
@@ -371,7 +374,7 @@ export function NewOrderPage() {
       result.sms_outcome?.delivered === false &&
       result.payment_url
     ) {
-      setSmsWarning({ paymentUrl: result.payment_url });
+      setSmsWarning({ paymentUrl: result.payment_url, reason: result.sms_outcome.reason });
       return;
     }
 
@@ -741,6 +744,7 @@ export function NewOrderPage() {
             {smsWarning && (
               <div className="rounded-lg border border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-3 text-sm text-amber-800 dark:text-amber-200 space-y-2">
                 <p className="font-medium">Order created — but the payment text didn't send.</p>
+                {smsWarning.reason && <p>{smsWarning.reason}</p>}
                 <p>
                   The order is saved and waiting for payment. Send the customer this link, or open
                   the order and tap <span className="font-medium">Resend payment link</span>:

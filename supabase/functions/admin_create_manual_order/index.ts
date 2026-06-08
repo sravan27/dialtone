@@ -43,7 +43,7 @@ import {
   serverError,
 } from '../_shared/http.ts';
 import { serviceClient } from '../_shared/supabase.ts';
-import { dispatchSms } from '../_shared/sms.ts';
+import { describeSmsFailure, dispatchSms } from '../_shared/sms.ts';
 import {
   validateTargetServeTime,
   type OperatingHoursRow,
@@ -352,7 +352,7 @@ Deno.serve(async (req) => {
     // `delivered: false` is the signal the frontend gates on.
     let sms_outcome:
       | { delivered: true; mode: 'live' | 'mock' }
-      | { delivered: false }
+      | { delivered: false; code: string | null; reason: string }
       | null = null;
     try {
       const smsBody = paymentLinkSms({
@@ -368,8 +368,12 @@ Deno.serve(async (req) => {
       });
       sms_outcome = { delivered: true, mode: outcome.mode };
     } catch (e) {
+      // Order creation already succeeded (graceful degradation, #362) —
+      // surface *why* the text didn't send so the operator can fix the
+      // number / retry rather than guessing (#425).
       console.error('[admin_create_manual_order_sms_failed]', e);
-      sms_outcome = { delivered: false };
+      const { code, reason } = describeSmsFailure(e);
+      sms_outcome = { delivered: false, code, reason };
     }
 
     return jsonResponse({

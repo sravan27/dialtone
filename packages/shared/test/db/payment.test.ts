@@ -1575,6 +1575,36 @@ describe('admin_resend_payment_link', () => {
     expect(json.retry_after_seconds).toBeGreaterThan(0);
     expect(json.retry_after_seconds).toBeLessThanOrEqual(60);
   });
+
+  it('does NOT rate-limit a resend when the only recent send failed (#425)', async () => {
+    const orderId = await createPendingOrder('4005');
+    await clearInitialSms(orderId);
+
+    // Simulate the failed first send: dispatchSms writes the row *before*
+    // the provider call and marks it 'failed' on rejection. A failed send
+    // delivered nothing, so it must not lock out the resend.
+    await serviceClient.from('sms_messages').insert({
+      restaurant_id: SUIS_SUSHI_ID,
+      order_id: orderId,
+      direction: 'outbound',
+      purpose: 'payment_link',
+      to_number: '+15555550000',
+      from_number: '',
+      body: 'failed attempt',
+      twilio_status: 'failed',
+      error_message: 'Telnyx /v2/messages failed 400: 40021 not a mobile',
+    });
+
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'admin_resend_payment_link',
+      { order_id: orderId },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+  });
 });
 
 // ---------------------------------------------------------------------------

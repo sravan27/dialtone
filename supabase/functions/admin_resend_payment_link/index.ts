@@ -31,7 +31,7 @@ import {
   serverError,
 } from '../_shared/http.ts';
 import { serviceClient } from '../_shared/supabase.ts';
-import { dispatchSms } from '../_shared/sms.ts';
+import { describeSmsFailure, dispatchSms } from '../_shared/sms.ts';
 
 const RequestSchema = z.object({
   order_id: z.string().min(1),
@@ -119,6 +119,12 @@ Deno.serve(async (req) => {
       .eq('order_id', order_id)
       .eq('purpose', 'payment_link')
       .eq('direction', 'outbound')
+      // A failed send delivered nothing, so it must NOT block a retry —
+      // otherwise the resend that exists to recover from a failed send is
+      // locked out for 60s by that very failure (#425). `null` status is a
+      // still-in-flight/just-succeeded row, which we keep counting to avoid
+      // a duplicate delivery.
+      .or('twilio_status.is.null,twilio_status.neq.failed')
       .gte('created_at', cutoff)
       .order('created_at', { ascending: false })
       .limit(1)
@@ -148,16 +154,31 @@ Deno.serve(async (req) => {
     const publicBaseUrl = customerBaseUrlForSlug(restaurant?.slug);
     const paymentUrl = `${publicBaseUrl}/p/${order.payment_short_code}`;
 
-    const outcome = await dispatchSms(service, {
-      restaurant_id: order.restaurant_id,
-      to: order.customer_phone,
-      body: paymentLinkSms({
-        restaurant_name: restaurantName,
-        payment_url: paymentUrl,
-      }),
-      purpose: 'payment_link',
-      order_id,
-    });
+    let outcome;
+    try {
+      outcome = await dispatchSms(service, {
+        restaurant_id: order.restaurant_id,
+        to: order.customer_phone,
+        body: paymentLinkSms({
+          restaurant_name: restaurantName,
+          payment_url: paymentUrl,
+        }),
+        purpose: 'payment_link',
+        order_id,
+      });
+    } catch (e) {
+      // Only a client-correctable failure (Telnyx 4xx — bad number /
+      // carrier reject) gets a 422 with an actionable reason instead of an
+      // opaque 500 (#425). Transient/server-side faults (Telnyx 5xx,
+      // network, the no-DID guard) are rethrown so they keep flowing
+      // through serverError → 5xx → Sentry for operational visibility
+      // (#426 review). The failed sms_messages row is already persisted by
+      // dispatchSms in either case.
+      console.error('[admin_resend_payment_link_sms_failed]', e);
+      const { code, reason, clientCorrectable } = describeSmsFailure(e);
+      if (!clientCorrectable) throw e;
+      return jsonResponse({ status: 'sms_failed', code, message: reason }, 422);
+    }
 
     return jsonResponse({
       status: 'ok',
