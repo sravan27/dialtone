@@ -872,6 +872,7 @@ describe('admin_create_manual_reservation', () => {
       reservation_id: string;
       requested_for_display: string;
       sms_dispatched: boolean;
+      sms_outcome: { delivered: boolean; mode?: 'live' | 'mock' } | null;
     }>(
       'admin_create_manual_reservation',
       {
@@ -889,6 +890,9 @@ describe('admin_create_manual_reservation', () => {
     expect(json.status).toBe('ok');
     expect(json.reservation_id).toMatch(/^[0-9a-f-]{36}$/);
     expect(json.sms_dispatched).toBe(true);
+    // #388: the confirmation-text dispatch outcome is now reported.
+    expect(json.sms_outcome?.delivered).toBe(true);
+    expect(json.sms_outcome?.mode).toBe('mock');
 
     const { data: row } = await serviceClient
       .from('reservations')

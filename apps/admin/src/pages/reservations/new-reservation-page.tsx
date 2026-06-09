@@ -35,6 +35,9 @@ export function NewReservationPage() {
   const { restaurant, location } = useAuth();
   const navigate = useNavigate();
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // #388: booking succeeded but the confirmation text didn't send — hold on
+  // the page and warn rather than navigating away as if the guest was texted.
+  const [smsWarning, setSmsWarning] = useState<string | null>(null);
   // #348 — distinct seating preference tags pulled from the location's
   // active dining_tables.tags. Populates the dropdown so staff can only
   // pick values that actually match some table, avoiding the case-
@@ -192,9 +195,18 @@ export function NewReservationPage() {
         error?: string;
         message?: string;
         reservation_id?: string;
+        sms_outcome?: { delivered: boolean; reason?: string } | null;
       };
 
       if (res.ok && json.status === 'ok') {
+        // Booking committed. If the confirmation text failed, keep the
+        // operator here with a warning instead of silently navigating away.
+        if (json.sms_outcome && json.sms_outcome.delivered === false) {
+          setSmsWarning(
+            json.sms_outcome.reason ?? 'The confirmation text could not be sent.',
+          );
+          return;
+        }
         navigate('/reservations', { replace: true });
         return;
       }
@@ -346,6 +358,24 @@ export function NewReservationPage() {
             </div>
           )}
 
+          {smsWarning && (
+            <div
+              role="alert"
+              className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+            >
+              <p className="font-medium">Reservation booked — but the confirmation text didn't send.</p>
+              <p>{smsWarning}</p>
+              <p>The reservation is saved. Let the guest know directly, or check the number.</p>
+              <button
+                type="button"
+                onClick={() => navigate('/reservations', { replace: true })}
+                className="font-medium text-amber-900 underline dark:text-amber-100"
+              >
+                Go to reservations →
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center justify-end gap-3 pt-2">
             <Button
               type="button"
@@ -355,7 +385,10 @@ export function NewReservationPage() {
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={isSubmitting || Boolean(hoursWarning)}>
+            <Button
+              type="submit"
+              disabled={isSubmitting || Boolean(hoursWarning) || Boolean(smsWarning)}
+            >
               {isSubmitting ? 'Booking…' : 'Book reservation'}
             </Button>
           </div>

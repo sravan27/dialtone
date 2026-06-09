@@ -35,7 +35,7 @@ import {
   readJson,
   serverError,
 } from '../_shared/http.ts';
-import { dispatchSms } from '../_shared/sms.ts';
+import { describeSmsFailure, dispatchSms } from '../_shared/sms.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 
 // Loose E.164 check — leading "+", 8-15 digits. Permissive on purpose;
@@ -199,9 +199,17 @@ Deno.serve(async (req) => {
     // Confirmation SMS — best-effort (failure does not roll back the
     // booking). Skipped when caller set skip_sms=true (walk-in already
     // confirmed in person, historical entry, etc.).
+    // The booking is already committed (non-fatal SMS). Report the dispatch
+    // outcome so the admin can see the confirmation text failed and resend
+    // rather than assuming the guest was notified (#388). `null` = no text
+    // was attempted (skip_sms).
+    let sms_outcome:
+      | { delivered: true; mode: 'live' | 'mock' }
+      | { delivered: false; code: string | null; reason: string }
+      | null = null;
     if (!body.skip_sms) {
       try {
-        await dispatchSms(service, {
+        const outcome = await dispatchSms(service, {
           restaurant_id: body.restaurant_id,
           to: body.customer_phone,
           body: reservationConfirmationSms({
@@ -211,11 +219,14 @@ Deno.serve(async (req) => {
           }),
           purpose: 'reservation_confirmation',
         });
+        sms_outcome = { delivered: true, mode: outcome.mode };
       } catch (smsErr) {
         console.error(
           '[admin_create_manual_reservation] confirmation SMS failed (booking still created)',
           smsErr,
         );
+        const { code, reason } = describeSmsFailure(smsErr);
+        sms_outcome = { delivered: false, code, reason };
       }
     }
 
@@ -224,6 +235,7 @@ Deno.serve(async (req) => {
       reservation_id: reservationId,
       requested_for_display,
       sms_dispatched: !body.skip_sms,
+      sms_outcome,
     });
   } catch (e) {
     return serverError('admin_create_manual_reservation_failed', e);
