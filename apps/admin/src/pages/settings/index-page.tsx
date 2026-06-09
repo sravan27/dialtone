@@ -54,7 +54,12 @@ const TONE_OPTIONS: ReadonlyArray<{ value: ToneName; label: string; helper: stri
   },
 ];
 
-const SUB_PAGE_CARDS: ReadonlyArray<{ to: string; title: string; description: string }> = [
+const SUB_PAGE_CARDS: ReadonlyArray<{
+  to: string;
+  title: string;
+  description: string;
+  ownerOnly?: boolean;
+}> = [
   {
     to: '/settings/operations',
     title: 'Operations',
@@ -103,10 +108,17 @@ const SUB_PAGE_CARDS: ReadonlyArray<{ to: string; title: string; description: st
     description:
       'Who can sign in to the admin and kitchen apps. Owners invite staff and set roles.',
   },
+  {
+    to: '/settings/demo',
+    title: 'Demo controls',
+    description:
+      'Hide existing orders from the orders list and kitchen board so a demo starts clean. Non-destructive — nothing is deleted.',
+    ownerOnly: true,
+  },
 ];
 
 export function SettingsIndexPage() {
-  const { restaurant } = useAuth();
+  const { restaurant, staffRole } = useAuth();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -707,7 +719,7 @@ export function SettingsIndexPage() {
           More settings
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {SUB_PAGE_CARDS.map((card) => (
+          {SUB_PAGE_CARDS.filter((card) => !card.ownerOnly || staffRole === 'owner').map((card) => (
             <NavLink
               key={card.to}
               to={card.to}

@@ -4,6 +4,7 @@ import {
   canManageHours,
   canCreateOrders,
   canCancelOrder,
+  isOwner,
 } from '../src/lib/role';
 import type { StaffRole } from '../src/lib/role';
 
@@ -33,4 +34,10 @@ describe('canCancelOrder', () => {
   it('returns true for owner', () => expect(canCancelOrder('owner')).toBe(true));
   it('returns true for manager', () => expect(canCancelOrder('manager')).toBe(true));
   it('returns false for staff', () => expect(canCancelOrder('staff')).toBe(false));
+});
+
+describe('isOwner', () => {
+  it('returns true only for owner', () => expect(isOwner('owner')).toBe(true));
+  it('returns false for manager', () => expect(isOwner('manager')).toBe(false));
+  it('returns false for staff', () => expect(isOwner('staff')).toBe(false));
 });

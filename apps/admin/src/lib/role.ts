@@ -50,3 +50,13 @@ export function canCreateReservations(role: StaffRole): boolean {
 export function canCancelOrder(role: StaffRole): boolean {
   return role === 'owner' || role === 'manager';
 }
+
+/**
+ * Returns true if the role may edit owner-only restaurant settings that
+ * write directly to the `restaurants` row (owner-only RLS), e.g. the Demo
+ * controls card (#428). Managers are intentionally excluded — the
+ * restaurants UPDATE policy would 403 them.
+ */
+export function isOwner(role: StaffRole): boolean {
+  return role === 'owner';
+}

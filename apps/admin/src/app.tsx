@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/auth-context';
 import { ThemeProvider } from './lib/theme-context';
-import { canManageMenu } from './lib/role';
+import { canManageMenu, isOwner } from './lib/role';
 import { AppLayout } from './components/layout/app-layout';
 import { Spinner } from './components/ui/spinner';
 import { SignInPage } from './pages/sign-in';
@@ -21,6 +21,7 @@ import { TablesPage } from './pages/settings/tables-page';
 import { ReservationRulesPage } from './pages/settings/reservation-rules-page';
 import { KnowledgePage } from './pages/settings/knowledge-page';
 import { AlcoholSettingsPage } from './pages/settings/alcohol-page';
+import { DemoSettingsPage } from './pages/settings/demo-page';
 import { ReservationsPage } from './pages/reservations/reservations-page';
 import { NewReservationPage } from './pages/reservations/new-reservation-page';
 import { CallsPage } from './pages/calls/calls-page';
@@ -71,6 +72,12 @@ function RootRedirect() {
 function ManagerRoute({ children }: { children: React.ReactNode }) {
   const { staffRole } = useAuth();
   if (!staffRole || !canManageMenu(staffRole)) return <Navigate to="/orders" replace />;
+  return <>{children}</>;
+}
+
+function OwnerRoute({ children }: { children: React.ReactNode }) {
+  const { staffRole } = useAuth();
+  if (!staffRole || !isOwner(staffRole)) return <Navigate to="/orders" replace />;
   return <>{children}</>;
 }
 
@@ -211,6 +218,14 @@ function AppRoutes() {
             <ManagerRoute>
               <AlcoholSettingsPage />
             </ManagerRoute>
+          }
+        />
+        <Route
+          path="/settings/demo"
+          element={
+            <OwnerRoute>
+              <DemoSettingsPage />
+            </OwnerRoute>
           }
         />
         <Route path="*" element={<Navigate to="/orders" replace />} />

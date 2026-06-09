@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { Database } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
+import { isVisibleUnderCutoff } from '../../lib/demo-cutoff';
 import { canCancelOrder } from '../../lib/role';
 import { formatCents, formatPhoneE164 } from '../../lib/format';
 import { Button } from '../../components/ui/button';
@@ -156,6 +157,8 @@ export function OrdersPage() {
   const { restaurant, staffRole } = useAuth();
   const tz = restaurant?.timezone ?? null;
   const restaurantId = restaurant?.id ?? null;
+  // Demo hygiene (#428): hide orders created before this cutoff.
+  const cutoff = restaurant?.demo_orders_hidden_before ?? null;
 
   // Kept as state (not memo) so a tablet left open past midnight rolls over
   // to the new restaurant-local day without a manual refresh.
@@ -198,10 +201,12 @@ export function OrdersPage() {
       .lt('created_at', windowEnd)
       .order('order_number', { ascending: false });
 
-    const rows = (data ?? []).filter((o) => isSameRestaurantDay(o.created_at, tz, today));
+    const rows = (data ?? []).filter(
+      (o) => isSameRestaurantDay(o.created_at, tz, today) && isVisibleUnderCutoff(o.created_at, cutoff),
+    );
     setOrders(rows);
     setLoading(false);
-  }, [restaurantId, tz, today]);
+  }, [restaurantId, tz, today, cutoff]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -228,6 +233,7 @@ export function OrdersPage() {
 
           const incoming = payload.new as Order;
           if (!isSameRestaurantDay(incoming.created_at, tz, today)) return;
+          if (!isVisibleUnderCutoff(incoming.created_at, cutoff)) return;
 
           setOrders((curr) => {
             const idx = curr.findIndex((o) => o.id === incoming.id);
@@ -242,7 +248,7 @@ export function OrdersPage() {
       .subscribe();
 
     return () => { void supabase.removeChannel(channel); };
-  }, [restaurantId, tz, today]);
+  }, [restaurantId, tz, today, cutoff]);
 
   const refreshCarrierDelivery = useCallback(async (orderId: string) => {
     const { data } = await supabase

@@ -23,6 +23,7 @@ import {
 } from './lib/board';
 import { useElapsedTimer } from './hooks/useElapsedTimer';
 import { supabase } from './lib/supabase';
+import { isVisibleUnderCutoff } from './lib/demo-cutoff';
 import { useTheme } from './lib/theme-context';
 import {
   ALERT_SOUNDS,
@@ -139,6 +140,8 @@ export function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [restaurantId, setRestaurantId] = useState<string | null>(null);
   const [restaurantBranding, setRestaurantBranding] = useState<RestaurantBranding | null>(null);
+  // Demo hygiene (#428): hide orders created before this cutoff.
+  const [demoCutoff, setDemoCutoff] = useState<string | null>(null);
   const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
   const [user, setUser] = useState<KitchenUser | null>(null);
 
@@ -146,6 +149,7 @@ export function App() {
     setAccessError(null);
     setRestaurantId(null);
     setRestaurantBranding(null);
+    setDemoCutoff(null);
     setStaffRole(null);
     setUser(null);
     Sentry.setTag('restaurant_id', undefined);
@@ -186,7 +190,9 @@ export function App() {
 
     const { data: restaurantRow, error: restaurantError } = await supabase
       .from('restaurants')
-      .select('name, display_name, logo_url, primary_color, secondary_color, font, tagline')
+      .select(
+        'name, display_name, logo_url, primary_color, secondary_color, font, tagline, demo_orders_hidden_before',
+      )
       .eq('id', staffRow.restaurant_id)
       .maybeSingle();
 
@@ -197,6 +203,7 @@ export function App() {
     }
 
     setRestaurantBranding(restaurantRow ?? FALLBACK_BRANDING);
+    setDemoCutoff(restaurantRow?.demo_orders_hidden_before ?? null);
   }, []);
 
   useEffect(() => {
@@ -263,6 +270,7 @@ export function App() {
     <KitchenBoard
       restaurantId={restaurantId}
       branding={restaurantBranding ?? FALLBACK_BRANDING}
+      demoCutoff={demoCutoff}
       onSignOut={signOut}
     />
   );
@@ -272,10 +280,12 @@ function KitchenBoard({
   onSignOut,
   restaurantId,
   branding,
+  demoCutoff,
 }: {
   onSignOut: () => Promise<void>;
   restaurantId: string;
   branding: RestaurantBranding;
+  demoCutoff: string | null;
 }) {
   const [boardError, setBoardError] = useState<string | null>(null);
   const { theme, toggle: toggleTheme } = useTheme();
@@ -415,12 +425,14 @@ function KitchenBoard({
     setLoading(true);
     setBoardError(null);
 
-    const { data, error } = await supabase
+    let query = supabase
       .from('orders')
       .select('*')
       .eq('restaurant_id', restaurantId)
-      .in('status', [...VISIBLE_KITCHEN_STATUSES])
-      .order('created_at', { ascending: true });
+      .in('status', [...VISIBLE_KITCHEN_STATUSES]);
+    // Demo hygiene (#428): hide orders created before the cutoff.
+    if (demoCutoff) query = query.gte('created_at', demoCutoff);
+    const { data, error } = await query.order('created_at', { ascending: true });
 
     if (error) {
       console.error('Failed to load kitchen board', error);
@@ -435,7 +447,7 @@ function KitchenBoard({
     setOrders(nextOrders);
     await fetchItemsForOrders(nextOrders.map((order) => order.id));
     setLoading(false);
-  }, [fetchItemsForOrders, restaurantId]);
+  }, [fetchItemsForOrders, restaurantId, demoCutoff]);
 
   useEffect(() => {
     void loadBoard();
@@ -565,6 +577,15 @@ function KitchenBoard({
           }
 
           const incomingOrder = payload.new as Order;
+
+          // Demo hygiene (#428): an order created before the cutoff stays
+          // hidden — and if it's somehow on the board (e.g. cutoff was just
+          // set), drop it on the next update rather than re-adding it.
+          if (!isVisibleUnderCutoff(incomingOrder.created_at, demoCutoff)) {
+            setOrders((current) => current.filter((order) => order.id !== incomingOrder.id));
+            return;
+          }
+
           const previousOrder = ordersRef.current.find((order) => order.id === incomingOrder.id);
 
           if (shouldAlertForKitchenOrder(previousOrder, incomingOrder)) {
@@ -602,7 +623,7 @@ function KitchenBoard({
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [fetchItemsForOrder, loadBoard, queueNewOrderAlert, restaurantId]);
+  }, [fetchItemsForOrder, loadBoard, queueNewOrderAlert, restaurantId, demoCutoff]);
 
   const { groupedOrders, scheduledOrders } = useMemo(() => {
     const nextGroups: Record<KitchenColumnKey, Order[]> = {

@@ -1379,6 +1379,7 @@ export type Database = {
           callback_sla_minutes: number
           carrier_markup_bps: number
           created_at: string
+          demo_orders_hidden_before: string | null
           display_name: string | null
           font: string | null
           id: string
@@ -1409,6 +1410,7 @@ export type Database = {
           callback_sla_minutes?: number
           carrier_markup_bps?: number
           created_at?: string
+          demo_orders_hidden_before?: string | null
           display_name?: string | null
           font?: string | null
           id?: string
@@ -1439,6 +1441,7 @@ export type Database = {
           callback_sla_minutes?: number
           carrier_markup_bps?: number
           created_at?: string
+          demo_orders_hidden_before?: string | null
           display_name?: string | null
           font?: string | null
           id?: string
