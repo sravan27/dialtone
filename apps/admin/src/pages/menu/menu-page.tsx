@@ -5,6 +5,7 @@ import { type Database, voice } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
 import { formatCents } from '../../lib/format';
+import { parseUsdInputToCents } from '../../lib/money-input';
 import { formatServingHoursWindow } from '../../lib/serving-hours';
 import {
   CategorySchema,
@@ -177,11 +178,14 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           name: editing.name,
           description: editing.description ?? '',
           spoken_name: editing.spoken_name ?? '',
-          base_price_cents: editing.base_price_cents,
+          base_price_cents: editing.base_price_cents / 100,
           sort_order: editing.sort_order,
           is_available: editing.is_available,
           is_alcohol: editing.is_alcohol,
-          special_price_cents: editing.special_price_cents ?? null,
+          special_price_cents:
+            editing.special_price_cents == null
+              ? null
+              : editing.special_price_cents / 100,
           dine_in_eligible: editing.dine_in_eligible,
           pickup_eligible: editing.pickup_eligible,
           delivery_eligible: editing.delivery_eligible,
@@ -258,18 +262,35 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           <FieldError message={errors.spoken_name?.message} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="item-price">Price (cents)</Label>
-          <Input id="item-price" type="number" min={0} {...register('base_price_cents', { valueAsNumber: true })} />
+          <Label htmlFor="item-price">Price (USD)</Label>
+          <Input
+            id="item-price"
+            type="text"
+            inputMode="decimal"
+            placeholder="e.g. 19.95"
+            {...register('base_price_cents', {
+              setValueAs: (v) => {
+                const cents = parseUsdInputToCents(String(v), { allowNegative: false });
+                return cents == null ? Number.NaN : cents;
+              },
+            })}
+          />
           <FieldError message={errors.base_price_cents?.message} />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="item-special">Special price (cents) <span className="text-xs font-normal text-stone-500 dark:text-gray-500">(optional)</span></Label>
+          <Label htmlFor="item-special">Special price (USD) <span className="text-xs font-normal text-stone-500 dark:text-gray-500">(optional)</span></Label>
           <Input
             id="item-special"
-            type="number"
-            min={1}
+            type="text"
+            inputMode="decimal"
             placeholder="Leave blank for no special"
-            {...register('special_price_cents', { setValueAs: (v) => (v === '' || v === null ? null : Number(v)) })}
+            {...register('special_price_cents', {
+              setValueAs: (v) => {
+                if (v === '' || v === null || v === undefined) return null;
+                const cents = parseUsdInputToCents(String(v), { allowNegative: false });
+                return cents == null ? Number.NaN : cents;
+              },
+            })}
           />
           <p className="text-xs text-stone-500">
             When set, the agent quotes this discounted price and announces the item in
@@ -429,7 +450,7 @@ function ModOptionModal({ restaurantId, groupId, editing, onClose, onSaved }: Mo
     defaultValues: editing
       ? {
           name: editing.name,
-          price_delta_cents: editing.price_delta_cents,
+          price_delta_cents: editing.price_delta_cents / 100,
           is_default: editing.is_default,
           sort_order: editing.sort_order,
         }
@@ -466,8 +487,18 @@ function ModOptionModal({ restaurantId, groupId, editing, onClose, onSaved }: Mo
           <FieldError message={errors.name?.message} />
         </div>
         <div className="space-y-1.5">
-          <Label>Price delta (cents)</Label>
-          <Input type="number" {...register('price_delta_cents', { valueAsNumber: true })} />
+          <Label>Price delta (USD)</Label>
+          <Input
+            type="text"
+            inputMode="decimal"
+            placeholder="e.g. -1.00 or 0.50"
+            {...register('price_delta_cents', {
+              setValueAs: (v) => {
+                const cents = parseUsdInputToCents(String(v), { allowNegative: true });
+                return cents == null ? Number.NaN : cents;
+              },
+            })}
+          />
           <FieldError message={errors.price_delta_cents?.message} />
         </div>
         <label className="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">

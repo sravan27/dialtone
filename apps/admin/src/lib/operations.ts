@@ -5,22 +5,20 @@
  * form that round-trips cents <-> dollars and bps <-> percent.
  */
 
+import { formatCentsForInput, parseUsdInputToCents } from './money-input';
+
 export const MAX_TAX_BPS = 1500; // 15%
 export const MIN_DELIVERY_RADIUS = 1;
 export const MAX_DELIVERY_RADIUS = 25;
 
 /** Parse a dollar string to integer cents, or null if not a valid >= 0 amount. */
 export function dollarsToCents(input: string): number | null {
-  const trimmed = input.trim();
-  if (trimmed === '') return null;
-  const value = Number(trimmed);
-  if (!Number.isFinite(value) || value < 0) return null;
-  return Math.round(value * 100);
+  return parseUsdInputToCents(input, { allowNegative: false });
 }
 
 /** Format integer cents as a fixed 2-decimal dollar string (no $ sign). */
 export function centsToDollars(cents: number): string {
-  return (cents / 100).toFixed(2);
+  return formatCentsForInput(cents);
 }
 
 /**

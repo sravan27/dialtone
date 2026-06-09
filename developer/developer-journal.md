@@ -4,6 +4,32 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 9, 2026 — Issue #414 implemented: dollar-entry money inputs in admin menu forms
+
+Implemented the input-UX polish from #414 without changing storage semantics: prices still persist as integer cents end-to-end.
+
+**What changed:**
+
+- Added shared USD input helpers in `apps/admin/src/lib/money-input.ts`:
+  - `parseUsdInputToCents(input, { allowNegative })` accepts dollar-style text (`19.95`, `$1,234.56`, signed deltas when enabled) and returns integer cents via `Math.round`.
+  - `formatCentsForInput(cents)` renders fixed 2-decimal input text.
+- Reused the helper in operations conversion code (`apps/admin/src/lib/operations.ts`) so money parsing behavior is centralized.
+- Updated menu item + modifier option validation in `apps/admin/src/lib/schemas.ts`:
+  - Price fields now preprocess both strings and numbers into cents before numeric validation.
+  - Added operator-facing invalid-input copy (`Enter a valid dollar amount...`, signed variant for deltas).
+  - Back-compat retained for integer-cent numeric values.
+- Updated money inputs in `apps/admin/src/pages/menu/menu-page.tsx`:
+  - `Price`, `Special price`, and `Price delta` fields now use USD entry labels/placeholders.
+  - Form boundary converts input text to integer cents before submit; payload to Supabase is unchanged.
+  - Edit-mode defaults now show dollar values (e.g. 19.95) instead of raw cents (1995).
+- Added focused tests in `apps/admin/test/money-input.test.ts` for parsing, round-trip behavior, rounding edges, negative deltas, and invalid inputs.
+
+**Why:**
+
+- Operators were entering raw cents (error-prone and unnatural). This keeps the load-bearing cents model while making data entry match how humans think in dollars.
+
+---
+
 ## June 7, 2026 — Tool-wait filler spam: ban the behavior, not the phrases
 
 A live "Al's Place" order call read back as robotic — the agent prefaced nearly every tool call with a throwaway line: "This will just take a sec.", "Just a sec.", "Give me a moment.", "1 moment.", "Give me a moment." over and over across `get_menu` / `add_item` / `get_cart_state` / `finalize_order` / `send_payment_link`. Owner feedback: a 2-second silence would sound more natural than the repetition.
