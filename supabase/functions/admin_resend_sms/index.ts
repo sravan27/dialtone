@@ -39,7 +39,7 @@ import {
   serverError,
 } from '../_shared/http.ts';
 import { serviceClient } from '../_shared/supabase.ts';
-import { dispatchSms } from '../_shared/sms.ts';
+import { describeSmsFailure, dispatchSms } from '../_shared/sms.ts';
 
 type SmsPurpose = Database['public']['Enums']['sms_purpose'];
 type OrderStatus = Database['public']['Enums']['order_status'];
@@ -234,13 +234,25 @@ Deno.serve(async (req) => {
       );
     }
 
-    const outcome = await dispatchSms(service, {
-      restaurant_id: order.restaurant_id,
-      to: order.customer_phone,
-      body: template.body,
-      purpose: template.purpose,
-      order_id,
-    });
+    let outcome;
+    try {
+      outcome = await dispatchSms(service, {
+        restaurant_id: order.restaurant_id,
+        to: order.customer_phone,
+        body: template.body,
+        purpose: template.purpose,
+        order_id,
+      });
+    } catch (e) {
+      // A client-correctable failure (bad/non-mobile number) returns 422
+      // with an actionable reason instead of an opaque 500; transient /
+      // provider-outage faults rethrow to serverError → 5xx → Sentry
+      // (same classification as admin_resend_payment_link, #425).
+      console.error('[admin_resend_sms_failed_dispatch]', e);
+      const { code, reason, clientCorrectable } = describeSmsFailure(e);
+      if (!clientCorrectable) throw e;
+      return jsonResponse({ status: 'sms_failed', code, message: reason }, 422);
+    }
 
     return jsonResponse({
       status: 'ok',

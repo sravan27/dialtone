@@ -39,7 +39,7 @@ import {
   serverError,
 } from '../_shared/http.ts';
 import { serviceClient } from '../_shared/supabase.ts';
-import { dispatchSms } from '../_shared/sms.ts';
+import { describeSmsFailure, dispatchSms } from '../_shared/sms.ts';
 
 type OrderStatus = Database['public']['Enums']['order_status'];
 type SmsPurpose = Database['public']['Enums']['sms_purpose'];
@@ -147,6 +147,14 @@ Deno.serve(async (req) => {
     // customer. Default true, so existing restaurants are unaffected.
     // Do NOT remove this gate "to simplify" — it's an intentional setting.
     const statusSmsEnabled = r?.sms_status_updates ?? true;
+    // The status flip is already persisted (non-fatal SMS). We still report
+    // the dispatch outcome so the kitchen board can show "text didn't send"
+    // and offer a resend, rather than silently losing the notification
+    // (#387/#389). `null` = no text was expected (no phone, or opt-out).
+    let sms_outcome:
+      | { delivered: true; mode: 'live' | 'mock' }
+      | { delivered: false; code: string | null; reason: string }
+      | null = null;
     try {
       if (order.customer_phone && statusSmsEnabled) {
         let body_text: string;
@@ -157,19 +165,27 @@ Deno.serve(async (req) => {
         } else {
           body_text = orderCompletedSms({ restaurant_name: restaurantName });
         }
-        await dispatchSms(service, {
+        const outcome = await dispatchSms(service, {
           restaurant_id: order.restaurant_id,
           to: order.customer_phone,
           body: body_text,
           purpose: transition.smsPurpose,
           order_id: order.id,
         });
+        sms_outcome = { delivered: true, mode: outcome.mode };
       }
     } catch (smsErr) {
       console.error('[kitchen_advance_order] SMS dispatch failed (non-fatal)', smsErr);
+      const { code, reason } = describeSmsFailure(smsErr);
+      sms_outcome = { delivered: false, code, reason };
     }
 
-    return jsonResponse({ status: 'ok', order_id: updated.id, new_status: updated.status });
+    return jsonResponse({
+      status: 'ok',
+      order_id: updated.id,
+      new_status: updated.status,
+      sms_outcome,
+    });
   } catch (e) {
     return serverError('kitchen_advance_order_failed', e);
   }

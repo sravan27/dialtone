@@ -1043,7 +1043,11 @@ describe('kitchen_advance_order', () => {
     const orderId = await createPaidOrder('+14155550031');
     const accessToken = await accessTokenFor('staff@suissushi.test');
 
-    const { status, json } = await callFn<{ status: string; new_status: string }>(
+    const { status, json } = await callFn<{
+      status: string;
+      new_status: string;
+      sms_outcome: { delivered: boolean; mode?: 'live' | 'mock' } | null;
+    }>(
       'kitchen_advance_order',
       { order_id: orderId, current_status: 'paid' },
       `Bearer ${accessToken}`,
@@ -1051,6 +1055,9 @@ describe('kitchen_advance_order', () => {
     expect(status).toBe(200);
     expect(json.status).toBe('ok');
     expect(json.new_status).toBe('preparing');
+    // #389: the dispatch outcome is now reported (mock mode → delivered).
+    expect(json.sms_outcome?.delivered).toBe(true);
+    expect(json.sms_outcome?.mode).toBe('mock');
 
     const { data: order } = await serviceClient
       .from('orders')

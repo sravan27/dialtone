@@ -288,6 +288,13 @@ function KitchenBoard({
   demoCutoff: string | null;
 }) {
   const [boardError, setBoardError] = useState<string | null>(null);
+  // Customer status-text dispatch failures (#387/#389). The status flip
+  // still succeeded; these are durable, visible notices with a Resend so a
+  // text missed during a Telnyx outage isn't silently lost. Keyed by order.
+  const [smsFailures, setSmsFailures] = useState<
+    Array<{ orderId: string; orderNumber: number; reason: string }>
+  >([]);
+  const [resendingIds, setResendingIds] = useState<string[]>([]);
   const { theme, toggle: toggleTheme } = useTheme();
   const [clock, setClock] = useState('');
   const [connectionState, setConnectionState] = useState<KitchenConnectionState>('connecting');
@@ -688,6 +695,20 @@ function KitchenBoard({
           response.status === 409
             ? 'Another device already updated this order. The board will refresh automatically.'
             : 'Could not update the order state. The board has been rolled back.';
+      } else {
+        // Status flip succeeded — but the customer text may have failed
+        // (non-fatal on the server). Surface it so the kitchen can resend
+        // rather than silently dropping the notification (#387/#389).
+        const body = (await response.json().catch(() => ({}))) as {
+          sms_outcome?: { delivered: boolean; reason?: string } | null;
+        };
+        if (body.sms_outcome && body.sms_outcome.delivered === false) {
+          const reason = body.sms_outcome.reason ?? 'The text could not be sent.';
+          setSmsFailures((current) => [
+            ...current.filter((f) => f.orderId !== order.id),
+            { orderId: order.id, orderNumber: order.order_number, reason },
+          ]);
+        }
       }
     } catch {
       advanceError = 'Could not update the order state. Check your connection.';
@@ -709,6 +730,50 @@ function KitchenBoard({
         return next;
       });
     }
+  }, []);
+
+  // Resend the customer status text for an order whose send failed
+  // (#387/#389). Reuses admin_resend_sms, which picks the right purpose
+  // from the order's current status. Clears the notice on success; a
+  // client-correctable failure (bad number → 422) updates the reason.
+  const resendStatusSms = useCallback(async (orderId: string) => {
+    setResendingIds((current) => [...current, orderId]);
+    try {
+      const { data: session } = await supabase.auth.getSession();
+      const accessToken = session.session?.access_token;
+      const response = await fetch(`${FUNCTIONS_URL}/admin_resend_sms`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: JSON.stringify({ order_id: orderId }),
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        status?: string;
+        message?: string;
+      };
+      if (response.ok && body.status === 'ok') {
+        setSmsFailures((current) => current.filter((f) => f.orderId !== orderId));
+      } else {
+        const reason = body.message ?? `Resend failed (${response.status}).`;
+        setSmsFailures((current) =>
+          current.map((f) => (f.orderId === orderId ? { ...f, reason } : f)),
+        );
+      }
+    } catch {
+      setSmsFailures((current) =>
+        current.map((f) =>
+          f.orderId === orderId ? { ...f, reason: 'Resend failed — check your connection.' } : f,
+        ),
+      );
+    } finally {
+      setResendingIds((current) => current.filter((id) => id !== orderId));
+    }
+  }, []);
+
+  const dismissSmsFailure = useCallback((orderId: string) => {
+    setSmsFailures((current) => current.filter((f) => f.orderId !== orderId));
   }, []);
 
   return (
@@ -830,6 +895,32 @@ function KitchenBoard({
             {boardError}
           </p>
         )}
+
+        {smsFailures.map((failure) => (
+          <div
+            key={failure.orderId}
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line bg-accent-amber/10 px-5 py-2 text-[12px] text-accent-amber"
+          >
+            <span className="font-mono tracking-wider">
+              Order #{failure.orderNumber} — customer text didn't send: {failure.reason}
+            </span>
+            <button
+              type="button"
+              onClick={() => void resendStatusSms(failure.orderId)}
+              disabled={resendingIds.includes(failure.orderId)}
+              className="rounded border border-accent-amber/50 px-2 py-0.5 font-medium uppercase tracking-wider hover:bg-accent-amber/20 disabled:opacity-50"
+            >
+              {resendingIds.includes(failure.orderId) ? 'Resending…' : 'Resend'}
+            </button>
+            <button
+              type="button"
+              onClick={() => dismissSmsFailure(failure.orderId)}
+              className="font-medium uppercase tracking-wider underline-offset-2 hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        ))}
       </header>
 
       {/* Scheduled orders strip — paid orders with target_serve_time
