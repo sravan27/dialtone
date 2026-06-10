@@ -581,6 +581,7 @@ export type Database = {
           sort_order: number
           special_price_cents: number | null
           spoken_name: string | null
+          station: Database["public"]["Enums"]["kds_station"]
           updated_at: string
         }
         Insert: {
@@ -601,6 +602,7 @@ export type Database = {
           sort_order?: number
           special_price_cents?: number | null
           spoken_name?: string | null
+          station?: Database["public"]["Enums"]["kds_station"]
           updated_at?: string
         }
         Update: {
@@ -621,6 +623,7 @@ export type Database = {
           sort_order?: number
           special_price_cents?: number | null
           spoken_name?: string | null
+          station?: Database["public"]["Enums"]["kds_station"]
           updated_at?: string
         }
         Relationships: [
@@ -887,6 +890,7 @@ export type Database = {
           quantity: number
           restaurant_id: string
           sort_order: number
+          station: Database["public"]["Enums"]["kds_station"]
           updated_at: string
         }
         Insert: {
@@ -902,6 +906,7 @@ export type Database = {
           quantity?: number
           restaurant_id: string
           sort_order?: number
+          station?: Database["public"]["Enums"]["kds_station"]
           updated_at?: string
         }
         Update: {
@@ -917,6 +922,7 @@ export type Database = {
           quantity?: number
           restaurant_id?: string
           sort_order?: number
+          station?: Database["public"]["Enums"]["kds_station"]
           updated_at?: string
         }
         Relationships: [
@@ -1837,6 +1843,7 @@ export type Database = {
     Enums: {
       carrier_provider: "doordash" | "uber_direct" | "self_delivery"
       fulfillment_type: "pickup" | "delivery" | "dine_in"
+      kds_station: "kitchen" | "beverage"
       knowledge_index_status: "pending" | "indexing" | "ready" | "error"
       knowledge_source_category:
         | "faq"
@@ -2008,6 +2015,7 @@ export const Constants = {
     Enums: {
       carrier_provider: ["doordash", "uber_direct", "self_delivery"],
       fulfillment_type: ["pickup", "delivery", "dine_in"],
+      kds_station: ["kitchen", "beverage"],
       knowledge_index_status: ["pending", "indexing", "ready", "error"],
       knowledge_source_category: [
         "faq",

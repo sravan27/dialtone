@@ -115,6 +115,7 @@ describe('MenuItemSchema', () => {
     sort_order: 0,
     is_available: true,
     is_alcohol: false,
+    station: 'kitchen',
     dine_in_eligible: true,
     pickup_eligible: true,
     delivery_eligible: true,
@@ -150,6 +151,31 @@ describe('MenuItemSchema', () => {
     const result = MenuItemSchema.safeParse({ ...validItem, name: 'Sapporo', is_alcohol: true });
     expect(result.success).toBe(true);
     if (result.success) expect(result.data.is_alcohol).toBe(true);
+  });
+
+  it('accepts station=beverage (#441)', () => {
+    const result = MenuItemSchema.safeParse({ ...validItem, name: 'Mojito', station: 'beverage' });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.station).toBe('beverage');
+  });
+
+  it('rejects an unknown station value', () => {
+    const result = MenuItemSchema.safeParse({ ...validItem, station: 'bar' });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects when station is missing (required field)', () => {
+    const result = MenuItemSchema.safeParse({
+      name: 'Salmon Roll',
+      base_price_cents: 1200,
+      sort_order: 0,
+      is_available: true,
+      is_alcohol: false,
+      dine_in_eligible: true,
+      pickup_eligible: true,
+      delivery_eligible: true,
+    });
+    expect(result.success).toBe(false);
   });
 
   it('rejects when is_alcohol is missing (required field)', () => {

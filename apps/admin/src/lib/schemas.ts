@@ -73,6 +73,10 @@ export const MenuItemSchema = z
     // column is the per-item designation. Default false; only flip on
     // for actual alcoholic items.
     is_alcohol: z.boolean(),
+    // #441 — beverage KDS routing. 'beverage' sends the item to the bar
+    // display; 'kitchen' (default) to the kitchen display. Independent of
+    // is_alcohol (covers non-alcoholic drinks too).
+    station: z.enum(['kitchen', 'beverage']),
     /**
      * #245 — daily-specials pricing override. Optional positive
      * integer cents. When set, must be strictly less than

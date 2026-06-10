@@ -182,6 +182,7 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           sort_order: editing.sort_order,
           is_available: editing.is_available,
           is_alcohol: editing.is_alcohol,
+          station: editing.station,
           special_price_cents:
             editing.special_price_cents == null
               ? null
@@ -198,6 +199,7 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           sort_order: 0,
           is_available: true,
           is_alcohol: false,
+          station: 'kitchen',
           special_price_cents: null,
           dine_in_eligible: true,
           pickup_eligible: true,
@@ -310,6 +312,20 @@ function ItemModal({ restaurantId, categoryId, editing, onClose, onSaved }: Item
           <input type="checkbox" {...register('is_alcohol')} className="accent-amber-500" />
           Contains alcohol (triggers ID-verification flow)
         </label>
+        <div className="space-y-1">
+          <Label htmlFor="item-station">KDS station</Label>
+          <select
+            id="item-station"
+            {...register('station')}
+            className="w-full rounded-md border border-stone-300 dark:border-white/10 bg-white dark:bg-white/5 px-3 py-2 text-sm text-stone-900 dark:text-stone-100"
+          >
+            <option value="kitchen">Kitchen</option>
+            <option value="beverage">Beverage / bar</option>
+          </select>
+          <p className="text-xs text-stone-500">
+            Beverage items appear on the bar display. Independent of the alcohol flag.
+          </p>
+        </div>
         <div className="space-y-1.5">
           <p className="text-sm font-medium text-stone-700 dark:text-stone-300">Available for</p>
           <div className="flex flex-col gap-1.5">
