@@ -23,10 +23,38 @@ import {
   VISIBLE_KITCHEN_STATUSES,
 } from './lib/board';
 
-// Beverage KDS (#441): this app is the KITCHEN station. (The bar runs the
-// separate beverage app.) Phase 4 adds a "show beverages" toggle; until then
-// the kitchen board shows its own station's portion of each order.
-const STATION = 'kitchen' as const;
+// Beverage KDS (#441): the station this build serves. The SAME codebase is
+// deployed twice — VITE_KDS_STATION='kitchen' → kitchen.dialtone.menu,
+// 'beverage' → beverage.dialtone.menu. Default 'kitchen'. Each build shows its
+// own station's portion of every order and advances only that station.
+const STATION: 'kitchen' | 'beverage' =
+  (import.meta.env['VITE_KDS_STATION'] as string | undefined) === 'beverage'
+    ? 'beverage'
+    : 'kitchen';
+const IS_BEVERAGE_STATION = STATION === 'beverage';
+const OTHER_STATION_LABEL = IS_BEVERAGE_STATION ? 'kitchen' : 'bar';
+
+// Show-beverages toggle (#441 Phase 4) — KITCHEN build only. When on, the
+// kitchen also shows the bar's drink lines on each ticket (read-only — the bar
+// owns them). Per-device, like the alert settings. The beverage build never
+// shows food and has no toggle.
+const SHOW_OTHER_KEY = 'dialtone.kitchen.showBeverages';
+
+function readShowOther(): boolean {
+  if (IS_BEVERAGE_STATION || typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(SHOW_OTHER_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+// Items to show on a card. Beverage build: drinks only. Kitchen build: food,
+// plus drinks (read-only) when the toggle is on.
+function visibleCardItems<T extends { station: string }>(items: T[], showOther: boolean): T[] {
+  if (IS_BEVERAGE_STATION) return items.filter((i) => i.station === 'beverage');
+  return showOther ? items : items.filter((i) => i.station === 'kitchen');
+}
 import { useElapsedTimer } from './hooks/useElapsedTimer';
 import { supabase } from './lib/supabase';
 import { isVisibleUnderCutoff } from './lib/demo-cutoff';
@@ -301,6 +329,19 @@ function KitchenBoard({
     Array<{ orderId: string; orderNumber: number; reason: string }>
   >([]);
   const [resendingIds, setResendingIds] = useState<string[]>([]);
+  // #441 Phase 4 — kitchen-only "show drinks" toggle (per-device).
+  const [showOther, setShowOther] = useState<boolean>(readShowOther);
+  const toggleShowOther = useCallback(() => {
+    setShowOther((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SHOW_OTHER_KEY, String(next));
+      } catch {
+        /* ignore storage failures */
+      }
+      return next;
+    });
+  }, []);
   const { theme, toggle: toggleTheme } = useTheme();
   const [clock, setClock] = useState('');
   const [connectionState, setConnectionState] = useState<KitchenConnectionState>('connecting');
@@ -857,7 +898,8 @@ function KitchenBoard({
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
           <div className="flex items-center gap-3">
             <span className="font-mono text-xs font-semibold uppercase tracking-[0.1em] text-fg-muted">
-              DialTone <span className="text-fg-faint">·</span> Kitchen Display
+              DialTone <span className="text-fg-faint">·</span>{' '}
+              {IS_BEVERAGE_STATION ? 'Beverage Display' : 'Kitchen Display'}
             </span>
             {logoUrl && (
               <img
@@ -896,6 +938,11 @@ function KitchenBoard({
               {soundEnabled ? 'Sound armed' : 'Enable sound'}
             </FlatButton>
             <FlatButton onClick={() => { void testSound(); }}>Test sound</FlatButton>
+            {!IS_BEVERAGE_STATION && (
+              <FlatButton onClick={toggleShowOther} active={showOther}>
+                {showOther ? 'Hide drinks' : 'Show drinks'}
+              </FlatButton>
+            )}
             <label className="sr-only" htmlFor="alert-sound">Alert sound</label>
             <select
               id="alert-sound"
@@ -1001,7 +1048,7 @@ function KitchenBoard({
                 <OrderCard
                   column="new"
                   isUpdating={mutatingIds.includes(order.id)}
-                  items={(itemsByOrder[order.id] ?? []).filter((i) => i.station === STATION)}
+                  items={visibleCardItems(itemsByOrder[order.id] ?? [], showOther)}
                   order={order}
                   onAdvance={advanceOrder}
                   onSelect={(selected) => markOrderSeen(selected.id)}
@@ -1054,7 +1101,7 @@ function KitchenBoard({
                       key={order.id}
                       column={column.key}
                       isUpdating={mutatingIds.includes(order.id)}
-                      items={(itemsByOrder[order.id] ?? []).filter((i) => i.station === STATION)}
+                      items={visibleCardItems(itemsByOrder[order.id] ?? [], showOther)}
                       order={order}
                       onAdvance={advanceOrder}
                       onSelect={(selected) => markOrderSeen(selected.id)}
@@ -1376,6 +1423,13 @@ function OrderCard({
                   <span className="font-condensed text-[18px] font-bold uppercase leading-tight tracking-wide text-fg md:text-[20px]">
                     {item.name}
                   </span>
+                  {item.station !== STATION && (
+                    // The other station's line, shown read-only for context
+                    // (#441 — e.g. drinks on the kitchen board). The bar owns it.
+                    <span className="shrink-0 self-center rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-fg-faint">
+                      {OTHER_STATION_LABEL}
+                    </span>
+                  )}
                 </div>
                 <span className="shrink-0 font-mono text-[13px] font-semibold tabular-nums text-fg-muted">
                   {formatMoney(item.line_total_cents)}

@@ -1,0 +1,32 @@
+# DialTone — Beverage / bar display (#441)
+# Cloudflare Workers with Static Assets.
+#
+# SAME codebase as the kitchen app, built with VITE_KDS_STATION=beverage so the
+# board shows only drink lines and advances the 'beverage' station. Deployed as
+# a separate Worker → beverage.dialtone.menu (a separate subdomain/app, shared
+# code). The build output (./dist) is produced by the beverage build step in
+# deploy.yml immediately before this deploy.
+
+name = "dialtone-beverage"
+compatibility_date = "2026-04-19"
+compatibility_flags = []
+
+[assets]
+directory = "./dist"
+not_found_handling = "single-page-application"
+
+# ---------------------------------------------------------------------------
+# Production — beverage.dialtone.menu
+# Bind the custom domain to this Worker in the Cloudflare dashboard. The
+# *.dialtone.menu Universal SSL cert already covers this one-level subdomain
+# (no ACM cert needed, unlike *.pay). Add a proxied DNS record:
+#   beverage  CNAME  admin.dialtone.menu  (proxied / orange-cloud)
+# ---------------------------------------------------------------------------
+[env.production]
+name = "dialtone-beverage"
+
+# ---------------------------------------------------------------------------
+# Staging — beverage-staging.dialtone.menu (proxied DNS record likewise)
+# ---------------------------------------------------------------------------
+[env.staging]
+name = "dialtone-beverage-staging"

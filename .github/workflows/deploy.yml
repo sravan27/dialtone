@@ -45,6 +45,7 @@ on:
           - all
           - admin
           - kitchen
+          - beverage
           - functions
       environment:
         description: Which environment (manual override; defaults to branch)
@@ -250,6 +251,56 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: pnpm wrangler deploy --config wrangler.toml --env ${{ needs.guard.outputs.env }}
+
+  # -------------------------------------------------------------------------
+  # Deploy beverage / bar display (beverage.dialtone.menu | beverage-staging…)
+  # SAME app as kitchen, built with VITE_KDS_STATION=beverage (#441).
+  # -------------------------------------------------------------------------
+  deploy-beverage:
+    name: Deploy beverage (${{ needs.guard.outputs.env }})
+    runs-on: ubuntu-latest
+    needs: guard
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.target == 'all' || github.event.inputs.target == 'beverage') ||
+      github.event_name == 'workflow_run'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.3
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build beverage (kitchen app, VITE_KDS_STATION=beverage)
+        working-directory: apps/kitchen
+        env:
+          VITE_KDS_STATION: beverage
+          VITE_SUPABASE_URL: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_URL || secrets.STAGING_VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_ANON_KEY || secrets.STAGING_VITE_SUPABASE_ANON_KEY }}
+          VITE_DIALTONE_ENV: ${{ needs.guard.outputs.env }}
+          VITE_SENTRY_ENVIRONMENT: ${{ needs.guard.outputs.sentry_environment }}
+          VITE_SENTRY_DSN: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SENTRY_DSN || secrets.STAGING_VITE_SENTRY_DSN }}
+          VITE_SENTRY_RELEASE: ${{ github.sha }}
+        run: pnpm build
+
+      - name: Deploy beverage to Cloudflare Workers
+        working-directory: apps/kitchen
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm wrangler deploy --config wrangler.beverage.toml --env ${{ needs.guard.outputs.env }}
 
   # -------------------------------------------------------------------------
   # Deploy Supabase Edge Functions (env-specific project ref)
