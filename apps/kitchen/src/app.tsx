@@ -33,6 +33,14 @@ const STATION: 'kitchen' | 'beverage' =
     : 'kitchen';
 const IS_BEVERAGE_STATION = STATION === 'beverage';
 const OTHER_STATION_LABEL = IS_BEVERAGE_STATION ? 'kitchen' : 'bar';
+// Display label for THIS build's station — drives all user-facing copy (sign-in
+// gate, loading/access messages, board header) so the beverage build reads
+// "Beverage" everywhere the kitchen build reads "Kitchen".
+const STATION_LABEL = IS_BEVERAGE_STATION ? 'Beverage' : 'Kitchen';
+const STATION_LABEL_LOWER = IS_BEVERAGE_STATION ? 'beverage' : 'kitchen';
+// index.html ships a static "DialTone Kitchen" <title>; override at load so the
+// beverage build's browser tab reads correctly (kitchen build is a no-op).
+if (typeof document !== 'undefined') document.title = `DialTone ${STATION_LABEL}`;
 
 // Show-beverages toggle (#441 Phase 4) — KITCHEN build only. When on, the
 // kitchen also shows the bar's drink lines on each ticket (read-only — the bar
@@ -109,7 +117,7 @@ type RestaurantBranding = {
 };
 
 const FALLBACK_BRANDING: RestaurantBranding = {
-  name: 'DialTone Kitchen',
+  name: `DialTone ${STATION_LABEL}`,
   display_name: null,
   logo_url: null,
   primary_color: null,
@@ -199,7 +207,7 @@ export function App() {
 
     if (staffError) {
       console.error('Failed to load kitchen staff access', staffError);
-      setAccessError('Could not load kitchen access. Refresh and try again.');
+      setAccessError(`Could not load ${STATION_LABEL_LOWER} access. Refresh and try again.`);
       setRestaurantId(null);
       setRestaurantBranding(null);
       setStaffRole(null);
@@ -208,7 +216,7 @@ export function App() {
     }
 
     if (!staffRow) {
-      setAccessError('This account does not have active kitchen access.');
+      setAccessError(`This account does not have active ${STATION_LABEL_LOWER} access.`);
       setRestaurantId(null);
       setRestaurantBranding(null);
       setStaffRole(null);
@@ -276,7 +284,7 @@ export function App() {
   }, []);
 
   if (authLoading) {
-    return <FullScreenMessage title="Loading kitchen" tone="neutral"><Spinner /></FullScreenMessage>;
+    return <FullScreenMessage title={`Loading ${STATION_LABEL_LOWER}`} tone="neutral"><Spinner /></FullScreenMessage>;
   }
 
   if (!user) {
@@ -285,9 +293,9 @@ export function App() {
 
   if (!restaurantId || !staffRole) {
     return (
-      <FullScreenMessage title="Kitchen access unavailable" tone="danger">
+      <FullScreenMessage title={`${STATION_LABEL} access unavailable`} tone="danger">
         <p className="max-w-md text-sm leading-6 text-red-800/90 dark:text-red-100/90">
-          {accessError ?? 'This account is signed in, but no active kitchen staff record was found.'}
+          {accessError ?? `This account is signed in, but no active ${STATION_LABEL_LOWER} staff record was found.`}
         </p>
         <button
           type="button"
@@ -758,7 +766,7 @@ function KitchenBoard({
     if (column === 'ready') {
       if (order.status !== 'ready') {
         // Multi-station: our station is done but another isn't. Can't complete.
-        setBoardError('Kitchen is done — waiting on the bar to finish this order.');
+        setBoardError(`${STATION_LABEL} is done — waiting on the ${OTHER_STATION_LABEL} to finish this order.`);
         return;
       }
       setMutatingIds((c) => [...c, order.id]);
@@ -899,7 +907,7 @@ function KitchenBoard({
           <div className="flex items-center gap-3">
             <span className="font-mono text-xs font-semibold uppercase tracking-[0.1em] text-fg-muted">
               DialTone <span className="text-fg-faint">·</span>{' '}
-              {IS_BEVERAGE_STATION ? 'Beverage Display' : 'Kitchen Display'}
+              {`${STATION_LABEL} Display`}
             </span>
             {logoUrl && (
               <img
@@ -1147,8 +1155,8 @@ function SignInScreen() {
     <main className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(251,191,36,0.16),_transparent_32%),linear-gradient(180deg,_#171717_0%,_#09090b_100%)] px-4 py-8 text-stone-50">
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md items-center">
         <div className="w-full rounded-[2rem] border border-white/10 bg-black/30 p-6 shadow-2xl shadow-black/40 backdrop-blur md:p-8">
-          <p className="text-xs uppercase tracking-[0.32em] text-amber-300/90">DialTone Kitchen</p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-stone-50">Sign in to the kitchen board</h1>
+          <p className="text-xs uppercase tracking-[0.32em] text-amber-300/90">DialTone {STATION_LABEL}</p>
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-stone-50">Sign in to the {STATION_LABEL_LOWER} board</h1>
           <p className="mt-3 text-sm leading-6 text-stone-400">
             Use an active staff account. RLS scopes the board to that restaurant automatically.
           </p>
@@ -1246,6 +1254,14 @@ function OrderCard({
   // so the kitchen sees "Complete" once its portion is ready even on a
   // multi-station order. For single-station they're identical.
   const actionLabel = getActionLabel(column);
+
+  // This station is done but the WHOLE order isn't ready yet — another station
+  // is still working (#441). The final "Complete Order" handoff only belongs to
+  // whoever closes out the last station, so we show a passive "waiting" footer
+  // here instead of an actionable Complete button (which would just error). For
+  // a single-station order order.status==='ready' the moment its column is
+  // 'ready', so this is never true and behaviour is unchanged.
+  const awaitingOtherStation = column === 'ready' && order.status !== 'ready';
 
   // Left accent bar — paid uses the brand primary (the "New column" accent
   // per issue #71). Urgency / ready states stay on the urgency / safety
@@ -1489,23 +1505,33 @@ function OrderCard({
           Material). This button fires the kitchen workflow (advance to
           Preparing / Ready / Completed) so missing-tap risk is real
           even though the kitchen-tablet form factor is roomy. */}
-      <button
-        type="button"
-        disabled={isUpdating}
-        onClick={(event) => {
-          event.stopPropagation();
-          void onAdvance(order);
-        }}
-        className={`flex min-h-11 w-full items-center justify-center border-t border-line px-3.5 py-3 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition focus:outline-none ${
-          isUpdating
-            ? 'cursor-wait text-fg-faint'
-            : order.status === 'ready'
-              ? 'cursor-pointer text-fg-muted hover:bg-accent-green/[0.07] hover:text-accent-green focus-visible:bg-accent-green/[0.14] focus-visible:text-accent-green'
-              : 'cursor-pointer text-fg-muted hover:bg-[var(--brand-primary-tint-7)] hover:text-[var(--brand-primary)] focus-visible:bg-[var(--brand-primary-tint-14)] focus-visible:text-[var(--brand-primary)]'
-        }`}
-      >
-        {isUpdating ? 'Updating…' : actionLabel}
-      </button>
+      {awaitingOtherStation ? (
+        <div
+          className="flex min-h-11 w-full items-center justify-center gap-1.5 border-t border-line px-3.5 py-3 text-center font-mono text-[11px] font-semibold uppercase tracking-wider text-fg-faint"
+        >
+          <span className="text-accent-green">✓ Done</span>
+          <span aria-hidden>·</span>
+          <span>waiting on the {OTHER_STATION_LABEL}</span>
+        </div>
+      ) : (
+        <button
+          type="button"
+          disabled={isUpdating}
+          onClick={(event) => {
+            event.stopPropagation();
+            void onAdvance(order);
+          }}
+          className={`flex min-h-11 w-full items-center justify-center border-t border-line px-3.5 py-3 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition focus:outline-none ${
+            isUpdating
+              ? 'cursor-wait text-fg-faint'
+              : order.status === 'ready'
+                ? 'cursor-pointer text-fg-muted hover:bg-accent-green/[0.07] hover:text-accent-green focus-visible:bg-accent-green/[0.14] focus-visible:text-accent-green'
+                : 'cursor-pointer text-fg-muted hover:bg-[var(--brand-primary-tint-7)] hover:text-[var(--brand-primary)] focus-visible:bg-[var(--brand-primary-tint-14)] focus-visible:text-[var(--brand-primary)]'
+          }`}
+        >
+          {isUpdating ? 'Updating…' : actionLabel}
+        </button>
+      )}
     </div>
   );
 }
