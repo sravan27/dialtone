@@ -61,6 +61,60 @@ export function getKitchenColumn(status: KitchenVisibleStatus): KitchenColumnKey
   return 'ready';
 }
 
+// ---------------------------------------------------------------------------
+// Per-station completion (beverage KDS, #441)
+// ---------------------------------------------------------------------------
+
+export type StationLineStatus = 'new' | 'preparing' | 'ready';
+
+/** Minimal `order_items` shape needed to derive a station's board state. */
+export interface StationLine {
+  station: string;
+  station_status: string;
+}
+
+function stationRank(s: string): number {
+  return s === 'ready' ? 2 : s === 'preparing' ? 1 : 0;
+}
+
+const RANK_COLUMN: Record<number, KitchenColumnKey> = { 0: 'new', 1: 'preparing', 2: 'ready' };
+
+/**
+ * The board column for a station's portion of an order, derived from that
+ * station's lines (`order_items.station_status`). All lines at a station
+ * advance together, so they're uniform in practice; we take the furthest-along
+ * defensively. Returns null when the order has NO lines for this station —
+ * e.g. an all-beverage order doesn't belong on the kitchen board.
+ *
+ * Single-station parity: for an all-'kitchen' order this tracks exactly the
+ * paid→preparing→ready columns the legacy order.status grouping produced.
+ */
+export function stationColumnForLines(
+  lines: StationLine[],
+  station: string,
+): KitchenColumnKey | null {
+  const own = lines.filter((l) => l.station === station);
+  if (own.length === 0) return null;
+  const top = own.reduce((max, l) => Math.max(max, stationRank(l.station_status)), 0);
+  return RANK_COLUMN[top];
+}
+
+/**
+ * The station's current line status to send as the optimistic-concurrency guard
+ * when advancing (kds_advance_station). Takes the LEAST-advanced line so a
+ * second tap drains any laggards. Null when the station has no lines here, or
+ * 'ready' when the station is already done (nothing left to advance).
+ */
+export function stationLineStatusForLines(
+  lines: StationLine[],
+  station: string,
+): StationLineStatus | null {
+  const own = lines.filter((l) => l.station === station);
+  if (own.length === 0) return null;
+  const low = own.reduce((min, l) => Math.min(min, stationRank(l.station_status)), 2);
+  return RANK_COLUMN[low] as StationLineStatus;
+}
+
 export function getNextKitchenStatus(status: KitchenVisibleStatus): Extract<OrderStatus, 'preparing' | 'ready' | 'completed'> {
   if (status === 'paid') {
     return 'preparing';

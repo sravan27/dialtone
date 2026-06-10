@@ -8,7 +8,6 @@ import {
   safeLogoUrl,
 } from '@dialtone/shared/branding';
 import {
-  createOptimisticAdvance,
   getConnectionStateForNetworkChange,
   getConnectionStateForRealtimeStatus,
   getKitchenColumn,
@@ -16,11 +15,18 @@ import {
   isScheduledOrder,
   isVisibleKitchenStatus,
   shouldAlertForKitchenOrder,
+  stationColumnForLines,
+  stationLineStatusForLines,
   upsertKitchenOrder,
   type KitchenColumnKey,
   type KitchenConnectionState,
   VISIBLE_KITCHEN_STATUSES,
 } from './lib/board';
+
+// Beverage KDS (#441): this app is the KITCHEN station. (The bar runs the
+// separate beverage app.) Phase 4 adds a "show beverages" toggle; until then
+// the kitchen board shows its own station's portion of each order.
+const STATION = 'kitchen' as const;
 import { useElapsedTimer } from './hooks/useElapsedTimer';
 import { supabase } from './lib/supabase';
 import { isVisibleUnderCutoff } from './lib/demo-cutoff';
@@ -654,83 +660,134 @@ function KitchenBoard({
         continue;
       }
 
-      nextGroups[getKitchenColumn(order.status)].push(order);
+      // Column = this station's portion of the order (#441). Before items
+      // load we fall back to order.status so cards appear instantly — for a
+      // single-station (all-'kitchen') order the two agree exactly.
+      const lines = itemsByOrder[order.id];
+      let column: KitchenColumnKey;
+      if (lines === undefined) {
+        column = getKitchenColumn(order.status);
+      } else {
+        const stationColumn = stationColumnForLines(lines, STATION);
+        if (stationColumn === null) continue; // all-beverage order — not on the kitchen board
+        column = stationColumn;
+      }
+      nextGroups[column].push(order);
     }
 
     return { groupedOrders: nextGroups, scheduledOrders: scheduled };
-  }, [orders, nowMs]);
+  }, [orders, nowMs, itemsByOrder]);
 
+  // A status flip succeeds on the server even if the customer text fails
+  // (non-fatal). Surface it so the kitchen can resend (#387/#389).
+  const recordSmsFailure = useCallback(async (response: Response, order: Order) => {
+    const body = (await response.json().catch(() => ({}))) as {
+      sms_outcome?: { delivered: boolean; reason?: string } | null;
+    };
+    if (body.sms_outcome && body.sms_outcome.delivered === false) {
+      const reason = body.sms_outcome.reason ?? 'The text could not be sent.';
+      setSmsFailures((current) => [
+        ...current.filter((f) => f.orderId !== order.id),
+        { orderId: order.id, orderNumber: order.order_number, reason },
+      ]);
+    }
+  }, []);
+
+  // Advance THIS station's portion of an order (#441). new→preparing→ready goes
+  // through kds_advance_station (which derives order status + fires the customer
+  // SMS once when all stations finish). The final ready→completed stays on
+  // kitchen_advance_order, and is only allowed once the whole order is ready —
+  // for a single-station order the kitchen finishing IS the order being ready,
+  // so the flow is identical to before.
   const advanceOrder = useCallback(async (order: Order) => {
-    if (!isVisibleKitchenStatus(order.status)) {
+    if (!isVisibleKitchenStatus(order.status)) return;
+
+    const lines = itemsByOrder[order.id] ?? [];
+    const column = stationColumnForLines(lines, STATION) ?? getKitchenColumn(order.status);
+
+    const { data: session } = await supabase.auth.getSession();
+    const accessToken = session.session?.access_token;
+    const headers = {
+      'content-type': 'application/json',
+      ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+    };
+    setBoardError(null);
+
+    // ---- Completion (ready → completed) ----
+    if (column === 'ready') {
+      if (order.status !== 'ready') {
+        // Multi-station: our station is done but another isn't. Can't complete.
+        setBoardError('Kitchen is done — waiting on the bar to finish this order.');
+        return;
+      }
+      setMutatingIds((c) => [...c, order.id]);
+      let advanceError: string | null = null;
+      try {
+        const response = await fetch(`${FUNCTIONS_URL}/kitchen_advance_order`, {
+          method: 'POST', headers,
+          body: JSON.stringify({ order_id: order.id, current_status: 'ready' }),
+        });
+        if (!response.ok) {
+          advanceError = response.status === 409
+            ? 'Another device already updated this order. The board will refresh automatically.'
+            : 'Could not complete the order. The board has been rolled back.';
+        } else {
+          await recordSmsFailure(response, order);
+        }
+      } catch {
+        advanceError = 'Could not complete the order. Check your connection.';
+      }
+      setMutatingIds((c) => c.filter((id) => id !== order.id));
+      if (advanceError) {
+        console.error('Failed to complete kitchen order', advanceError);
+        setBoardError(advanceError);
+        return;
+      }
+      // Completed → leaves the board.
+      setItemsByOrder((c) => { const n = { ...c }; delete n[order.id]; return n; });
+      setOrders((c) => c.filter((o) => o.id !== order.id));
       return;
     }
 
-    const now = new Date().toISOString();
-    const { nextStatus, optimisticOrder } = createOptimisticAdvance(order, now);
+    // ---- Prep advance (new → preparing → ready for this station) ----
+    const current = stationLineStatusForLines(lines, STATION) ?? 'new';
+    if (current === 'ready') return; // already done
+    const nextLineStatus = current === 'new' ? 'preparing' : 'ready';
 
-    setMutatingIds((current) => [...current, order.id]);
-    setBoardError(null);
-    setOrders((current) => upsertKitchenOrder(current, optimisticOrder));
-
-    // Use the Edge Function so the status flip and customer SMS happen
-    // atomically on the server rather than a bare client-side write.
-    const { data: session } = await supabase.auth.getSession();
-    const accessToken = session.session?.access_token;
+    setMutatingIds((c) => [...c, order.id]);
+    // Optimistic: bump this station's lines so the card moves columns instantly.
+    setItemsByOrder((c) => ({
+      ...c,
+      [order.id]: (c[order.id] ?? []).map((it) =>
+        it.station === STATION && it.station_status === current
+          ? { ...it, station_status: nextLineStatus }
+          : it),
+    }));
 
     let advanceError: string | null = null;
     try {
-      const response = await fetch(`${FUNCTIONS_URL}/kitchen_advance_order`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
-        },
-        body: JSON.stringify({ order_id: order.id, current_status: order.status }),
+      const response = await fetch(`${FUNCTIONS_URL}/kds_advance_station`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ order_id: order.id, station: STATION, current_status: current }),
       });
       if (!response.ok) {
-        // 409 means another device already advanced this order (optimistic-
-        // concurrency guard in kitchen_advance_order). Roll back the local
-        // optimistic update; Realtime will push the authoritative state shortly.
-        advanceError =
-          response.status === 409
-            ? 'Another device already updated this order. The board will refresh automatically.'
-            : 'Could not update the order state. The board has been rolled back.';
+        advanceError = response.status === 409
+          ? 'Another device already updated this order. The board will refresh automatically.'
+          : 'Could not update the order state. The board has been rolled back.';
       } else {
-        // Status flip succeeded — but the customer text may have failed
-        // (non-fatal on the server). Surface it so the kitchen can resend
-        // rather than silently dropping the notification (#387/#389).
-        const body = (await response.json().catch(() => ({}))) as {
-          sms_outcome?: { delivered: boolean; reason?: string } | null;
-        };
-        if (body.sms_outcome && body.sms_outcome.delivered === false) {
-          const reason = body.sms_outcome.reason ?? 'The text could not be sent.';
-          setSmsFailures((current) => [
-            ...current.filter((f) => f.orderId !== order.id),
-            { orderId: order.id, orderNumber: order.order_number, reason },
-          ]);
-        }
+        await recordSmsFailure(response, order);
       }
     } catch {
       advanceError = 'Could not update the order state. Check your connection.';
     }
-
-    setMutatingIds((current) => current.filter((candidate) => candidate !== order.id));
-
+    setMutatingIds((c) => c.filter((id) => id !== order.id));
+    // Reconcile with the server (order.status may have flipped; items canonical).
+    await fetchItemsForOrder(order.id);
     if (advanceError) {
-      console.error('Failed to advance kitchen order', advanceError);
+      console.error('Failed to advance kitchen station', advanceError);
       setBoardError(advanceError);
-      setOrders((current) => upsertKitchenOrder(current, order));
-      return;
     }
-
-    if (nextStatus === 'completed') {
-      setItemsByOrder((current) => {
-        const next = { ...current };
-        delete next[order.id];
-        return next;
-      });
-    }
-  }, []);
+  }, [itemsByOrder, fetchItemsForOrder, recordSmsFailure]);
 
   // Resend the customer status text for an order whose send failed
   // (#387/#389). Reuses admin_resend_sms, which picks the right purpose
@@ -942,8 +999,9 @@ function KitchenBoard({
             {scheduledOrders.map((order) => (
               <div key={order.id} className="w-[280px] shrink-0">
                 <OrderCard
+                  column="new"
                   isUpdating={mutatingIds.includes(order.id)}
-                  items={itemsByOrder[order.id] ?? []}
+                  items={(itemsByOrder[order.id] ?? []).filter((i) => i.station === STATION)}
                   order={order}
                   onAdvance={advanceOrder}
                   onSelect={(selected) => markOrderSeen(selected.id)}
@@ -994,8 +1052,9 @@ function KitchenBoard({
                   colOrders.map((order) => (
                     <OrderCard
                       key={order.id}
+                      column={column.key}
                       isUpdating={mutatingIds.includes(order.id)}
-                      items={itemsByOrder[order.id] ?? []}
+                      items={(itemsByOrder[order.id] ?? []).filter((i) => i.station === STATION)}
                       order={order}
                       onAdvance={advanceOrder}
                       onSelect={(selected) => markOrderSeen(selected.id)}
@@ -1112,6 +1171,7 @@ function FullScreenMessage({
 }
 
 function OrderCard({
+  column,
   isUpdating,
   items,
   onAdvance,
@@ -1122,6 +1182,7 @@ function OrderCard({
   brandPrimaryTint20,
   brandPrimaryTint08,
 }: {
+  column: KitchenColumnKey;
   isUpdating: boolean;
   items: OrderItem[];
   onAdvance: (order: Order) => Promise<void>;
@@ -1134,7 +1195,10 @@ function OrderCard({
 }) {
   const timerStart = order.preparing_at ?? order.paid_at ?? order.created_at;
   const { display, urgency } = useElapsedTimer(timerStart, order.status);
-  const actionLabel = getActionLabel(order.status);
+  // Label reflects THIS station's column (#441), not the whole-order status —
+  // so the kitchen sees "Complete" once its portion is ready even on a
+  // multi-station order. For single-station they're identical.
+  const actionLabel = getActionLabel(column);
 
   // Left accent bar — paid uses the brand primary (the "New column" accent
   // per issue #71). Urgency / ready states stay on the urgency / safety
@@ -1544,19 +1608,15 @@ function formatSource(source: string): string {
   return source;
 }
 
-function getActionLabel(status: Order['status']) {
-  if (status === 'paid') {
+function getActionLabel(column: KitchenColumnKey) {
+  if (column === 'new') {
     return '→ Start Preparing';
   }
 
-  if (status === 'preparing') {
+  if (column === 'preparing') {
     return '→ Mark Ready';
   }
 
-  if (status === 'ready') {
-    return '✓ Complete Order';
-  }
-
-  return '→ Advance';
+  return '✓ Complete Order';
 }
 

@@ -887,10 +887,13 @@ export type Database = {
           name: string
           notes: string | null
           order_id: string
+          prep_started_at: string | null
           quantity: number
+          ready_at: string | null
           restaurant_id: string
           sort_order: number
           station: Database["public"]["Enums"]["kds_station"]
+          station_status: string
           updated_at: string
         }
         Insert: {
@@ -903,10 +906,13 @@ export type Database = {
           name: string
           notes?: string | null
           order_id: string
+          prep_started_at?: string | null
           quantity?: number
+          ready_at?: string | null
           restaurant_id: string
           sort_order?: number
           station?: Database["public"]["Enums"]["kds_station"]
+          station_status?: string
           updated_at?: string
         }
         Update: {
@@ -919,10 +925,13 @@ export type Database = {
           name?: string
           notes?: string | null
           order_id?: string
+          prep_started_at?: string | null
           quantity?: number
+          ready_at?: string | null
           restaurant_id?: string
           sort_order?: number
           station?: Database["public"]["Enums"]["kds_station"]
+          station_status?: string
           updated_at?: string
         }
         Relationships: [
@@ -1674,6 +1683,17 @@ export type Database = {
           p_special_requests?: string
         }
         Returns: string
+      }
+      advance_station_lines: {
+        Args: {
+          p_current_status: string
+          p_order_id: string
+          p_station: Database["public"]["Enums"]["kds_station"]
+        }
+        Returns: {
+          line_advanced: boolean
+          order_transition: string
+        }[]
       }
       check_reservation_availability: {
         Args: {

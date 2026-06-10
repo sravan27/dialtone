@@ -13,6 +13,8 @@ import {
   shouldAlertForKitchenOrder,
   upsertKitchenOrder,
   SCHEDULED_PROMOTE_MINUTES,
+  stationColumnForLines,
+  stationLineStatusForLines,
 } from '../src/lib/board';
 
 type Order = Database['public']['Tables']['orders']['Row'];
@@ -219,6 +221,44 @@ describe('kitchen board helpers', () => {
       const past = new Date(NOW_MS - 60 * 60_000).toISOString();
       const order = createOrder({ status: 'paid', target_serve_time: past });
       expect(isScheduledOrder(order, NOW_MS)).toBe(false);
+    });
+  });
+
+  describe('stationColumnForLines (#441)', () => {
+    const line = (station: string, station_status: string) => ({ station, station_status });
+
+    it('returns null when the order has no lines for the station', () => {
+      expect(stationColumnForLines([line('beverage', 'new')], 'kitchen')).toBeNull();
+      expect(stationColumnForLines([], 'kitchen')).toBeNull();
+    });
+
+    it('maps the kitchen lines status to its column', () => {
+      expect(stationColumnForLines([line('kitchen', 'new')], 'kitchen')).toBe('new');
+      expect(stationColumnForLines([line('kitchen', 'preparing')], 'kitchen')).toBe('preparing');
+      expect(stationColumnForLines([line('kitchen', 'ready')], 'kitchen')).toBe('ready');
+    });
+
+    it('ignores the other station and takes the furthest-along kitchen line', () => {
+      const lines = [line('kitchen', 'new'), line('kitchen', 'preparing'), line('beverage', 'ready')];
+      expect(stationColumnForLines(lines, 'kitchen')).toBe('preparing');
+      expect(stationColumnForLines(lines, 'beverage')).toBe('ready');
+    });
+  });
+
+  describe('stationLineStatusForLines (#441)', () => {
+    const line = (station: string, station_status: string) => ({ station, station_status });
+
+    it('returns null when the station has no lines', () => {
+      expect(stationLineStatusForLines([line('beverage', 'new')], 'kitchen')).toBeNull();
+    });
+
+    it('takes the least-advanced line so a second tap drains laggards', () => {
+      const lines = [line('kitchen', 'new'), line('kitchen', 'preparing')];
+      expect(stationLineStatusForLines(lines, 'kitchen')).toBe('new');
+    });
+
+    it('reports ready when the station is fully done', () => {
+      expect(stationLineStatusForLines([line('kitchen', 'ready'), line('kitchen', 'ready')], 'kitchen')).toBe('ready');
     });
   });
 });
