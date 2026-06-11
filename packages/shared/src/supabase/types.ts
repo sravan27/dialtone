@@ -879,6 +879,7 @@ export type Database = {
       order_items: {
         Row: {
           base_price_cents: number
+          completed_at: string | null
           created_at: string
           id: string
           is_alcohol: boolean
@@ -898,6 +899,7 @@ export type Database = {
         }
         Insert: {
           base_price_cents: number
+          completed_at?: string | null
           created_at?: string
           id?: string
           is_alcohol?: boolean
@@ -917,6 +919,7 @@ export type Database = {
         }
         Update: {
           base_price_cents?: number
+          completed_at?: string | null
           created_at?: string
           id?: string
           is_alcohol?: boolean

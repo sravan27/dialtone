@@ -243,6 +243,19 @@ describe('kitchen board helpers', () => {
       expect(stationColumnForLines(lines, 'kitchen')).toBe('preparing');
       expect(stationColumnForLines(lines, 'beverage')).toBe('ready');
     });
+
+    it('drops a station off its board once all its lines are completed (#441)', () => {
+      // The bar completed its drink independently — gone from the beverage
+      // board — while the kitchen is still cooking and stays on the kitchen board.
+      const lines = [line('kitchen', 'preparing'), line('beverage', 'completed')];
+      expect(stationColumnForLines(lines, 'beverage')).toBeNull();
+      expect(stationColumnForLines(lines, 'kitchen')).toBe('preparing');
+    });
+
+    it('reports the active line and ignores a completed sibling', () => {
+      const lines = [line('kitchen', 'completed'), line('kitchen', 'preparing')];
+      expect(stationColumnForLines(lines, 'kitchen')).toBe('preparing');
+    });
   });
 
   describe('stationLineStatusForLines (#441)', () => {
@@ -259,6 +272,15 @@ describe('kitchen board helpers', () => {
 
     it('reports ready when the station is fully done', () => {
       expect(stationLineStatusForLines([line('kitchen', 'ready'), line('kitchen', 'ready')], 'kitchen')).toBe('ready');
+    });
+
+    it('returns null once the station has completed all its lines (#441)', () => {
+      expect(stationLineStatusForLines([line('beverage', 'completed')], 'beverage')).toBeNull();
+    });
+
+    it('ignores completed lines and guards on the least-advanced active one', () => {
+      const lines = [line('kitchen', 'completed'), line('kitchen', 'preparing')];
+      expect(stationLineStatusForLines(lines, 'kitchen')).toBe('preparing');
     });
   });
 });

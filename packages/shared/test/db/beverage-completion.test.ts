@@ -3,13 +3,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SUIS_SUSHI_ID, SUIS_SUSHI_LOCATION_ID, serviceClient } from './helpers';
 
 /**
- * Beverage KDS (#441) Phase 2 — `advance_station_lines` advances one station's
- * lines and derives the order's overall status. The order only becomes 'ready'
- * when EVERY station is done, and the 'ready' transition (which drives the
- * customer SMS) is signalled exactly once.
+ * Beverage KDS (#441) — `advance_station_lines` advances one station's lines
+ * (new → preparing → ready → completed) and derives the order's overall status.
+ * Each station completes its portion INDEPENDENTLY; the order is only 'ready'
+ * when every line is ready-or-completed and only 'completed' when every line is
+ * completed. Each order-level transition (which drives a customer SMS) is
+ * signalled exactly once.
  *
  * Regression bar: a single-station (all 'kitchen') order derives exactly the
- * same paid → preparing → ready transitions as the legacy whole-order flow.
+ * same paid → preparing → ready → completed transitions as the legacy flow.
  */
 describe('advance_station_lines — per-station completion (#441)', () => {
   let categoryId: string;
@@ -52,7 +54,7 @@ describe('advance_station_lines — per-station completion (#441)', () => {
   async function advance(
     orderId: string,
     station: 'kitchen' | 'beverage',
-    current: 'new' | 'preparing',
+    current: 'new' | 'preparing' | 'ready',
   ): Promise<{ line_advanced: boolean; order_transition: string | null }> {
     const { data, error } = await serviceClient.rpc('advance_station_lines', {
       p_order_id: orderId,
@@ -93,7 +95,7 @@ describe('advance_station_lines — per-station completion (#441)', () => {
     await serviceClient.from('menu_items').delete().in('id', [bevItemId, foodItemId]);
   });
 
-  it('single-station (all kitchen) derives paid→preparing→ready like the legacy flow', async () => {
+  it('single-station (all kitchen) derives paid→preparing→ready→completed like the legacy flow', async () => {
     const orderId = await newCashOrder([{ menu_item_id: foodItemId, name: 'C Roll' }]);
 
     expect((await advance(orderId, 'kitchen', 'new')).order_transition).toBe('preparing');
@@ -101,26 +103,40 @@ describe('advance_station_lines — per-station completion (#441)', () => {
 
     expect((await advance(orderId, 'kitchen', 'preparing')).order_transition).toBe('ready');
     expect(await orderStatus(orderId)).toBe('ready');
+
+    expect((await advance(orderId, 'kitchen', 'ready')).order_transition).toBe('completed');
+    expect(await orderStatus(orderId)).toBe('completed');
   });
 
-  it('multi-station: order is ready only when BOTH stations finish, ready signalled once', async () => {
+  it('multi-station: the bar completes its drink INDEPENDENTLY while the kitchen cooks', async () => {
     const orderId = await newCashOrder([
       { menu_item_id: foodItemId, name: 'C Roll' },
       { menu_item_id: bevItemId, name: 'C Mojito' },
     ]);
     const transitions: (string | null)[] = [];
 
-    transitions.push((await advance(orderId, 'kitchen', 'new')).order_transition); // preparing
-    transitions.push((await advance(orderId, 'kitchen', 'preparing')).order_transition); // null (bev pending)
+    // Bar runs its drink all the way through completion, food untouched.
+    transitions.push((await advance(orderId, 'beverage', 'new')).order_transition); // preparing (first thing to start)
+    transitions.push((await advance(orderId, 'beverage', 'preparing')).order_transition); // null (food not ready)
+    transitions.push((await advance(orderId, 'beverage', 'ready')).order_transition); // null — drink completed, food still new
+    // The order is NOT ready/completed — the kitchen hasn't started.
     expect(await orderStatus(orderId)).toBe('preparing');
+    const { data: bevLine } = await serviceClient
+      .from('order_items').select('station_status').eq('order_id', orderId).eq('station', 'beverage').single();
+    expect(bevLine!.station_status).toBe('completed');
 
-    transitions.push((await advance(orderId, 'beverage', 'new')).order_transition); // null
-    transitions.push((await advance(orderId, 'beverage', 'preparing')).order_transition); // ready
+    // Kitchen now runs its food through; 'ready' fires when all lines are
+    // ready-or-completed, 'completed' when the last line completes.
+    transitions.push((await advance(orderId, 'kitchen', 'new')).order_transition); // null (already preparing)
+    transitions.push((await advance(orderId, 'kitchen', 'preparing')).order_transition); // ready
     expect(await orderStatus(orderId)).toBe('ready');
+    transitions.push((await advance(orderId, 'kitchen', 'ready')).order_transition); // completed
+    expect(await orderStatus(orderId)).toBe('completed');
 
-    expect(transitions).toEqual(['preparing', null, null, 'ready']);
-    // 'ready' (→ customer SMS) appears exactly once.
+    expect(transitions).toEqual(['preparing', null, null, null, 'ready', 'completed']);
+    // Each customer-facing transition is signalled exactly once.
     expect(transitions.filter((t) => t === 'ready')).toHaveLength(1);
+    expect(transitions.filter((t) => t === 'completed')).toHaveLength(1);
   });
 
   it('a stale guard (wrong current status) is a no-op', async () => {

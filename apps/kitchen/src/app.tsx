@@ -20,6 +20,7 @@ import {
   upsertKitchenOrder,
   type KitchenColumnKey,
   type KitchenConnectionState,
+  type StationLineStatus,
   VISIBLE_KITCHEN_STATUSES,
 } from './lib/board';
 
@@ -742,17 +743,26 @@ function KitchenBoard({
     }
   }, []);
 
-  // Advance THIS station's portion of an order (#441). new→preparing→ready goes
-  // through kds_advance_station (which derives order status + fires the customer
-  // SMS once when all stations finish). The final ready→completed stays on
-  // kitchen_advance_order, and is only allowed once the whole order is ready —
-  // for a single-station order the kitchen finishing IS the order being ready,
-  // so the flow is identical to before.
+  // Advance THIS station's portion of an order one step (#441):
+  // new→preparing→ready→completed, all via kds_advance_station. Each station
+  // advances AND COMPLETES its own lines INDEPENDENTLY — completing the bar's
+  // drinks clears them from the beverage board without waiting on the kitchen.
+  // The DB derives the order's overall status and fires the customer SMS once
+  // per order-level transition (order is 'completed' only when every line is).
+  // For a single-station order this is exactly the old paid→…→completed flow.
   const advanceOrder = useCallback(async (order: Order) => {
     if (!isVisibleKitchenStatus(order.status)) return;
 
     const lines = itemsByOrder[order.id] ?? [];
-    const column = stationColumnForLines(lines, STATION) ?? getKitchenColumn(order.status);
+    // Current line status for this station = the optimistic-concurrency guard we
+    // pass. Before items load, fall back to the whole-order column. Null means
+    // nothing left to advance for this station here (shouldn't be tappable).
+    const current: StationLineStatus | null =
+      stationLineStatusForLines(lines, STATION)
+      ?? (lines.length === 0 ? getKitchenColumn(order.status) : null);
+    if (current === null) return;
+    const nextLineStatus =
+      current === 'new' ? 'preparing' : current === 'preparing' ? 'ready' : 'completed';
 
     const { data: session } = await supabase.auth.getSession();
     const accessToken = session.session?.access_token;
@@ -762,49 +772,9 @@ function KitchenBoard({
     };
     setBoardError(null);
 
-    // ---- Completion (ready → completed) ----
-    if (column === 'ready') {
-      if (order.status !== 'ready') {
-        // Multi-station: our station is done but another isn't. Can't complete.
-        setBoardError(`${STATION_LABEL} is done — waiting on the ${OTHER_STATION_LABEL} to finish this order.`);
-        return;
-      }
-      setMutatingIds((c) => [...c, order.id]);
-      let advanceError: string | null = null;
-      try {
-        const response = await fetch(`${FUNCTIONS_URL}/kitchen_advance_order`, {
-          method: 'POST', headers,
-          body: JSON.stringify({ order_id: order.id, current_status: 'ready' }),
-        });
-        if (!response.ok) {
-          advanceError = response.status === 409
-            ? 'Another device already updated this order. The board will refresh automatically.'
-            : 'Could not complete the order. The board has been rolled back.';
-        } else {
-          await recordSmsFailure(response, order);
-        }
-      } catch {
-        advanceError = 'Could not complete the order. Check your connection.';
-      }
-      setMutatingIds((c) => c.filter((id) => id !== order.id));
-      if (advanceError) {
-        console.error('Failed to complete kitchen order', advanceError);
-        setBoardError(advanceError);
-        return;
-      }
-      // Completed → leaves the board.
-      setItemsByOrder((c) => { const n = { ...c }; delete n[order.id]; return n; });
-      setOrders((c) => c.filter((o) => o.id !== order.id));
-      return;
-    }
-
-    // ---- Prep advance (new → preparing → ready for this station) ----
-    const current = stationLineStatusForLines(lines, STATION) ?? 'new';
-    if (current === 'ready') return; // already done
-    const nextLineStatus = current === 'new' ? 'preparing' : 'ready';
-
     setMutatingIds((c) => [...c, order.id]);
-    // Optimistic: bump this station's lines so the card moves columns instantly.
+    // Optimistic: bump this station's lines so the card moves columns — or, on
+    // completion, leaves this station's board — instantly.
     setItemsByOrder((c) => ({
       ...c,
       [order.id]: (c[order.id] ?? []).map((it) =>
@@ -830,12 +800,30 @@ function KitchenBoard({
       advanceError = 'Could not update the order state. Check your connection.';
     }
     setMutatingIds((c) => c.filter((id) => id !== order.id));
-    // Reconcile with the server (order.status may have flipped; items canonical).
-    await fetchItemsForOrder(order.id);
+
     if (advanceError) {
-      console.error('Failed to advance kitchen station', advanceError);
+      await fetchItemsForOrder(order.id); // roll back the optimistic bump
+      console.error('Failed to advance station', advanceError);
       setBoardError(advanceError);
+      return;
     }
+
+    // If completing THIS station finished the whole order (every other station
+    // already completed), the order leaves the board — remove it optimistically
+    // for a snappy single-station "Complete" (realtime confirms). Otherwise
+    // reconcile so order.status (which may have flipped) + canonical lines land;
+    // a completed-but-not-final station just drops off this board via grouping.
+    const completedWholeOrder =
+      nextLineStatus === 'completed' &&
+      (itemsByOrder[order.id] ?? []).every(
+        (it) => it.station === STATION || it.station_status === 'completed',
+      );
+    if (completedWholeOrder) {
+      setItemsByOrder((c) => { const n = { ...c }; delete n[order.id]; return n; });
+      setOrders((c) => c.filter((o) => o.id !== order.id));
+      return;
+    }
+    await fetchItemsForOrder(order.id);
   }, [itemsByOrder, fetchItemsForOrder, recordSmsFailure]);
 
   // Resend the customer status text for an order whose send failed
@@ -1255,14 +1243,6 @@ function OrderCard({
   // multi-station order. For single-station they're identical.
   const actionLabel = getActionLabel(column);
 
-  // This station is done but the WHOLE order isn't ready yet — another station
-  // is still working (#441). The final "Complete Order" handoff only belongs to
-  // whoever closes out the last station, so we show a passive "waiting" footer
-  // here instead of an actionable Complete button (which would just error). For
-  // a single-station order order.status==='ready' the moment its column is
-  // 'ready', so this is never true and behaviour is unchanged.
-  const awaitingOtherStation = column === 'ready' && order.status !== 'ready';
-
   // Left accent bar — paid uses the brand primary (the "New column" accent
   // per issue #71). Urgency / ready states stay on the urgency / safety
   // tokens since those are non-brand by design (a red urgent bar must read
@@ -1505,33 +1485,23 @@ function OrderCard({
           Material). This button fires the kitchen workflow (advance to
           Preparing / Ready / Completed) so missing-tap risk is real
           even though the kitchen-tablet form factor is roomy. */}
-      {awaitingOtherStation ? (
-        <div
-          className="flex min-h-11 w-full items-center justify-center gap-1.5 border-t border-line px-3.5 py-3 text-center font-mono text-[11px] font-semibold uppercase tracking-wider text-fg-faint"
-        >
-          <span className="text-accent-green">✓ Done</span>
-          <span aria-hidden>·</span>
-          <span>waiting on the {OTHER_STATION_LABEL}</span>
-        </div>
-      ) : (
-        <button
-          type="button"
-          disabled={isUpdating}
-          onClick={(event) => {
-            event.stopPropagation();
-            void onAdvance(order);
-          }}
-          className={`flex min-h-11 w-full items-center justify-center border-t border-line px-3.5 py-3 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition focus:outline-none ${
-            isUpdating
-              ? 'cursor-wait text-fg-faint'
-              : order.status === 'ready'
-                ? 'cursor-pointer text-fg-muted hover:bg-accent-green/[0.07] hover:text-accent-green focus-visible:bg-accent-green/[0.14] focus-visible:text-accent-green'
-                : 'cursor-pointer text-fg-muted hover:bg-[var(--brand-primary-tint-7)] hover:text-[var(--brand-primary)] focus-visible:bg-[var(--brand-primary-tint-14)] focus-visible:text-[var(--brand-primary)]'
-          }`}
-        >
-          {isUpdating ? 'Updating…' : actionLabel}
-        </button>
-      )}
+      <button
+        type="button"
+        disabled={isUpdating}
+        onClick={(event) => {
+          event.stopPropagation();
+          void onAdvance(order);
+        }}
+        className={`flex min-h-11 w-full items-center justify-center border-t border-line px-3.5 py-3 text-center font-mono text-[11px] font-semibold uppercase tracking-wider transition focus:outline-none ${
+          isUpdating
+            ? 'cursor-wait text-fg-faint'
+            : column === 'ready'
+              ? 'cursor-pointer text-fg-muted hover:bg-accent-green/[0.07] hover:text-accent-green focus-visible:bg-accent-green/[0.14] focus-visible:text-accent-green'
+              : 'cursor-pointer text-fg-muted hover:bg-[var(--brand-primary-tint-7)] hover:text-[var(--brand-primary)] focus-visible:bg-[var(--brand-primary-tint-14)] focus-visible:text-[var(--brand-primary)]'
+        }`}
+      >
+        {isUpdating ? 'Updating…' : actionLabel}
+      </button>
     </div>
   );
 }
@@ -1697,6 +1667,9 @@ function getActionLabel(column: KitchenColumnKey) {
     return '→ Mark Ready';
   }
 
-  return '✓ Complete Order';
+  // Completes THIS station's portion (#441) — clears it from this board. The
+  // whole order is "completed" only once every station completes, so the
+  // station-neutral "Complete" reads correctly on both kitchen and bar.
+  return '✓ Complete';
 }
 

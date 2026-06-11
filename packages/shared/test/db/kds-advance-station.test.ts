@@ -102,6 +102,27 @@ describe('kds_advance_station Edge Function (#441)', () => {
     expect((sms ?? []).some((m) => m.purpose === 'order_preparing')).toBe(true);
   });
 
+  it('completes the kitchen station (ready→completed) and fires order_completed once', async () => {
+    const orderId = await kitchenOrder();
+    const token = await tokenFor('staff@suissushi.test');
+    const bearer = `Bearer ${token}`;
+
+    await callFn('kds_advance_station', { order_id: orderId, station: 'kitchen', current_status: 'new' }, bearer);
+    await callFn('kds_advance_station', { order_id: orderId, station: 'kitchen', current_status: 'preparing' }, bearer);
+
+    const { status, json } = await callFn<{
+      status: string; order_transition: string | null;
+    }>('kds_advance_station', { order_id: orderId, station: 'kitchen', current_status: 'ready' }, bearer);
+
+    expect(status).toBe(200);
+    expect(json.order_transition).toBe('completed'); // single-station: ready→completed
+    const { data: ord } = await serviceClient.from('orders').select('status').eq('id', orderId).single();
+    expect(ord!.status).toBe('completed');
+    const { data: sms } = await serviceClient
+      .from('sms_messages').select('purpose').eq('order_id', orderId).eq('direction', 'outbound');
+    expect((sms ?? []).filter((m) => m.purpose === 'order_completed')).toHaveLength(1);
+  });
+
   it('409s when the station was already advanced (stale guard)', async () => {
     const orderId = await kitchenOrder();
     const token = await tokenFor('staff@suissushi.test');

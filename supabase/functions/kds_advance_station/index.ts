@@ -1,18 +1,20 @@
 /**
  * kds_advance_station — beverage KDS (#441): advance ONE station's portion of
- * an order (new → preparing → ready) and let the DB derive the order's overall
- * status. Replaces the whole-order tap for the prep flow; completion
- * (ready → completed) stays on kitchen_advance_order.
+ * an order (new → preparing → ready → completed) and let the DB derive the
+ * order's overall status. Each station advances AND completes its own lines
+ * independently — the bar clears its finished drinks without waiting on the
+ * kitchen — and the ORDER is completed only once every line is completed.
  *
- * The heavy lifting is the `advance_station_lines` RPC (migration 0052), which
+ * The heavy lifting is the `advance_station_lines` RPC (migration 0053), which
  * advances the station's lines, recomputes order status, and returns the
- * order-level transition ('preparing' | 'ready' | null) that THIS call caused —
- * so the customer SMS fires exactly once, even under concurrent station bumps.
+ * order-level transition ('preparing' | 'ready' | 'completed' | null) that THIS
+ * call caused — so the customer SMS fires exactly once, even under concurrent
+ * station bumps.
  *
  * Auth: caller must be active staff at the order's restaurant.
  *
  * Single-station parity: for an all-'kitchen' order this derives exactly the
- * paid → preparing → ready transitions + SMS that kitchen_advance_order did.
+ * paid → preparing → ready → completed transitions + SMS the whole-order tap did.
  */
 
 import { createClient } from '@supabase/supabase-js';
@@ -20,6 +22,7 @@ import { z } from 'zod';
 
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
 import {
+  orderCompletedSms,
   orderPreparingSms,
   orderReadySms,
 } from '../../../packages/shared/src/payment/index.ts';
@@ -39,13 +42,14 @@ type SmsPurpose = Database['public']['Enums']['sms_purpose'];
 const RequestSchema = z.object({
   order_id: z.string().uuid(),
   station: z.enum(['kitchen', 'beverage']),
-  current_status: z.enum(['new', 'preparing']),
+  current_status: z.enum(['new', 'preparing', 'ready']),
 });
 
 // Order-level transition → the customer SMS to fire (once).
 const TRANSITION_SMS: Record<string, SmsPurpose> = {
   preparing: 'order_preparing',
   ready: 'order_ready',
+  completed: 'order_completed',
 };
 
 Deno.serve(async (req) => {
@@ -125,7 +129,9 @@ Deno.serve(async (req) => {
           const body_text =
             smsPurpose === 'order_preparing'
               ? orderPreparingSms({ restaurant_name: restaurantName })
-              : orderReadySms({ restaurant_name: restaurantName });
+              : smsPurpose === 'order_completed'
+                ? orderCompletedSms({ restaurant_name: restaurantName })
+                : orderReadySms({ restaurant_name: restaurantName });
           const outcome = await dispatchSms(service, {
             restaurant_id: order.restaurant_id,
             to: order.customer_phone,

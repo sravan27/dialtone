@@ -79,21 +79,32 @@ function stationRank(s: string): number {
 
 const RANK_COLUMN: Record<number, KitchenColumnKey> = { 0: 'new', 1: 'preparing', 2: 'ready' };
 
+/** This station's lines that are still ON the board (not yet completed). A
+ *  station completes its portion independently (#441); once its lines are
+ *  'completed' the order drops off THIS station's board (the order itself only
+ *  leaves entirely when every station completes). */
+function activeStationLines(lines: StationLine[], station: string): StationLine[] {
+  return lines.filter((l) => l.station === station && l.station_status !== 'completed');
+}
+
 /**
  * The board column for a station's portion of an order, derived from that
- * station's lines (`order_items.station_status`). All lines at a station
+ * station's active lines (`order_items.station_status`). All lines at a station
  * advance together, so they're uniform in practice; we take the furthest-along
- * defensively. Returns null when the order has NO lines for this station —
- * e.g. an all-beverage order doesn't belong on the kitchen board.
+ * defensively. Returns null when the order has NO active lines for this station —
+ * either it has none at all (an all-beverage order isn't on the kitchen board)
+ * or this station already COMPLETED its portion (so it leaves this board while
+ * other stations finish).
  *
  * Single-station parity: for an all-'kitchen' order this tracks exactly the
- * paid→preparing→ready columns the legacy order.status grouping produced.
+ * paid→preparing→ready columns the legacy order.status grouping produced, and
+ * the card disappears on completion just as before.
  */
 export function stationColumnForLines(
   lines: StationLine[],
   station: string,
 ): KitchenColumnKey | null {
-  const own = lines.filter((l) => l.station === station);
+  const own = activeStationLines(lines, station);
   if (own.length === 0) return null;
   const top = own.reduce((max, l) => Math.max(max, stationRank(l.station_status)), 0);
   return RANK_COLUMN[top];
@@ -101,15 +112,16 @@ export function stationColumnForLines(
 
 /**
  * The station's current line status to send as the optimistic-concurrency guard
- * when advancing (kds_advance_station). Takes the LEAST-advanced line so a
- * second tap drains any laggards. Null when the station has no lines here, or
- * 'ready' when the station is already done (nothing left to advance).
+ * when advancing (kds_advance_station). Takes the LEAST-advanced active line so a
+ * second tap drains any laggards. The returned value is the `current_status` the
+ * caller passes; a 'ready' result means the next tap completes the station.
+ * Null when the station has no active lines here (none, or already completed).
  */
 export function stationLineStatusForLines(
   lines: StationLine[],
   station: string,
 ): StationLineStatus | null {
-  const own = lines.filter((l) => l.station === station);
+  const own = activeStationLines(lines, station);
   if (own.length === 0) return null;
   const low = own.reduce((min, l) => Math.min(min, stationRank(l.station_status)), 2);
   return RANK_COLUMN[low] as StationLineStatus;
