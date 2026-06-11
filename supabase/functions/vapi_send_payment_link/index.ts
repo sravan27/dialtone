@@ -21,6 +21,12 @@ import { serviceClient } from '../_shared/supabase.ts';
 
 const E164 = /^\+\d{8,15}$/;
 
+// Spoken verbatim by the agent after consent (prompt step 7c). Returned on
+// every status='ok' so the next-steps narration is tool-delivered like
+// wait_time_text — prompt-only narration here was getting skipped/paraphrased.
+const NEXT_STEPS_TEXT =
+  "Tap the link to complete payment. Once it's paid, your order goes straight to the kitchen, and you'll get another text when it's ready.";
+
 const RequestSchema = z.object({
   call_id: z.string().min(1),
   arguments: z
@@ -78,6 +84,7 @@ Deno.serve(async (req) => {
         already_sent: true,
         to: prior.to_number,
         mode: prior.mode,
+        next_steps_text: NEXT_STEPS_TEXT,
       });
     }
 
@@ -141,6 +148,7 @@ Deno.serve(async (req) => {
       to: smsTarget,
       mode: outcome.mode,
       purpose: 'payment_link',
+      next_steps_text: NEXT_STEPS_TEXT,
     });
   } catch (e) {
     return serverError('send_payment_link_failed', e);

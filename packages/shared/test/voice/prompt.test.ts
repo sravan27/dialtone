@@ -256,6 +256,19 @@ describe('renderPrompt — branching sections', () => {
     // fill the silence it was promised would be filled.
     expect(rendered).not.toMatch(/runtime plays a single short filler/i);
     expect(rendered).not.toMatch(/plays a (single )?(short )?filler automatically/i);
+    // Reinforced at the two leak points seen on a live call ("1 moment" on the
+    // add turn, "Just a sec" before the readback) — the ban is named at the
+    // exact tools so it isn't just an abstract rule in the tone section.
+    expect(rendered).toContain('leaks most around add_item_to_order and get_cart_state');
+    expect(rendered).toContain('Call get_cart_state silently');
+  });
+
+  it('does not re-read the item on the add — the cart readback is the single full confirm', () => {
+    const rendered = renderPrompt(baseContext());
+    // A one-item order was hearing its item + modifiers twice (on-add confirm,
+    // then the readback). The add now gives only a brief ack.
+    expect(rendered).toContain('Do NOT read the item back with its modifiers here');
+    expect(rendered).toContain('must not hear the same item twice');
   });
 
   it('forbids volunteering optional modifier groups (#356 regression)', () => {
@@ -369,11 +382,12 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('Call send_payment_link');
     // a. announce link
     expect(rendered).toContain("I'm sending the link to your phone now");
-    // b. next-steps narration (what the caller should do)
-    expect(rendered).toContain('Tap the link to complete payment');
-    expect(rendered).toContain('order goes straight to the kitchen');
-    expect(rendered).toContain("you'll get another");
-    expect(rendered).toContain("text when it's ready");
+    // b. next-steps line — delivered as the tool-returned next_steps_text spoken
+    // verbatim (reliable, like wait_time_text), single-sourced in the Edge
+    // Function, and marked REQUIRED so it isn't skipped on an order. (The literal
+    // copy is asserted in the vapi_send_payment_link integration test.)
+    expect(rendered).toContain("Speak 'next_steps_text' verbatim");
+    expect(rendered).toContain('REQUIRED on every order');
     // c. wait time AFTER consent + next steps (only place it appears)
     expect(rendered).toContain("Speak 'wait_time_text' verbatim");
     // d. final-questions ask before goodbye

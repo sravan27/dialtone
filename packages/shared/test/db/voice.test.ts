@@ -1502,6 +1502,7 @@ describe('vapi_send_payment_link', () => {
       already_sent: boolean;
       purpose: string;
       to: string;
+      next_steps_text: string;
     }>('vapi_send_payment_link', {
       call_id: callId,
       arguments: {},
@@ -1511,11 +1512,14 @@ describe('vapi_send_payment_link', () => {
     expect(first.already_sent).toBe(false);
     expect(first.purpose).toBe('payment_link');
     expect(first.to).toBe('+15555550000');
+    // Agent speaks this verbatim (prompt 7c) so the next-steps line isn't skipped.
+    expect(first.next_steps_text).toContain('Tap the link to complete payment');
 
     const { json: second } = await callFn<{
       status: string;
       sent: boolean;
       already_sent: boolean;
+      next_steps_text: string;
     }>('vapi_send_payment_link', {
       call_id: callId,
       arguments: {},
@@ -1523,6 +1527,8 @@ describe('vapi_send_payment_link', () => {
     expect(second.status).toBe('ok');
     expect(second.sent).toBe(false);
     expect(second.already_sent).toBe(true);
+    // next_steps_text is returned on the idempotent path too (so a re-send still narrates).
+    expect(second.next_steps_text).toContain('Tap the link to complete payment');
 
     const { data: smsRows } = await serviceClient
       .from('sms_messages')
