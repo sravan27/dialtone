@@ -8,6 +8,7 @@ import {
   safeLogoUrl,
 } from '@dialtone/shared/branding';
 import {
+  customerLabel,
   getConnectionStateForNetworkChange,
   getConnectionStateForRealtimeStatus,
   getKitchenColumn,
@@ -1301,7 +1302,7 @@ function OrderCard({
         event.preventDefault();
         onSelect(order);
       }}
-      aria-label={`Order ${orderNumberDisplay} for ${order.customer_name ?? order.customer_phone}`}
+      aria-label={`Order ${orderNumberDisplay} for ${customerLabel(order)}`}
       className={`group relative block w-full overflow-hidden rounded-md border border-line bg-card text-left transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] before:absolute before:left-0 before:top-0 before:bottom-0 before:z-10 before:w-1 before:content-[''] ${isPaid ? "before:bg-[var(--brand-primary)]" : ''} ${accentBarClasses}`}
       style={accentBarStyle}
     >
@@ -1321,7 +1322,7 @@ function OrderCard({
             )}
           </div>
           <div className="min-w-0 flex-1 truncate text-right font-condensed text-[17px] font-bold uppercase tracking-wide text-fg">
-            {(order.customer_name ?? order.customer_phone).toUpperCase()}
+            {customerLabel(order).toUpperCase()}
           </div>
         </div>
 

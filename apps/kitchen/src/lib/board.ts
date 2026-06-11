@@ -49,6 +49,21 @@ export function getTimerUrgency(status: OrderStatus, elapsedMinutes: number): Ti
   return 'normal';
 }
 
+/**
+ * The customer label for a kitchen ticket (#451). Prefers a non-empty name,
+ * falls back to the phone, then to a clean "Walk-in" sentinel — manual/cash
+ * walk-ins legitimately have no name, and an order with neither name nor phone
+ * must not crash the card (the old `(name ?? phone).toUpperCase()` threw on a
+ * both-null order) nor render a stray blank/"UNKNOWN".
+ */
+export function customerLabel(order: Pick<Order, 'customer_name' | 'customer_phone'>): string {
+  const name = order.customer_name?.trim();
+  if (name) return name;
+  const phone = order.customer_phone?.trim();
+  if (phone) return phone;
+  return 'Walk-in';
+}
+
 export function getKitchenColumn(status: KitchenVisibleStatus): KitchenColumnKey {
   if (status === 'paid') {
     return 'new';

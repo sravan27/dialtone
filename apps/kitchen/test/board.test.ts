@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Database } from '@dialtone/shared';
 import {
   createOptimisticAdvance,
+  customerLabel,
   getConnectionStateForNetworkChange,
   getConnectionStateForRealtimeStatus,
   getKitchenColumn,
@@ -221,6 +222,23 @@ describe('kitchen board helpers', () => {
       const past = new Date(NOW_MS - 60 * 60_000).toISOString();
       const order = createOrder({ status: 'paid', target_serve_time: past });
       expect(isScheduledOrder(order, NOW_MS)).toBe(false);
+    });
+  });
+
+  describe('customerLabel (#451)', () => {
+    it('prefers a non-empty trimmed name', () => {
+      expect(customerLabel(createOrder({ customer_name: 'Tre', customer_phone: '+15555550123' }))).toBe('Tre');
+      expect(customerLabel(createOrder({ customer_name: '  Tre  ', customer_phone: '+15555550123' }))).toBe('Tre');
+    });
+
+    it('falls back to the phone when the name is missing or blank', () => {
+      expect(customerLabel(createOrder({ customer_name: null, customer_phone: '+15555550123' }))).toBe('+15555550123');
+      expect(customerLabel(createOrder({ customer_name: '   ', customer_phone: '+15555550123' }))).toBe('+15555550123');
+    });
+
+    it('falls back to "Walk-in" when neither name nor phone is present (no crash, no "UNKNOWN")', () => {
+      expect(customerLabel(createOrder({ customer_name: null, customer_phone: null }))).toBe('Walk-in');
+      expect(customerLabel(createOrder({ customer_name: '', customer_phone: '' }))).toBe('Walk-in');
     });
   });
 

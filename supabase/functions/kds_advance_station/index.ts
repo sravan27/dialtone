@@ -13,6 +13,15 @@
  *
  * Auth: caller must be active staff at the order's restaurant.
  *
+ * No duplicate customer SMS in dual-station operation (#449): each order-level
+ * transition is signalled to exactly ONE caller — the `SELECT … FOR UPDATE` on
+ * the order row serialises concurrent station bumps and the conditional UPDATE
+ * means only the bump that actually flips the status gets a non-null
+ * `order_transition`. So whichever station finishes the triggering step (kitchen
+ * OR beverage) sends that transition's text exactly once; the other station's
+ * bumps return `order_transition = null` and stay silent. No cross-station
+ * duplication, and no transition is ever dropped.
+ *
  * Single-station parity: for an all-'kitchen' order this derives exactly the
  * paid → preparing → ready → completed transitions + SMS the whole-order tap did.
  */
