@@ -29,7 +29,7 @@ import type { Database } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
 import { Spinner } from '../../components/ui/spinner';
-import { formatCents, formatDateTime, formatPhoneE164 } from '../../lib/format';
+import { formatDateTime, formatPhoneE164 } from '../../lib/format';
 import {
   CALL_TYPE_LABEL,
   type CallType,
@@ -506,14 +506,13 @@ function CallRowItem({
 function CallDetail({ row, resolveError }: { row: CallRow; resolveError: string | null }) {
   return (
     <div className="space-y-3 border-t border-stone-200 dark:border-white/5 bg-stone-50 dark:bg-stone-950/40 px-4 py-3 text-xs">
-      <div className="grid grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-3">
         <Field label="Ended">
           {row.ended_at ? formatDateTime(row.ended_at) : <Muted>—</Muted>}
         </Field>
         <Field label="Duration">{formatDuration(row.duration_seconds)}</Field>
-        <Field label="Cost">
-          {row.cost_cents != null ? formatCents(row.cost_cents) : <Muted>—</Muted>}
-        </Field>
+        {/* Cost (cost_cents) is intentionally not shown — still stored + captured
+            for reporting, just not surfaced to operators in the Calls view. */}
         <Field label="Ended reason">
           {row.ended_reason ? humanizedEndedReason(row.ended_reason) : <Muted>In progress</Muted>}
         </Field>
