@@ -200,6 +200,178 @@ export async function retrievePaymentIntent(
   };
 }
 
+// ---------------------------------------------------------------------------
+// Stripe Connect — Standard account onboarding (#302)
+// ---------------------------------------------------------------------------
+
+export interface ConnectAccount {
+  id: string;
+  charges_enabled: boolean;
+  payouts_enabled: boolean;
+  details_submitted: boolean;
+  /** capability id → state ('active' | 'pending' | 'inactive' | 'unrequested'). */
+  capabilities: Record<string, string>;
+}
+
+export interface ConnectAccountOutcome {
+  account: ConnectAccount;
+  mode: 'live' | 'mock';
+}
+
+export interface CreateConnectAccountInput {
+  restaurantId: string;
+  email?: string;
+  country?: string;
+}
+
+function parseConnectAccount(raw: unknown): ConnectAccount {
+  const obj = (raw ?? {}) as Record<string, unknown>;
+  const capsRaw = (obj['capabilities'] ?? {}) as Record<string, unknown>;
+  const capabilities: Record<string, string> = {};
+  for (const [k, v] of Object.entries(capsRaw)) {
+    if (typeof v === 'string') capabilities[k] = v;
+  }
+  return {
+    id: String(obj['id'] ?? ''),
+    charges_enabled: obj['charges_enabled'] === true,
+    payouts_enabled: obj['payouts_enabled'] === true,
+    details_submitted: obj['details_submitted'] === true,
+    capabilities,
+  };
+}
+
+/**
+ * Create a Standard connected account (#302). Standard = the restaurant owns
+ * its Stripe account/dashboard and bears refund/dispute/negative-balance
+ * liability; the platform takes its cut via `application_fee` on Direct
+ * Charges. We request `card_present` at creation so the account is
+ * Tap-to-Pay-ready (TTP-021c). Whether Stripe grants a platform-requested
+ * `card_present` on a *Standard* account is the open question (TTP-021c-v);
+ * if it rejects, the Stripe error surfaces to the caller rather than silently
+ * shipping a payments-only account.
+ */
+export async function createConnectAccount(
+  input: CreateConnectAccountInput,
+): Promise<ConnectAccountOutcome> {
+  const secret = optionalEnv('STRIPE_SECRET_KEY');
+  const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+
+  if (!secret) {
+    if (mockMode === 'never') {
+      throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    return {
+      mode: 'mock',
+      account: {
+        id: `acct_mock_${input.restaurantId}`,
+        charges_enabled: false,
+        payouts_enabled: false,
+        details_submitted: false,
+        capabilities: { card_payments: 'inactive', transfers: 'inactive', card_present: 'inactive' },
+      },
+    };
+  }
+
+  const params: Record<string, string> = {
+    type: 'standard',
+    country: input.country ?? 'US',
+    'capabilities[card_payments][requested]': 'true',
+    'capabilities[transfers][requested]': 'true',
+    'capabilities[card_present][requested]': 'true',
+    'metadata[restaurant_id]': input.restaurantId,
+  };
+  if (input.email) params['email'] = input.email;
+
+  const res = await fetch(`${STRIPE_API_BASE}/accounts`, {
+    method: 'POST',
+    headers: stripeHeaders(secret),
+    body: new URLSearchParams(params).toString(),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Stripe accounts create failed ${res.status}: ${text.slice(0, 500)}`);
+  }
+  return { mode: 'live', account: parseConnectAccount(await res.json()) };
+}
+
+/** Retrieve a connected account's onboarding + capability state. */
+export async function retrieveConnectAccount(accountId: string): Promise<ConnectAccountOutcome> {
+  const secret = optionalEnv('STRIPE_SECRET_KEY');
+  const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+
+  if (!secret) {
+    if (mockMode === 'never') {
+      throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    // Mock onboarding "succeeds": the account is fully enabled. Lets the
+    // status-sync + Connected-state UI be exercised without a Stripe account.
+    return {
+      mode: 'mock',
+      account: {
+        id: accountId,
+        charges_enabled: true,
+        payouts_enabled: true,
+        details_submitted: true,
+        capabilities: { card_payments: 'active', transfers: 'active', card_present: 'active' },
+      },
+    };
+  }
+
+  const res = await fetch(`${STRIPE_API_BASE}/accounts/${encodeURIComponent(accountId)}`, {
+    method: 'GET',
+    headers: stripeHeaders(secret),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Stripe accounts retrieve failed ${res.status}: ${text.slice(0, 500)}`);
+  }
+  return { mode: 'live', account: parseConnectAccount(await res.json()) };
+}
+
+export interface AccountLinkOutcome {
+  url: string;
+  mode: 'live' | 'mock';
+}
+
+export interface CreateAccountLinkInput {
+  accountId: string;
+  refreshUrl: string;
+  returnUrl: string;
+}
+
+/** Mint a single-use hosted-onboarding Account Link for the connected account. */
+export async function createAccountLink(input: CreateAccountLinkInput): Promise<AccountLinkOutcome> {
+  const secret = optionalEnv('STRIPE_SECRET_KEY');
+  const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+
+  if (!secret) {
+    if (mockMode === 'never') {
+      throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    // No real hosted onboarding in mock mode — bounce straight back to the
+    // return URL so the caller's redirect flow still completes locally.
+    const sep = input.returnUrl.includes('?') ? '&' : '?';
+    return { mode: 'mock', url: `${input.returnUrl}${sep}mock=1` };
+  }
+
+  const res = await fetch(`${STRIPE_API_BASE}/account_links`, {
+    method: 'POST',
+    headers: stripeHeaders(secret),
+    body: new URLSearchParams({
+      account: input.accountId,
+      refresh_url: input.refreshUrl,
+      return_url: input.returnUrl,
+      type: 'account_onboarding',
+    }).toString(),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Stripe account_links create failed ${res.status}: ${text.slice(0, 500)}`);
+  }
+  const json = (await res.json()) as { url: string };
+  return { mode: 'live', url: json.url };
+}
+
 /**
  * Create a Stripe Embedded Checkout Session. Returns a `client_secret`
  * for the React `<EmbeddedCheckout>` component to consume; the customer

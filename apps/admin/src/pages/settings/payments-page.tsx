@@ -26,11 +26,44 @@ import { Input, Label, FieldError } from '../../components/ui/input';
 // migration 0029. Keep these two in sync.
 const E164 = /^\+[1-9]\d{1,14}$/;
 
+const FUNCTIONS_URL =
+  (import.meta.env['VITE_SUPABASE_FUNCTIONS_URL'] as string | undefined) ??
+  `${(import.meta.env['VITE_SUPABASE_URL'] as string | undefined) ?? 'http://127.0.0.1:54321'}/functions/v1`;
+
+async function callConnectFn(
+  name: 'stripe_connect_start' | 'stripe_connect_status',
+  restaurantId: string,
+): Promise<{ status: number; json: Record<string, unknown> }> {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const token = sessionData.session?.access_token;
+  if (!token) return { status: 401, json: { message: 'Not signed in.' } };
+  const res = await fetch(`${FUNCTIONS_URL}/${name}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ restaurant_id: restaurantId }),
+  });
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return { status: res.status, json };
+}
+
+/** Stripe capability state → a Tap-to-Pay readiness label + tone. */
+function tapToPayReadiness(cardPresent: string | null): { label: string; tone: 'green' | 'amber' | 'stone' } {
+  if (cardPresent === 'active') return { label: 'Tap to Pay: ready', tone: 'green' };
+  if (cardPresent === 'pending') return { label: 'Tap to Pay: pending Stripe verification', tone: 'amber' };
+  return { label: 'Tap to Pay: not yet enabled', tone: 'stone' };
+}
+
 export function PaymentsSettingsPage() {
-  const { restaurant } = useAuth();
+  const { restaurant, staffRole } = useAuth();
+  const isOwner = staffRole === 'owner';
   const [stripeAccountId, setStripeAccountId] = useState<string | null>(null);
   const [onboardingComplete, setOnboardingComplete] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  // Stripe Connect onboarding (#302).
+  const [cardPresent, setCardPresent] = useState<string | null>(null);
+  const [connectBusy, setConnectBusy] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
 
   // SMS sender DID (#218). Empty string = "no value"; saved as null.
   const [smsFromNumber, setSmsFromNumber] = useState<string>('');
@@ -83,6 +116,56 @@ export function PaymentsSettingsPage() {
       cancelled = true;
     };
   }, [restaurant]);
+
+  const refreshStatus = async (): Promise<void> => {
+    if (!restaurant) return;
+    setConnectBusy(true);
+    setConnectError(null);
+    const { status, json } = await callConnectFn('stripe_connect_status', restaurant.id);
+    setConnectBusy(false);
+    if (status !== 200) {
+      setConnectError((json['message'] as string) ?? `Status check failed (${status}).`);
+      return;
+    }
+    if (json['connected'] === true) {
+      setStripeAccountId((json['account_id'] as string) ?? stripeAccountId);
+      setOnboardingComplete(json['onboarding_complete'] === true);
+      setCardPresent((json['card_present'] as string) ?? null);
+    } else {
+      setStripeAccountId(null);
+      setOnboardingComplete(false);
+      setCardPresent(null);
+    }
+  };
+
+  // Returning from Stripe hosted onboarding (?connect=return|refresh): pull
+  // fresh status (the redirect alone does not prove completion), then drop the
+  // query param so a reload doesn't re-trigger.
+  useEffect(() => {
+    if (!restaurant) return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('connect')) return;
+    void refreshStatus();
+    params.delete('connect');
+    params.delete('mock');
+    const qs = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per restaurant on mount
+  }, [restaurant]);
+
+  const startConnect = async (): Promise<void> => {
+    if (!restaurant || !isOwner) return;
+    setConnectBusy(true);
+    setConnectError(null);
+    const { status, json } = await callConnectFn('stripe_connect_start', restaurant.id);
+    if (status !== 200 || typeof json['url'] !== 'string') {
+      setConnectBusy(false);
+      setConnectError((json['message'] as string) ?? `Could not start onboarding (${status}).`);
+      return;
+    }
+    // Hand off to Stripe's hosted onboarding (or, in mock mode, straight back).
+    window.location.assign(json['url'] as string);
+  };
 
   const saveCallbackSla = async (): Promise<void> => {
     if (!restaurant || !callbackSlaValid) return;
@@ -151,18 +234,71 @@ export function PaymentsSettingsPage() {
         {loading ? (
           <p className="text-sm text-stone-500">Loading…</p>
         ) : (
-          <div className="space-y-3 text-sm text-stone-600 dark:text-stone-400">
+          <div className="space-y-4 text-sm text-stone-600 dark:text-stone-400">
             <p>
               {status.tone === 'green' && 'Card orders (voice + admin-SMS) route through your Connect account.'}
               {status.tone === 'amber' &&
                 'Finish onboarding in Stripe to start accepting card payments.'}
               {status.tone === 'stone' &&
-                'Until you connect a Stripe account, card orders run in mock mode (no real money moves).'}
+                'Connect your Stripe account so card orders settle to your bank. Tap to Pay also requires this.'}
             </p>
-            <p className="text-xs text-stone-500">
-              The onboarding button lands in M12 alongside the rest of the admin Settings surface.
-              Until then, Stripe Connect accounts must be linked by an operator out-of-band.
-            </p>
+
+            {stripeAccountId && (
+              <div className="flex items-center justify-between rounded-lg border border-stone-200 dark:border-white/10 px-3 py-2">
+                <span className="text-xs text-stone-600 dark:text-stone-400">
+                  Tap to Pay readiness
+                </span>
+                {(() => {
+                  const r = tapToPayReadiness(cardPresent);
+                  return (
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-xs ${
+                        r.tone === 'green'
+                          ? 'bg-green-500/20 text-green-300'
+                          : r.tone === 'amber'
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : 'bg-stone-500/20 text-stone-300'
+                      }`}
+                    >
+                      {r.label}
+                    </span>
+                  );
+                })()}
+              </div>
+            )}
+
+            {connectError && <FieldError message={connectError} />}
+
+            {isOwner ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  onClick={() => void startConnect()}
+                  disabled={connectBusy}
+                  loading={connectBusy}
+                >
+                  {onboardingComplete && stripeAccountId
+                    ? 'Manage Stripe account'
+                    : stripeAccountId
+                      ? 'Continue onboarding'
+                      : 'Connect Stripe'}
+                </Button>
+                {stripeAccountId && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => void refreshStatus()}
+                    disabled={connectBusy}
+                  >
+                    Refresh status
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-stone-500">
+                Only an owner can connect or change the Stripe account.
+              </p>
+            )}
           </div>
         )}
       </section>

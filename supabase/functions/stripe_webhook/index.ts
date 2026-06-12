@@ -36,6 +36,7 @@ const HANDLED_EVENT_TYPES = new Set([
   'checkout.session.expired',
   'payment_intent.payment_failed',
   'payment_intent.succeeded', // Tap to Pay (card_present) on connected account
+  'account.updated', // Connect onboarding state (#302) — looked up by stripe_account_id
 ]);
 
 Deno.serve(async (req) => {
@@ -79,6 +80,24 @@ Deno.serve(async (req) => {
   try {
     const client = serviceClient();
     const data = event.data?.object ?? {};
+
+    // Connect account lifecycle (#302). This is a connected-account event whose
+    // object is the Account itself, not an order — resolve the restaurant by
+    // stripe_account_id, not order metadata, so it sits ahead of the order
+    // path below (which bails when there is no order metadata).
+    if (event.type === 'account.updated') {
+      const acctId = typeof data['id'] === 'string' ? (data['id'] as string) : null;
+      if (!acctId) return jsonResponse({ status: 'ignored', reason: 'no_account_id' });
+      const onboardingComplete =
+        data['charges_enabled'] === true && data['details_submitted'] === true;
+      const { error } = await client
+        .from('restaurants')
+        .update({ stripe_onboarding_complete: onboardingComplete })
+        .eq('stripe_account_id', acctId);
+      if (error) throw error;
+      return jsonResponse({ status: 'ok', handled: true, onboarding_complete: onboardingComplete });
+    }
+
     const metadata = (data['metadata'] ?? {}) as Record<string, string>;
     const restaurantId = metadata['restaurant_id'] ?? null;
     const orderId = metadata['order_id'] ?? null;

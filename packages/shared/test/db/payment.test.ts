@@ -2604,3 +2604,127 @@ describe('admin_resolve_callback', () => {
     expect(second.resolved_by).toBe(first.json.resolved_by);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Stripe Connect onboarding (#302) — stripe_connect_start / _status + webhook
+// account.updated. Runs in Stripe mock mode (no STRIPE_SECRET_KEY): the shared
+// helpers mint acct_mock_<id> and a fully-enabled retrieve.
+// ---------------------------------------------------------------------------
+
+describe('stripe_connect onboarding (#302)', () => {
+  let originalAccountId: string | null = null;
+  let originalOnboarding = false;
+
+  beforeAll(async () => {
+    const { data } = await serviceClient
+      .from('restaurants')
+      .select('stripe_account_id, stripe_onboarding_complete')
+      .eq('id', RIVAL_RAMEN_ID)
+      .single();
+    originalAccountId = data?.stripe_account_id ?? null;
+    originalOnboarding = data?.stripe_onboarding_complete ?? false;
+  });
+
+  afterAll(async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({
+        stripe_account_id: originalAccountId,
+        stripe_onboarding_complete: originalOnboarding,
+      })
+      .eq('id', RIVAL_RAMEN_ID);
+  });
+
+  it('owner: creates a Standard account, persists stripe_account_id, returns an onboarding url', async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({ stripe_account_id: null, stripe_onboarding_complete: false })
+      .eq('id', RIVAL_RAMEN_ID);
+
+    const token = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{ status: string; url: string; account_id: string }>(
+      'stripe_connect_start',
+      { restaurant_id: RIVAL_RAMEN_ID },
+      `Bearer ${token}`,
+    );
+    expect(status).toBe(200);
+    expect(json.account_id).toBe(`acct_mock_${RIVAL_RAMEN_ID}`);
+    expect(typeof json.url).toBe('string');
+
+    const { data } = await serviceClient
+      .from('restaurants')
+      .select('stripe_account_id')
+      .eq('id', RIVAL_RAMEN_ID)
+      .single();
+    expect(data?.stripe_account_id).toBe(`acct_mock_${RIVAL_RAMEN_ID}`);
+  });
+
+  it('forbids a non-owner of the restaurant (cross-tenant staff token)', async () => {
+    const token = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'stripe_connect_start',
+      { restaurant_id: RIVAL_RAMEN_ID },
+      `Bearer ${token}`,
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+  });
+
+  it('status: retrieves account, syncs stripe_onboarding_complete, reports card_present', async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({ stripe_account_id: `acct_mock_${RIVAL_RAMEN_ID}`, stripe_onboarding_complete: false })
+      .eq('id', RIVAL_RAMEN_ID);
+
+    const token = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{
+      status: string;
+      connected: boolean;
+      onboarding_complete: boolean;
+      card_present: string;
+    }>('stripe_connect_status', { restaurant_id: RIVAL_RAMEN_ID }, `Bearer ${token}`);
+
+    expect(status).toBe(200);
+    expect(json.connected).toBe(true);
+    // Mock retrieve returns a fully-enabled account.
+    expect(json.onboarding_complete).toBe(true);
+    expect(json.card_present).toBe('active');
+
+    const { data } = await serviceClient
+      .from('restaurants')
+      .select('stripe_onboarding_complete')
+      .eq('id', RIVAL_RAMEN_ID)
+      .single();
+    expect(data?.stripe_onboarding_complete).toBe(true);
+  });
+
+  it('webhook account.updated flips stripe_onboarding_complete by stripe_account_id', async () => {
+    const acct = `acct_evt_${RIVAL_RAMEN_ID}`;
+    await serviceClient
+      .from('restaurants')
+      .update({ stripe_account_id: acct, stripe_onboarding_complete: false })
+      .eq('id', RIVAL_RAMEN_ID);
+
+    const { status, json } = await callFn<{
+      status: string;
+      handled: boolean;
+      onboarding_complete: boolean;
+    }>('stripe_webhook', {
+      id: uniqueId('evt-account-updated'),
+      type: 'account.updated',
+      data: { object: { id: acct, charges_enabled: true, details_submitted: true } },
+      created: Math.floor(Date.now() / 1000),
+      livemode: false,
+    });
+    expect(status).toBe(200);
+    expect(json.handled).toBe(true);
+    expect(json.onboarding_complete).toBe(true);
+
+    const { data } = await serviceClient
+      .from('restaurants')
+      .select('stripe_onboarding_complete')
+      .eq('id', RIVAL_RAMEN_ID)
+      .single();
+    expect(data?.stripe_onboarding_complete).toBe(true);
+  });
+});
