@@ -2712,7 +2712,9 @@ describe('stripe_connect onboarding (#302)', () => {
     }>('stripe_webhook', {
       id: uniqueId('evt-account-updated'),
       type: 'account.updated',
-      data: { object: { id: acct, charges_enabled: true, details_submitted: true } },
+      data: {
+        object: { id: acct, charges_enabled: true, payouts_enabled: true, details_submitted: true },
+      },
       created: Math.floor(Date.now() / 1000),
       livemode: false,
     });

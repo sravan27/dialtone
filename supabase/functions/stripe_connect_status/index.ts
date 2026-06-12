@@ -32,7 +32,10 @@ import { retrieveConnectAccount } from '../_shared/stripe.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 
 const InputSchema = z.object({
-  restaurant_id: z.string().uuid(),
+  // .min(1), not .uuid(): tenant IDs in this system (seed + Al's Place) are
+  // all-same-digit UUIDs that fail RFC-4122 variant checks. Matches the
+  // restaurant_id convention in admin_invite_staff.
+  restaurant_id: z.string().min(1),
 });
 
 Deno.serve(async (req) => {
@@ -82,7 +85,11 @@ Deno.serve(async (req) => {
     }
 
     const { account } = await retrieveConnectAccount(restaurant.stripe_account_id);
-    const onboardingComplete = account.charges_enabled && account.details_submitted;
+    // Require payouts_enabled too — an account can have charges_enabled while
+    // payouts are blocked (bank verification pending), and "Connected" must not
+    // imply the restaurant can actually receive its money.
+    const onboardingComplete =
+      account.charges_enabled && account.payouts_enabled && account.details_submitted;
 
     // Keep the persisted flag in sync so other surfaces (and the webhook's
     // eventual delivery) agree without a second round-trip.

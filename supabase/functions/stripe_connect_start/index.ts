@@ -36,7 +36,10 @@ import { createAccountLink, createConnectAccount } from '../_shared/stripe.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 
 const InputSchema = z.object({
-  restaurant_id: z.string().uuid(),
+  // .min(1), not .uuid(): tenant IDs in this system (seed + Al's Place) are
+  // all-same-digit UUIDs that fail RFC-4122 variant checks. Matches the
+  // restaurant_id convention in admin_invite_staff.
+  restaurant_id: z.string().min(1),
 });
 
 function adminBaseUrl(): string {

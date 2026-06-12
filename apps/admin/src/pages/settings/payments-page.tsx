@@ -1,19 +1,15 @@
 /**
- * Settings > Payments — Stripe Connect onboarding placeholder.
+ * Settings > Payments — Stripe Connect (Standard) onboarding + SMS sender +
+ * callback SLA.
  *
- * M7 ships the server-side Stripe wiring (Checkout Sessions, webhook,
- * SMS). The owner-facing onboarding UI — creating the Stripe Connect
- * account link, surfacing account status, handling the return from
- * Stripe's hosted onboarding — is deferred to M12 with the rest of
- * the admin Settings surface (was M11 before the May 3, 2026 roadmap
- * reshuffle). This page exists so the router + nav have a home for it,
- * and so a prospective owner sees a meaningful "pending setup" state
- * instead of 404.
- *
- * Status rendering reads from `restaurants.stripe_account_id` +
- * `stripe_onboarding_complete` which are already in the schema. The
- * real Connect flow will swap this placeholder for a wired button
- * that calls a `stripe_connect_start` Edge Function (M12).
+ * Connect flow (#302): owners start/continue/manage hosted onboarding via the
+ * `stripe_connect_start` Edge Function (which creates-or-reuses a Standard
+ * connected account and mints an Account Link), and the page reads live
+ * account state from `stripe_connect_status` — `card_present` for Tap-to-Pay
+ * readiness and `payouts_enabled` so "Connected" can't show while payouts are
+ * blocked. On mount it pulls live status whenever an account exists (neither
+ * `card_present` nor `payouts_enabled` is persisted, so a DB-only read would
+ * false-negative the badges). Managers may view; only owners may mutate.
  */
 
 import { useEffect, useState } from 'react';
@@ -62,6 +58,7 @@ export function PaymentsSettingsPage() {
 
   // Stripe Connect onboarding (#302).
   const [cardPresent, setCardPresent] = useState<string | null>(null);
+  const [payoutsEnabled, setPayoutsEnabled] = useState(false);
   const [connectBusy, setConnectBusy] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
 
@@ -89,9 +86,32 @@ export function PaymentsSettingsPage() {
     callbackSlaParsed <= 120;
   const callbackSlaTouched = callbackSlaMinutes !== callbackSlaInitial;
 
+  const refreshStatus = async (): Promise<void> => {
+    if (!restaurant) return;
+    setConnectBusy(true);
+    setConnectError(null);
+    const { status, json } = await callConnectFn('stripe_connect_status', restaurant.id);
+    setConnectBusy(false);
+    if (status !== 200) {
+      setConnectError((json['message'] as string) ?? `Status check failed (${status}).`);
+      return;
+    }
+    if (json['connected'] === true) {
+      setStripeAccountId((json['account_id'] as string) ?? stripeAccountId);
+      setOnboardingComplete(json['onboarding_complete'] === true);
+      setPayoutsEnabled(json['payouts_enabled'] === true);
+      setCardPresent((json['card_present'] as string) ?? null);
+    } else {
+      setStripeAccountId(null);
+      setOnboardingComplete(false);
+      setPayoutsEnabled(false);
+      setCardPresent(null);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
-    async function load(): Promise<void> {
+    async function init(): Promise<void> {
       if (!restaurant) return;
       const { data } = await supabase
         .from('restaurants')
@@ -110,46 +130,30 @@ export function PaymentsSettingsPage() {
       setCallbackSlaInitial(initialSla);
       setCallbackSlaMinutes(initialSla);
       setLoading(false);
+
+      // Pull live Stripe status whenever an account exists so the Tap-to-Pay
+      // readiness badge (card_present) and payouts-aware "Connected" state are
+      // correct on first render — neither is persisted, so a DB-only read
+      // false-negatives the badges for already-connected restaurants. This also
+      // covers the return from hosted onboarding (?connect=return|refresh),
+      // since stripe_connect_start persisted the account id before redirecting.
+      if (data?.stripe_account_id && !cancelled) {
+        await refreshStatus();
+      }
+
+      // Drop ?connect= so a reload doesn't re-trigger.
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('connect')) {
+        params.delete('connect');
+        params.delete('mock');
+        const qs = params.toString();
+        window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+      }
     }
-    void load();
+    void init();
     return (): void => {
       cancelled = true;
     };
-  }, [restaurant]);
-
-  const refreshStatus = async (): Promise<void> => {
-    if (!restaurant) return;
-    setConnectBusy(true);
-    setConnectError(null);
-    const { status, json } = await callConnectFn('stripe_connect_status', restaurant.id);
-    setConnectBusy(false);
-    if (status !== 200) {
-      setConnectError((json['message'] as string) ?? `Status check failed (${status}).`);
-      return;
-    }
-    if (json['connected'] === true) {
-      setStripeAccountId((json['account_id'] as string) ?? stripeAccountId);
-      setOnboardingComplete(json['onboarding_complete'] === true);
-      setCardPresent((json['card_present'] as string) ?? null);
-    } else {
-      setStripeAccountId(null);
-      setOnboardingComplete(false);
-      setCardPresent(null);
-    }
-  };
-
-  // Returning from Stripe hosted onboarding (?connect=return|refresh): pull
-  // fresh status (the redirect alone does not prove completion), then drop the
-  // query param so a reload doesn't re-trigger.
-  useEffect(() => {
-    if (!restaurant) return;
-    const params = new URLSearchParams(window.location.search);
-    if (!params.has('connect')) return;
-    void refreshStatus();
-    params.delete('connect');
-    params.delete('mock');
-    const qs = params.toString();
-    window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per restaurant on mount
   }, [restaurant]);
 
@@ -264,6 +268,21 @@ export function PaymentsSettingsPage() {
                     </span>
                   );
                 })()}
+              </div>
+            )}
+
+            {stripeAccountId && (
+              <div className="flex items-center justify-between rounded-lg border border-stone-200 dark:border-white/10 px-3 py-2">
+                <span className="text-xs text-stone-600 dark:text-stone-400">Payouts to bank</span>
+                <span
+                  className={`rounded-full px-2.5 py-1 text-xs ${
+                    payoutsEnabled
+                      ? 'bg-green-500/20 text-green-300'
+                      : 'bg-amber-500/20 text-amber-300'
+                  }`}
+                >
+                  {payoutsEnabled ? 'Enabled' : 'Pending — finish Stripe onboarding'}
+                </span>
               </div>
             )}
 

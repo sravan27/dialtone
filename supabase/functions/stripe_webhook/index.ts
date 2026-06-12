@@ -88,8 +88,12 @@ Deno.serve(async (req) => {
     if (event.type === 'account.updated') {
       const acctId = typeof data['id'] === 'string' ? (data['id'] as string) : null;
       if (!acctId) return jsonResponse({ status: 'ignored', reason: 'no_account_id' });
+      // payouts_enabled included so "Connected" can't show while payouts are
+      // blocked (matches stripe_connect_status's derivation).
       const onboardingComplete =
-        data['charges_enabled'] === true && data['details_submitted'] === true;
+        data['charges_enabled'] === true &&
+        data['payouts_enabled'] === true &&
+        data['details_submitted'] === true;
       const { error } = await client
         .from('restaurants')
         .update({ stripe_onboarding_complete: onboardingComplete })
