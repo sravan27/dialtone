@@ -458,6 +458,7 @@ export type Database = {
           postal_code: string | null
           restaurant_id: string
           state: string | null
+          stripe_terminal_location_id: string | null
           tax_rate_bps: number
           updated_at: string
         }
@@ -480,6 +481,7 @@ export type Database = {
           postal_code?: string | null
           restaurant_id: string
           state?: string | null
+          stripe_terminal_location_id?: string | null
           tax_rate_bps?: number
           updated_at?: string
         }
@@ -502,6 +504,7 @@ export type Database = {
           postal_code?: string | null
           restaurant_id?: string
           state?: string | null
+          stripe_terminal_location_id?: string | null
           tax_rate_bps?: number
           updated_at?: string
         }
@@ -1002,6 +1005,7 @@ export type Database = {
           table_number: string | null
           target_serve_time: string | null
           tax_cents: number
+          terminal_reader_id: string | null
           tip_cents: number
           total_cents: number
           updated_at: string
@@ -1047,6 +1051,7 @@ export type Database = {
           table_number?: string | null
           target_serve_time?: string | null
           tax_cents?: number
+          terminal_reader_id?: string | null
           tip_cents?: number
           total_cents?: number
           updated_at?: string
@@ -1092,6 +1097,7 @@ export type Database = {
           table_number?: string | null
           target_serve_time?: string | null
           tax_cents?: number
+          terminal_reader_id?: string | null
           tip_cents?: number
           total_cents?: number
           updated_at?: string
@@ -1413,6 +1419,7 @@ export type Database = {
           stripe_account_id: string | null
           stripe_onboarding_complete: boolean
           tagline: string | null
+          tap_to_pay_enabled: boolean
           timezone: string
           updated_at: string
           voice_agent_closed_greeting: string | null
@@ -1444,6 +1451,7 @@ export type Database = {
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
           tagline?: string | null
+          tap_to_pay_enabled?: boolean
           timezone?: string
           updated_at?: string
           voice_agent_closed_greeting?: string | null
@@ -1475,6 +1483,7 @@ export type Database = {
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
           tagline?: string | null
+          tap_to_pay_enabled?: boolean
           timezone?: string
           updated_at?: string
           voice_agent_closed_greeting?: string | null

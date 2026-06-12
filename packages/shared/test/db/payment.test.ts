@@ -670,6 +670,90 @@ describe('create_payment_session', () => {
 });
 
 // ---------------------------------------------------------------------------
+// pos_create_payment — Tap to Pay terminal intent allocator
+// ---------------------------------------------------------------------------
+
+describe('pos_create_payment', () => {
+  const createdOrderIds: string[] = [];
+
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('payment_events').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('sms_messages').delete().in('order_id', createdOrderIds);
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  async function createPendingOrder(): Promise<string> {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550070',
+        customer_name: 'Tap To Pay Customer',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    if (json.status !== 'ok') throw new Error(`setup failed: ${JSON.stringify(json)}`);
+    createdOrderIds.push(json.order_id);
+    return json.order_id;
+  }
+
+  it('returns a terminal client_secret and persists the PaymentIntent id and reader audit trail', async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({ tap_to_pay_enabled: true, stripe_account_id: 'acct_test_suis_terminal' })
+      .eq('id', SUIS_SUSHI_ID);
+    await serviceClient
+      .from('locations')
+      .update({ stripe_terminal_location_id: 'tml_test_suis_location' })
+      .eq('id', SUIS_SUSHI_LOCATION_ID);
+
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const orderId = await createPendingOrder();
+
+    const { status, json } = await callFn<{
+      payment_intent_id: string;
+      client_secret: string;
+      total_cents: number;
+    }>(
+      'pos_create_payment',
+      { order_id: orderId, reader_id: 'tmr_test_reader' },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.payment_intent_id).toBe(`pi_mock_terminal_${orderId}`);
+    expect(json.client_secret).toBe(`pi_mock_terminal_${orderId}_secret_mock`);
+    // Full order total is charged (subtotal 999 + tax 102), not subtotal only.
+    expect(json.total_cents).toBe(1101);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('stripe_payment_intent_id, terminal_reader_id, total_cents')
+      .eq('id', orderId)
+      .single();
+    expect(order?.stripe_payment_intent_id).toBe(`pi_mock_terminal_${orderId}`);
+    expect(order?.terminal_reader_id).toBe('tmr_test_reader');
+    expect(order?.total_cents).toBe(1101);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // stripe_webhook
 // ---------------------------------------------------------------------------
 
@@ -798,6 +882,42 @@ describe('stripe_webhook', () => {
       .eq('id', orderId)
       .single();
     expect(order?.status).toBe('failed');
+  });
+
+  it('flips pending_payment -> paid on payment_intent.succeeded when payment_method_types includes card_present', async () => {
+    const orderId = await createPendingCardOrder();
+    const eventId = uniqueId('evt-terminal-succeeded');
+    createdEventIds.push(eventId);
+
+    const { status, json } = await callFn<{ status: string; handled: boolean }>(
+      'stripe_webhook',
+      {
+        id: eventId,
+        type: 'payment_intent.succeeded',
+        data: {
+          object: {
+            id: `pi_mock_terminal_${orderId}`,
+            amount: 1101,
+            payment_method: 'pm_test_terminal',
+            payment_method_types: ['card_present'],
+            metadata: { order_id: orderId, restaurant_id: SUIS_SUSHI_ID },
+          },
+        },
+        created: Math.floor(Date.now() / 1000),
+        livemode: false,
+      },
+    );
+    expect(status).toBe(200);
+    expect(json.handled).toBe(true);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, paid_at, stripe_payment_intent_id')
+      .eq('id', orderId)
+      .single();
+    expect(order?.status).toBe('paid');
+    expect(order?.paid_at).toBeTruthy();
+    expect(order?.stripe_payment_intent_id).toBe(`pi_mock_terminal_${orderId}`);
   });
 
   it('marks order failed on checkout.session.expired (abandoned payment)', async () => {

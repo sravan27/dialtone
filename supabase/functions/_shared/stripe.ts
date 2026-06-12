@@ -34,6 +34,172 @@ export interface StripeConnectOptions {
   connectedAccountId?: string;
 }
 
+export interface TerminalConnectionToken {
+  secret: string;
+}
+
+export interface CreateTerminalConnectionTokenOutcome {
+  token: TerminalConnectionToken;
+  mode: 'live' | 'mock';
+}
+
+export interface CreateTerminalConnectionTokenInput {
+  locationId: string;
+}
+
+export async function createTerminalConnectionToken(
+  input: CreateTerminalConnectionTokenInput,
+  options: StripeConnectOptions = {},
+): Promise<CreateTerminalConnectionTokenOutcome> {
+  const secret = optionalEnv('STRIPE_SECRET_KEY');
+  const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+
+  if (!secret) {
+    if (mockMode === 'never') {
+      throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    return {
+      mode: 'mock',
+      token: {
+        secret: `cpt_mock_${input.locationId}`,
+      },
+    };
+  }
+
+  const body = new URLSearchParams({
+    location: input.locationId,
+  }).toString();
+
+  const res = await fetch(`${STRIPE_API_BASE}/terminal/connection_tokens`, {
+    method: 'POST',
+    headers: stripeHeaders(secret, options.connectedAccountId),
+    body,
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Stripe terminal/connection_tokens failed ${res.status}: ${text.slice(0, 500)}`);
+  }
+
+  return {
+    mode: 'live',
+    token: (await res.json()) as TerminalConnectionToken,
+  };
+}
+
+export interface TerminalPaymentIntent {
+  id: string;
+  client_secret: string;
+  amount: number;
+  status: string;
+  payment_method_types?: string[];
+}
+
+export interface CreateTerminalPaymentIntentInput {
+  orderId: string;
+  restaurantId: string;
+  amountCents: number;
+  applicationFeeCents: number;
+}
+
+export interface CreateTerminalPaymentIntentOutcome {
+  paymentIntent: TerminalPaymentIntent;
+  mode: 'live' | 'mock';
+}
+
+export async function createTerminalPaymentIntent(
+  input: CreateTerminalPaymentIntentInput,
+  options: StripeConnectOptions = {},
+): Promise<CreateTerminalPaymentIntentOutcome> {
+  const secret = optionalEnv('STRIPE_SECRET_KEY');
+  const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+
+  if (!secret) {
+    if (mockMode === 'never') {
+      throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    return {
+      mode: 'mock',
+      paymentIntent: {
+        id: `pi_mock_terminal_${input.orderId}`,
+        client_secret: `pi_mock_terminal_${input.orderId}_secret_mock`,
+        amount: input.amountCents,
+        status: 'requires_payment_method',
+        payment_method_types: ['card_present'],
+      },
+    };
+  }
+
+  const body = new URLSearchParams({
+    amount: String(input.amountCents),
+    currency: 'usd',
+    payment_method_types: 'card_present',
+    capture_method: 'automatic',
+    application_fee_amount: String(input.applicationFeeCents),
+    description: `Order ${input.orderId}`,
+    'metadata[order_id]': input.orderId,
+    'metadata[restaurant_id]': input.restaurantId,
+  }).toString();
+
+  const headers = stripeHeaders(secret, options.connectedAccountId);
+  headers['Idempotency-Key'] = input.orderId;
+
+  const res = await fetch(`${STRIPE_API_BASE}/payment_intents`, {
+    method: 'POST',
+    headers,
+    body,
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Stripe payment_intents failed ${res.status}: ${text.slice(0, 500)}`);
+  }
+
+  return {
+    mode: 'live',
+    paymentIntent: (await res.json()) as TerminalPaymentIntent,
+  };
+}
+
+export async function retrievePaymentIntent(
+  paymentIntentId: string,
+  options: StripeConnectOptions = {},
+): Promise<CreateTerminalPaymentIntentOutcome> {
+  const secret = optionalEnv('STRIPE_SECRET_KEY');
+  const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+
+  if (!secret) {
+    if (mockMode === 'never') {
+      throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    return {
+      mode: 'mock',
+      paymentIntent: {
+        id: paymentIntentId,
+        client_secret: `${paymentIntentId}_secret_mock`,
+        amount: 0,
+        status: 'requires_payment_method',
+        payment_method_types: paymentIntentId.includes('terminal') ? ['card_present'] : ['card'],
+      },
+    };
+  }
+
+  const res = await fetch(`${STRIPE_API_BASE}/payment_intents/${encodeURIComponent(paymentIntentId)}`, {
+    method: 'GET',
+    headers: stripeHeaders(secret, options.connectedAccountId),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Stripe payment_intents retrieve failed ${res.status}: ${text.slice(0, 500)}`);
+  }
+
+  return {
+    mode: 'live',
+    paymentIntent: (await res.json()) as TerminalPaymentIntent,
+  };
+}
+
 /**
  * Create a Stripe Embedded Checkout Session. Returns a `client_secret`
  * for the React `<EmbeddedCheckout>` component to consume; the customer
@@ -232,7 +398,7 @@ export async function createRefund(
   return { mode: 'live', refund };
 }
 
-function stripeHeaders(secret: string, connectedAccountId?: string): Record<string, string> {
+export function stripeHeaders(secret: string, connectedAccountId?: string): Record<string, string> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${secret}`,
     'Content-Type': 'application/x-www-form-urlencoded',

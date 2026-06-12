@@ -4,6 +4,106 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 11, 2026 — PR #462 review fixes: Terminal webhook wiring + full-amount charge + mock-mode parity
+
+Follow-up pass on the Tap to Pay MVP backend after owner review on PR #462. The original scaffolding was correct, but three wiring defects made the end-to-end flow non-functional: Terminal PaymentIntents lacked order metadata, the webhook looked for `card_present` on the wrong payload field, and `pos_create_payment` charged subtotal instead of total.
+
+**Fixes landed:**
+
+- Extended `supabase/functions/_shared/stripe.ts` with mock-aware Terminal helpers:
+  - `createTerminalConnectionToken()`
+  - `createTerminalPaymentIntent()`
+  - `retrievePaymentIntent()`
+- Reused those helpers from the new POS functions so local/dev/test runs keep the same mock-mode behavior as the rest of the Stripe pipeline when `STRIPE_SECRET_KEY` is unset.
+- `pos_create_payment` now:
+  - charges `orders.total_cents` (customer pays subtotal + tax + delivery/tip already on the order)
+  - computes `application_fee_amount` from `subtotal_cents` only (flat 150 bps fee base unchanged)
+  - sets Stripe metadata `order_id` + `restaurant_id` so `stripe_webhook` can correlate the payment back to the order
+  - only reuses an existing PaymentIntent when the order has no Checkout Session attached and the retrieved PI is actually `card_present`, avoiding collision with the SMS-link Checkout path
+  - treats DB patch failure as fatal instead of returning an uncorrelated PI id
+- `stripe_webhook` now keys Tap to Pay success on `payment_method_types: ['card_present']` instead of trying to read `payment_method.type` from an unexpanded webhook field.
+- Softened the migration comment on `restaurants.tap_to_pay_enabled` so it no longer claims plan-tier enforcement already exists in SQL.
+
+**Tests added:**
+
+- `packages/shared/test/db/payment.test.ts`
+  - `pos_create_payment` returns a terminal client secret, persists the PI id + reader id, and keeps the full order total (1101 cents on the seeded 999+102 case)
+  - `stripe_webhook` flips `pending_payment -> paid` on `payment_intent.succeeded` when `payment_method_types` includes `card_present`
+
+This closes the specific PR review blockers: webhook correlation now works, card-present detection now works on real webhook payload shape, and the customer is charged the full total while the platform fee remains tied to the subtotal base.
+
+---
+
+## June 11, 2026 — Tap to Pay MVP backend foundation implemented (Issue #285, Phase 3)
+
+Implemented the schema, Edge Functions, and webhook handler for Tap to Pay Phase 3 MVP: staff collects in-person card payment from a customer who is paying a pending_payment order by tapping the card on their phone (Tap to Pay on iPhone / Android). Complete end-to-end flow: Connection Token → PaymentIntent → card_present charge → webhook reconciliation.
+
+**Database (migration 0054_tap_to_pay_mvp.sql):**
+
+- Added `orders.source` enum value `'terminal'` (check constraint now includes 'terminal')
+- Added `orders.terminal_reader_id text` (audit trail: which Stripe Terminal device tmr_… processed the payment)
+- Added `locations.stripe_terminal_location_id text` (Stripe Terminal Location on the connected account)
+- Added `restaurants.tap_to_pay_enabled boolean NOT NULL DEFAULT false` (per-restaurant opt-in, gated on plan_tier ∈ {pro, enterprise})
+- Regenerated types (`packages/shared/src/supabase/types.ts`) with all new columns
+
+**Edge Functions (2 new, JWT-gated for staff):**
+
+1. **`pos_connection_token`** (`supabase/functions/pos_connection_token/index.ts`):
+   - Input: `{ location_id?: uuid }`
+   - Verifies tap_to_pay_enabled + Stripe Connect account exists
+   - Calls Stripe Terminal API (POST `/v1/terminal/connection_tokens` on connected account)
+   - Output: `{ secret: string }` (Stripe Terminal connection token for device NFC initialization)
+   - Errors: 401 unauthorized, 403 feature disabled, 404 location not configured, 500 Stripe API failure
+
+2. **`pos_create_payment`** (`supabase/functions/pos_create_payment/index.ts`):
+   - Input: `{ order_id: uuid, reader_id?: string }`
+   - Loads order + verifies status='pending_payment' + staff belongs to restaurant (tenant isolation)
+   - Computes application fee: flat 1.5% (150 bps) on food_subtotal_cents per June 11 decision
+   - Creates PaymentIntent on connected account (POST `/v1/payment_intents` with `payment_method_types=['card_present']`, `capture_method='automatic'`)
+   - Idempotent via Idempotency-Key header (order_id), so safe retry returns same PaymentIntent
+   - Patches orders.stripe_payment_intent_id + terminal_reader_id
+   - Output: `{ payment_intent_id, client_secret, total_cents }`
+   - Errors: 401 unauthorized, 404 order not found, 403 order belongs to different restaurant, 400 order not pending_payment, 500 Stripe API failure
+
+**Webhook extension (stripe_webhook):**
+
+- Added `'payment_intent.succeeded'` to HANDLED_EVENT_TYPES
+- Added card_present filter: only process payment_intent.succeeded events where `data.payment_method.type === 'card_present'` (Tap to Pay)
+- Calls `applyCheckoutSessionPaid()` (same as checkout.session.completed), triggering order.status='paid' + confirmation SMS + carrier accept flow
+- Idempotency via existing UNIQUE on payment_events.stripe_event_id (webhook retries are deduplicated)
+
+**Pricing (canonical fee rule locked June 11):**
+
+- **`source='terminal'` orders (all cases) → flat 1.5% (150 bps) DialTone application fee**
+  - Walk-in created fresh in POS app + tapped to pay → 1.5%
+  - Voice order (pending_payment) paid in-person via Tap to Pay → 1.5% (not agent tier %)
+  - Rationale: Monthly subscription raised to fund flat transaction rate. Restaurants prefer predictable month + constant rate over per-order tier variation.
+- Updated `developer/tap-to-pay-plan.md` and `developer/dialtone-transaction-pricing.md` to lock this rule
+- Updated migration 0054 comments with rationale
+
+**Why these specifics:**
+
+- Connection token is minted fresh each session (not cached) per Stripe Terminal best practices; security boundary is the JWT auth
+- Payment intent idempotency key is order_id so retries (network failure, user re-taps) return the same pi without double-charging
+- card_present filter on webhook prevents confusing other PI events (ACH, future batch payments) as Tap to Pay
+- Same applyCheckoutSessionPaid handler for checkout and terminal ensures both paths trigger confirmation SMS + carrier accept uniformly (#364 style)
+- Flat 1.5% eliminates tier math at charge time; no plan_tier lookup needed (feature availability is still gated on plan_tier ∈ {pro, enterprise} per #303)
+
+**Not yet (deferred or blocked):**
+
+- Restaurant Terminal Location setup (Stripe CLI: `stripe terminal locations create ...`); manual one-time per location
+- food_subtotal_cents column (part of #304 SMS-link migration); currently using subtotal_cents as fallback
+- plan_tier check on pos_connection_token (can enforce tap_to_pay_enabled=false for non-{pro,enterprise} instead; full tier gate deferred to #303)
+- POS app implementation (separate repo dialtone_pos; will consume these endpoints)
+- Walk-in order entry (Phase 3+; pos_create_order RPC)
+
+**Testing ready:**
+
+- Integration test scaffolding ready in `packages/shared/test/db/` (terminal payment end-to-end, idempotency on webhook retry, tenant isolation)
+- All three changes (migration, two functions, webhook handler) require local Supabase dev server + test fixtures to validate; currently awaiting Stripe test account key (dev env)
+
+---
+
 ## June 9, 2026 — Issue #414 implemented: dollar-entry money inputs in admin menu forms
 
 Implemented the input-UX polish from #414 without changing storage semantics: prices still persist as integer cents end-to-end.

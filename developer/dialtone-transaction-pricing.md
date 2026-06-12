@@ -90,13 +90,13 @@ Two non-DialTone costs the restaurant bears at cost (no markup), surfaced on the
 
 Tap to Pay is a **Pro / Enterprise feature**. The opt-in toggle (`restaurants.tap_to_pay_enabled`) is gated on `plan_tier IN ('pro','enterprise')` both in the admin UI and at the `pos_connection_token` Edge Function (server-side guard).
 
-When a Tap to Pay charge is created via `pos_create_payment`, the scoping rule above applies unchanged:
+When a Tap to Pay charge is created via `pos_create_payment`, the scoping rule is:
 
-- `source='voice'` order paid via tap (caller comes in to pay in person instead of using the SMS link) → DialTone fee at the restaurant's tier %
-- `source='manual'` (Phase 1 — pay an existing walk-up order) → `application_fee_amount = 0`
-- `source='terminal'` (Phase 2 — POS walk-in) → `application_fee_amount = 0`
+- `source='terminal'` (all cases: fresh walk-in or voice-order paid in-person) → **flat 1.5% (150 bps) DialTone `application_fee_amount`**
 
-Tap to Pay's revenue impact is therefore mostly indirect (it's a feature that supports Pro tier monthly retention), not a direct transaction-fee source. The direct fee revenue is dominated by the SMS-link Checkout path on voice orders.
+**Rationale:** Monthly subscription raised to fund constant transaction rate. Restaurants prefer predictable month + flat per-order fee. The flat 1.5% applies equally whether a staff member enters the order fresh (walk-in) or accepts a voice-order customer paying in-person. This eliminates tier variation and simplifies operations.
+
+All other sources unchanged: `source='voice'` and `source='manual'` via the SMS-link or admin paths continue to apply their tiered fee % per `plan_tier`.
 
 See [tap-to-pay-plan.md](tap-to-pay-plan.md) and tracker [#281](https://github.com/ByteStreams-AI/dialtone/issues/281).
 

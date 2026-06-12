@@ -35,6 +35,7 @@ const HANDLED_EVENT_TYPES = new Set([
   'checkout.session.completed',
   'checkout.session.expired',
   'payment_intent.payment_failed',
+  'payment_intent.succeeded', // Tap to Pay (card_present) on connected account
 ]);
 
 Deno.serve(async (req) => {
@@ -84,7 +85,9 @@ Deno.serve(async (req) => {
     const paymentIntentId =
       typeof data['payment_intent'] === 'string'
         ? (data['payment_intent'] as string)
-        : null;
+        : typeof data['id'] === 'string' && event.type.startsWith('payment_intent.')
+          ? (data['id'] as string)
+          : null;
     const amountTotal =
       typeof data['amount_total'] === 'number'
         ? (data['amount_total'] as number)
@@ -133,6 +136,20 @@ Deno.serve(async (req) => {
         paymentIntentId,
         sessionId: typeof data['id'] === 'string' ? (data['id'] as string) : null,
       });
+    } else if (event.type === 'payment_intent.succeeded') {
+      // Tap to Pay (card_present) on connected account. Webhook payloads carry
+      // payment_method as an id string, so key off payment_method_types.
+      const paymentMethodTypes = Array.isArray(data['payment_method_types'])
+        ? data['payment_method_types'].filter((value): value is string => typeof value === 'string')
+        : [];
+      if (paymentMethodTypes.includes('card_present')) {
+        // Same flow as checkout.session.completed: mark paid + send confirmation SMS
+        await applyCheckoutSessionPaid(client, {
+          orderId,
+          paymentIntentId,
+          sessionId: null, // Terminal doesn't have a session_id
+        });
+      }
     } else if (
       event.type === 'payment_intent.payment_failed' ||
       event.type === 'checkout.session.expired'

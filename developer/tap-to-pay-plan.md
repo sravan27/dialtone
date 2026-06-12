@@ -25,17 +25,21 @@
 | Opt-in | Per-restaurant `restaurants.tap_to_pay_enabled` (off by default), flipped in admin **Settings → Payments**; gated on `plan_tier IN ('pro','enterprise')` ([#303](https://github.com/ByteStreams-AI/dialtone/issues/303)). |
 | Tipping (v1) | Keep the **SMS-link** tip flow. Tap to Pay has **no reader screen**, so there is no on-device customer tip prompt; staff-entered in-app tipping is deferred to Phase 5. |
 
-### Platform fee on Tap to Pay — RESOLVED (June 8, 2026): flat 1.5%
+### Platform fee on Tap to Pay — RESOLVED (June 11, 2026): flat 1.5%
 
-Earlier this conflicted: **#282** said "DialTone's cut is taken via `application_fee_amount`," while the original fee-scope decision (`project_dialtone_fee_scope`) charged the platform fee **only** on agent-handled orders (`source='voice'`), with walk-up/terminal/cash → 0.
+**Canonical rate:** All `source='terminal'` orders → **flat 1.5% (150 bps) DialTone `application_fee_amount`**, regardless of plan tier, whether walk-in or voice order paid in-person.
 
-**Resolution:** an in-person Tap to Pay charge carries a **flat 1.5% (150 bps) DialTone `application_fee_amount`** on `source='terminal'`, applied via Direct Charge on the connected account. This is intentionally **lower than the voice tiers** (Pilot 4% / Starter 3% / Pro 2%) because the agent didn't handle the order — the 1.5% covers platform + Connect cost on in-person volume.
+**Rationale:** Monthly subscription raised to fund a constant transaction rate. Research shows restaurants prefer predictable month + flat per-order fee over tier variation. This simplifies pricing communication and operations.
 
-`pos_create_payment` computes it through the **same shared tiered-fee helper** used by the SMS-link Direct Charge work ([#304](https://github.com/ByteStreams-AI/dialtone/issues/304)); the helper gains a `source='terminal'` → 150 bps branch.
+**Scoping:**
+- Walk-in order entered fresh in POS + tapped to pay → 1.5%
+- Voice order (pending_payment) paid in-person via Tap to Pay → 1.5% (same flat rate, not agent tier)
 
-**Confirmed (June 8):** the 1.5% is **flat across all plan tiers** — not the per-tier `transaction_fee_bps`. It's a distinct, new pricing line for in-person volume. The Tap to Pay opt-in is still gated on `plan_tier IN ('pro','enterprise')` (#303); only *availability* is tier-gated, the *rate* is flat.
+`pos_create_payment` computes it: `application_fee_amount = Math.round(order.food_subtotal_cents * 150 / 10000)` (fixed 150 bps).
 
-**Still to confirm (easy to change in the helper):** base = **food subtotal** (mirrors the voice fee base), not total — so tax + tip are not marked up.
+**Base:** food subtotal (mirrors the voice fee base), not total — so tax + tip are not marked up.
+
+**Gating:** The Tap to Pay *feature* is still gated on `plan_tier IN ('pro','enterprise')` (#303); only *availability* is tier-gated. The *rate* (1.5%) is flat across all restaurants that have the feature enabled.
 
 ---
 
@@ -92,7 +96,7 @@ The POS app authenticates staff against the **same** Supabase project (same `aut
 
 ### DB migration
 
-> Use the next free migration number at merge time. Head is currently `0049`; **[#428](https://github.com/ByteStreams-AI/dialtone/issues/428) also wants the next slot** — coordinate so the sequence stays gap-free.
+> Use the next free migration number at merge time. Head is currently `0053`; **coordinate with [#428](https://github.com/ByteStreams-AI/dialtone/issues/428)** (demo-order-hiding, may also want the next slot) so the sequence stays gap-free.
 
 ```sql
 -- 1. Add 'terminal' source to orders
