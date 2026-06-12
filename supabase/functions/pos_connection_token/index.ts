@@ -50,11 +50,6 @@ import { serviceClient } from '../_shared/supabase.ts';
 const InputSchema = z.object({
   location_id: z.string().uuid().optional(),
 });
-
-interface ConnectionTokenResponse {
-  secret: string;
-}
-
 Deno.serve(async (req) => {
   const preflight = handlePreflight(req);
   if (preflight) return preflight;
