@@ -2,8 +2,9 @@
  * stripe_connect_start — owner-gated Stripe Connect (Standard) onboarding (#302).
  *
  * Creates the restaurant's Standard connected account on first connect
- * (requesting card_payments + transfers + card_present so it is Tap-to-Pay
- * ready — TTP-021c), persists `restaurants.stripe_account_id`, then mints a
+ * (requesting card_payments + transfers; card_present is NOT a Connect
+ * capability — see _shared/stripe.ts createConnectAccount, TTP-021c-v),
+ * persists `restaurants.stripe_account_id`, then mints a
  * single-use hosted-onboarding Account Link and returns its URL. The admin
  * Settings → Payments page redirects the owner to that URL.
  *

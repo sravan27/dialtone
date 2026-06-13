@@ -378,6 +378,70 @@ export async function createAccountLink(input: CreateAccountLinkInput): Promise<
   return { mode: 'live', url: json.url };
 }
 
+export interface TerminalLocationAddress {
+  line1: string;
+  line2?: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  country: string;
+}
+
+export interface CreateTerminalLocationInput {
+  displayName: string;
+  address: TerminalLocationAddress;
+  connectedAccountId: string;
+}
+
+export interface TerminalLocationOutcome {
+  id: string;
+  mode: 'live' | 'mock';
+}
+
+/**
+ * Create a Stripe Terminal Location on the connected account (TTP-021d). A
+ * Location is a prerequisite for in-person payments — `pos_connection_token`
+ * 404s `not_configured` until `locations.stripe_terminal_location_id` is set.
+ * Created on the CONNECTED account via the `Stripe-Account` header (Direct-charge
+ * model — the restaurant owns its readers). Mock-aware: no `STRIPE_SECRET_KEY`
+ * → `tml_mock_…`.
+ */
+export async function createTerminalLocation(
+  input: CreateTerminalLocationInput,
+): Promise<TerminalLocationOutcome> {
+  const secret = optionalEnv('STRIPE_SECRET_KEY');
+  const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+
+  if (!secret) {
+    if (mockMode === 'never') {
+      throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    return { id: `tml_mock_${input.connectedAccountId}`, mode: 'mock' };
+  }
+
+  const params: Record<string, string> = {
+    display_name: input.displayName,
+    'address[line1]': input.address.line1,
+    'address[city]': input.address.city,
+    'address[state]': input.address.state,
+    'address[postal_code]': input.address.postalCode,
+    'address[country]': input.address.country,
+  };
+  if (input.address.line2) params['address[line2]'] = input.address.line2;
+
+  const res = await fetch(`${STRIPE_API_BASE}/terminal/locations`, {
+    method: 'POST',
+    headers: stripeHeaders(secret, input.connectedAccountId),
+    body: new URLSearchParams(params).toString(),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Stripe terminal/locations create failed ${res.status}: ${text.slice(0, 500)}`);
+  }
+  const json = (await res.json()) as { id?: string };
+  return { id: String(json.id ?? ''), mode: 'live' };
+}
+
 /**
  * Create a Stripe Embedded Checkout Session. Returns a `client_secret`
  * for the React `<EmbeddedCheckout>` component to consume; the customer

@@ -124,8 +124,13 @@ Task IDs (`TTP-###`) are stable references for cross-linking; milestone IDs (`M0
         `capabilities[card_present]` with `parameter_unknown`). The Terminal gate is `card_payments`,
         which Standard supports and auto-activates on onboarding. Nothing card_present-shaped to provision;
         Standard stays. Remaining readiness is mechanical (Location + Apple), not an account-type question.
-  - [ ] **TTP-021d** **Create a Terminal Location** on the connected account; write its id to
-        `locations.stripe_terminal_location_id` (null today → `pos_connection_token` 404s `not_configured`)
+  - [~] **TTP-021d** **Create a Terminal Location** on the connected account; write its id to
+        `locations.stripe_terminal_location_id` (null today → `pos_connection_token` 404s `not_configured`).
+        **Backend shipped (#468):** owner-gated `stripe_connect_terminal_location` Edge Function +
+        mock-aware `createTerminalLocation` helper (creates on the connected account via `Stripe-Account`;
+        idempotent; 422 `address_incomplete` if the location row lacks an address). **Admin trigger (#469):**
+        "Set up reader location" button on Settings → Payments (stacked on #467). **Remaining:** run it live
+        once a staging account finishes onboarding.
 - [ ] **TTP-022** 🔴 **Connect webhook endpoint** subscribed to **connected-account** `payment_intent.succeeded`
       (Direct-Charge events fire on the connected account, not the platform stream; order still resolves via
       `metadata`). Keys + account + webhook must all live in the **same** Stripe env. Add to the prod runbook.

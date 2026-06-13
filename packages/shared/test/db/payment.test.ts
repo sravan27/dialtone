@@ -2732,3 +2732,121 @@ describe('stripe_connect onboarding (#302)', () => {
     expect(data?.stripe_onboarding_complete).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Terminal Location setup (#302 TTP-021d) — stripe_connect_terminal_location
+// ---------------------------------------------------------------------------
+
+describe('stripe_connect_terminal_location (#302 TTP-021d)', () => {
+  // Rival Ramen's seeded Wicker Park location (full address — see seed.sql).
+  const RIVAL_LOCATION_ID = '44444444-4444-4444-4444-444444444444';
+  let originalAccountId: string | null = null;
+  let originalTerminalLocationId: string | null = null;
+
+  beforeAll(async () => {
+    const { data: r } = await serviceClient
+      .from('restaurants')
+      .select('stripe_account_id')
+      .eq('id', RIVAL_RAMEN_ID)
+      .single();
+    originalAccountId = r?.stripe_account_id ?? null;
+    const { data: loc } = await serviceClient
+      .from('locations')
+      .select('stripe_terminal_location_id')
+      .eq('id', RIVAL_LOCATION_ID)
+      .single();
+    originalTerminalLocationId = loc?.stripe_terminal_location_id ?? null;
+  });
+
+  afterAll(async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({ stripe_account_id: originalAccountId })
+      .eq('id', RIVAL_RAMEN_ID);
+    await serviceClient
+      .from('locations')
+      .update({ stripe_terminal_location_id: originalTerminalLocationId })
+      .eq('id', RIVAL_LOCATION_ID);
+  });
+
+  it('409 not_connected when the restaurant has no stripe_account_id', async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({ stripe_account_id: null })
+      .eq('id', RIVAL_RAMEN_ID);
+
+    const token = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'stripe_connect_terminal_location',
+      { restaurant_id: RIVAL_RAMEN_ID },
+      `Bearer ${token}`,
+    );
+    expect(status).toBe(409);
+    expect(json.status).toBe('not_connected');
+  });
+
+  it('forbids a non-owner (cross-tenant staff token)', async () => {
+    const token = await accessTokenFor('staff@suissushi.test');
+    const { status, json } = await callFn<{ status: string }>(
+      'stripe_connect_terminal_location',
+      { restaurant_id: RIVAL_RAMEN_ID },
+      `Bearer ${token}`,
+    );
+    expect(status).toBe(403);
+    expect(json.status).toBe('forbidden');
+  });
+
+  it('owner: creates a Terminal Location and persists it to the primary location', async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({ stripe_account_id: `acct_mock_${RIVAL_RAMEN_ID}` })
+      .eq('id', RIVAL_RAMEN_ID);
+    await serviceClient
+      .from('locations')
+      .update({ stripe_terminal_location_id: null })
+      .eq('id', RIVAL_LOCATION_ID);
+
+    const token = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{
+      status: string;
+      terminal_location_id: string;
+      location_id: string;
+      already_configured: boolean;
+    }>('stripe_connect_terminal_location', { restaurant_id: RIVAL_RAMEN_ID }, `Bearer ${token}`);
+
+    expect(status).toBe(200);
+    expect(json.already_configured).toBe(false);
+    expect(json.location_id).toBe(RIVAL_LOCATION_ID);
+    // Mock helper id = tml_mock_<connectedAccountId>.
+    expect(json.terminal_location_id).toBe(`tml_mock_acct_mock_${RIVAL_RAMEN_ID}`);
+
+    const { data } = await serviceClient
+      .from('locations')
+      .select('stripe_terminal_location_id')
+      .eq('id', RIVAL_LOCATION_ID)
+      .single();
+    expect(data?.stripe_terminal_location_id).toBe(`tml_mock_acct_mock_${RIVAL_RAMEN_ID}`);
+  });
+
+  it('is idempotent: a second call returns the existing location, already_configured=true', async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({ stripe_account_id: `acct_mock_${RIVAL_RAMEN_ID}` })
+      .eq('id', RIVAL_RAMEN_ID);
+    await serviceClient
+      .from('locations')
+      .update({ stripe_terminal_location_id: 'tml_existing_test' })
+      .eq('id', RIVAL_LOCATION_ID);
+
+    const token = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{
+      status: string;
+      terminal_location_id: string;
+      already_configured: boolean;
+    }>('stripe_connect_terminal_location', { restaurant_id: RIVAL_RAMEN_ID }, `Bearer ${token}`);
+
+    expect(status).toBe(200);
+    expect(json.already_configured).toBe(true);
+    expect(json.terminal_location_id).toBe('tml_existing_test');
+  });
+});

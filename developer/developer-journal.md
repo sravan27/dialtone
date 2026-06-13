@@ -4,6 +4,18 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 13, 2026 — Terminal Location setup backend (#302, TTP-021d)
+
+The last per-account gate before Tap to Pay can mint reader tokens: a Stripe **Terminal Location** on the connected account (until `locations.stripe_terminal_location_id` is set, `pos_connection_token` 404s `not_configured`). Shipped the backend:
+
+- **`createTerminalLocation`** in `_shared/stripe.ts` — `POST /v1/terminal/locations` on the **connected** account (`Stripe-Account` header, Direct-charge model — the restaurant owns its readers). Mock-aware (`tml_mock_…`), same pattern as the other Connect/Terminal helpers.
+- **`stripe_connect_terminal_location`** Edge Function — owner-gated (account setup, same bar as `stripe_connect_start`). Resolves the restaurant's primary active location (or an explicit `location_id`), pulls its address from the `locations` row, creates the Location, and persists the id. **Idempotent** (returns the existing id if already set — Stripe locations have no external-key dedupe). Returns **422 `address_incomplete`** listing missing address fields rather than 500ing, and **409 `not_connected`** if there's no `stripe_account_id` yet.
+- Integration tests (mock lane): owner-creates-and-persists, idempotent re-call, cross-tenant 403, not_connected 409.
+
+Scope note: kept this PR **backend-only** — the admin trigger (a button on Settings → Payments) is deferred so it lands after #467 (the readiness-badge fix), since both touch that page and I didn't want a conflict. Also fixed a stale `stripe_connect_start` docblock that still claimed the create requests `card_present` (it doesn't — #466).
+
+---
+
 ## June 13, 2026 — Tap-to-Pay readiness re-keyed onto `card_payments`; `card_present` is not a Connect capability (#302 follow-up)
 
 After #466 unblocked Connect onboarding on staging (hosted onboarding renders end-to-end), research into how to provision `card_present` on the created Standard account surfaced the real insight: **`card_present` is not a Connect capability at all — it's a PaymentMethod type.** The capability that gates Stripe Terminal / Tap to Pay on a connected account is **`card_payments`** ([Terminal+Connect direct-charges docs](https://docs.stripe.com/terminal/features/connect.md?connect-charge-type=direct): *"Terminal connected accounts must have the `card_payments` capability"*). This is also exactly why the create 400'd — Stripe doesn't recognize `capabilities[card_present]`.
