@@ -4,6 +4,18 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 13, 2026 — Tap-to-Pay readiness re-keyed onto `card_payments`; `card_present` is not a Connect capability (#302 follow-up)
+
+After #466 unblocked Connect onboarding on staging (hosted onboarding renders end-to-end), research into how to provision `card_present` on the created Standard account surfaced the real insight: **`card_present` is not a Connect capability at all — it's a PaymentMethod type.** The capability that gates Stripe Terminal / Tap to Pay on a connected account is **`card_payments`** ([Terminal+Connect direct-charges docs](https://docs.stripe.com/terminal/features/connect.md?connect-charge-type=direct): *"Terminal connected accounts must have the `card_payments` capability"*). This is also exactly why the create 400'd — Stripe doesn't recognize `capabilities[card_present]`.
+
+**Latent bug this exposed:** `stripe_connect_status` reported `account.capabilities['card_present']`, and the Settings → Payments "Tap to Pay readiness" badge keyed on it. On any real account that field is always absent → `'unrequested'` → the badge would have read "not yet enabled" *forever*, even on a fully Terminal-capable account. (Mock mode hid it: the mock `retrieveConnectAccount` returned a fake `card_present: 'active'`, so the integration test passed against a value that can't exist live.)
+
+**Fix:** re-keyed the readiness path onto `card_payments` end-to-end — `stripe_connect_status` output (dropped the phantom `card_present` field), the `tapToPayReadiness()` UI helper + its state, and the integration test (now asserts `card_payments`). Dropped the fake `card_present` from both mock-mode capability objects so the mock matches Stripe's real shape. Docs (AGENTS.md, tap-to-pay-status.md) reframed: `card_present` is a PaymentMethod type; full Tap-to-Pay readiness = `card_payments` active **+** a Terminal Location (TTP-021d) **+** Apple entitlement/terms (TTP-024). This fully resolves TTP-021c-v — the original "can the platform provision card_present on Standard?" question was malformed; there's nothing card_present-shaped to provision, so Standard stays.
+
+**Adjacent progress (June 13):** bundle IDs reserved (TTP-010) and the Apple `proximity-reader.payment.acceptance` distribution entitlement filed (TTP-024, the multi-week long pole).
+
+---
+
 ## June 12, 2026 — Stripe Connect (Standard) onboarding in admin (#302, PRs #464 + #465) — shipped to staging; create-account 500 resolved (`card_present` not requestable on a Standard create)
 
 Built the owner-facing Stripe Connect onboarding flow — the hard gate (TTP-021 / #302) before Tap to Pay or SMS-link Direct Charge can move real money. Account type decided: **Standard** (lowest platform liability, least onboarding to build, restaurant owns bank/dashboard/disputes, cleanest alongside Square/Toast — see `developer/tap-to-pay-status.md` TTP-021a).

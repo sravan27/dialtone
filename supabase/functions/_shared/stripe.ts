@@ -245,10 +245,11 @@ function parseConnectAccount(raw: unknown): ConnectAccount {
  * its Stripe account/dashboard and bears refund/dispute/negative-balance
  * liability; the platform takes its cut via `application_fee` on Direct
  * Charges. We request only `card_payments` + `transfers` here. `card_present`
- * is NOT requestable at creation on a Standard account — Stripe 400s it with
- * `parameter_unknown` (resolved TTP-021c-v, June 12 2026) — so Tap-to-Pay
- * readiness (`card_present` + the Terminal/Tap-to-Pay services agreement) is a
- * separate post-onboarding step (TTP-021c), not part of the create call.
+ * is NOT a Connect capability — it's a PaymentMethod type — and Stripe 400s a
+ * Standard create that requests it with `parameter_unknown` (resolved TTP-021c-v,
+ * June 12 2026). The capability that gates Terminal / Tap to Pay is `card_payments`;
+ * full Tap-to-Pay readiness additionally needs a Terminal Location on the account
+ * (TTP-021d), provisioned post-onboarding — not part of the create call.
  */
 export async function createConnectAccount(
   input: CreateConnectAccountInput,
@@ -267,7 +268,7 @@ export async function createConnectAccount(
         charges_enabled: false,
         payouts_enabled: false,
         details_submitted: false,
-        capabilities: { card_payments: 'inactive', transfers: 'inactive', card_present: 'inactive' },
+        capabilities: { card_payments: 'inactive', transfers: 'inactive' },
       },
     };
   }
@@ -317,7 +318,7 @@ export async function retrieveConnectAccount(accountId: string): Promise<Connect
         charges_enabled: true,
         payouts_enabled: true,
         details_submitted: true,
-        capabilities: { card_payments: 'active', transfers: 'active', card_present: 'active' },
+        capabilities: { card_payments: 'active', transfers: 'active' },
       },
     };
   }

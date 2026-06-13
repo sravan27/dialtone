@@ -2670,7 +2670,7 @@ describe('stripe_connect onboarding (#302)', () => {
     expect(json.status).toBe('forbidden');
   });
 
-  it('status: retrieves account, syncs stripe_onboarding_complete, reports card_present', async () => {
+  it('status: retrieves account, syncs stripe_onboarding_complete, reports card_payments', async () => {
     await serviceClient
       .from('restaurants')
       .update({ stripe_account_id: `acct_mock_${RIVAL_RAMEN_ID}`, stripe_onboarding_complete: false })
@@ -2681,14 +2681,16 @@ describe('stripe_connect onboarding (#302)', () => {
       status: string;
       connected: boolean;
       onboarding_complete: boolean;
-      card_present: string;
+      card_payments: string;
     }>('stripe_connect_status', { restaurant_id: RIVAL_RAMEN_ID }, `Bearer ${token}`);
 
     expect(status).toBe(200);
     expect(json.connected).toBe(true);
     // Mock retrieve returns a fully-enabled account.
     expect(json.onboarding_complete).toBe(true);
-    expect(json.card_present).toBe('active');
+    // card_payments is the Terminal/Tap-to-Pay capability (not card_present,
+    // which is a PaymentMethod type, not a Connect capability).
+    expect(json.card_payments).toBe('active');
 
     const { data } = await serviceClient
       .from('restaurants')

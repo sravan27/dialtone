@@ -4,9 +4,12 @@ Single-glance checklist of all Tap to Pay efforts: what's shipped, what's blocki
 go-live, and what's still ahead. Companion to the design doc
 [tap-to-pay-plan.md](tap-to-pay-plan.md) (the *how*) — this file is the *where we are*.
 
-**Last updated:** June 12, 2026
-**Current state:** Phase 3 MVP **backend** shipped (#462 / #463, migration `0054`). No real
-charge possible yet — blocked on Connect onboarding (#302). POS app not started.
+**Last updated:** June 13, 2026
+**Current state:** Phase 3 MVP **backend** shipped (#462 / #463, migration `0054`). Connect
+onboarding (#302) now works end-to-end on staging — `createConnectAccount` fixed (#466) and the
+readiness badge re-keyed onto `card_payments` (follow-up to #466). No real charge yet — remaining
+gates: Terminal Location (TTP-021d), Connect webhook (TTP-022), Terminal enable (TTP-023), Apple
+entitlement (TTP-024, filed), POS app (M4). Bundle ID reserved + Apple entitlement filed (June 13).
 
 Legend: `[x]` done · `[ ]` not started · 🔴 hard go-live blocker · 🟠 long lead time
 Task IDs (`TTP-###`) are stable references for cross-linking; milestone IDs (`M0`–`M6`) group them.
@@ -33,7 +36,7 @@ Task IDs (`TTP-###`) are stable references for cross-linking; milestone IDs (`M0
 - [x] **TTP-007** Opt-in = `restaurants.tap_to_pay_enabled` (gated on `plan_tier IN (pro,enterprise)`)
 - [x] **TTP-008** Tipping v1 = keep **SMS-link** tip flow (no on-device prompt)
 - [x] **TTP-009** **Platform fee = flat 1.5% (150 bps)** on `source='terminal'`, all tiers — locked June 11
-- [ ] **TTP-010** **Bundle IDs** picked + reserved (App Store Connect + Play Console) — *open, blocks Apple entitlement (TTP-024)*
+- [x] **TTP-010** **Bundle IDs** picked + reserved (App Store Connect + Play Console) — *reserved June 13; unblocked TTP-024*
 
 ---
 
@@ -68,9 +71,12 @@ Task IDs (`TTP-###`) are stable references for cross-linking; milestone IDs (`M0
 
 > **Account type: Standard** (decided June 12 — see TTP-021a). Model and ship Standard.
 >
-> **Reality check (June 12):** A test-mode **Standard** connected account already exists
-> (`acct_…`, Payments + Payouts active). But its capability list has **no `card_present`** —
-> so it is payments-ready, **not** Terminal-ready. The current voice/SMS charge path is a
+> **Reality check (June 12, corrected):** A test-mode **Standard** connected account already
+> exists (`acct_…`, Payments + Payouts active, `card_payments` active). **`card_present` is NOT a
+> Connect capability** — it's a PaymentMethod *type* — and **`card_payments` is the capability that
+> gates Terminal / Tap to Pay**. So at the capability level this account *is* Terminal-capable; the
+> real remaining per-account gap is a **Terminal Location** (TTP-021d) plus the Apple entitlement +
+> on-device terms (TTP-024), not a missing capability. The current voice/SMS charge path is a
 > **platform charge**, not Direct Charge (#304 unbuilt), so the `pos_*` Tap to Pay path is the
 > **first** code that actually charges on a connected account. Model the whole flow in **one**
 > Stripe environment first (sandbox **or** legacy test — not mixed), then repeat for live.
@@ -84,11 +90,15 @@ Task IDs (`TTP-###`) are stable references for cross-linking; milestone IDs (`M0
 > running real onboarding in staging (TTP-021b–d), the Connect webhook subscription (TTP-022), and
 > Terminal product enable (TTP-023).
 >
-> **Staging 500 RESOLVED (June 12):** "Connect Stripe" 500'd on `createConnectAccount` because the
-> create requested `capabilities[card_present][requested]` — Stripe rejects it on a **Standard**
-> create with `parameter_unknown` ("Received unknown parameter: capabilities[card_present]"). Fix:
-> request only `card_payments`+`transfers` at creation; `card_present` is provisioned post-onboarding
-> (TTP-021c). This answers TTP-021c-v (see below).
+> **Staging 500 RESOLVED + onboarding live (June 12–13):** "Connect Stripe" 500'd on
+> `createConnectAccount` because the create requested `capabilities[card_present][requested]` — Stripe
+> rejects it on a **Standard** create with `parameter_unknown` ("Received unknown parameter:
+> capabilities[card_present]"). Root insight: **`card_present` isn't a Connect capability at all** —
+> it's a PaymentMethod type. Fix (#466, merged → staging): request only `card_payments`+`transfers`;
+> hosted onboarding now renders end-to-end on staging. **Readiness-badge bug also fixed (follow-up to #466):**
+> `stripe_connect_status` + the Settings → Payments badge keyed on a non-existent `card_present`
+> capability (always `unrequested` → badge never lit) — re-keyed onto `card_payments`. This fully
+> answers TTP-021c-v (see below).
 
 ### M2 gates
 
@@ -96,32 +106,34 @@ Task IDs (`TTP-###`) are stable references for cross-linking; milestone IDs (`M0
   - [x] **TTP-021a** **Account type decided: Standard** (June 12). Lowest platform liability (restaurant
         owns refunds/disputes/negative balance), least #302 onboarding to build (Stripe-hosted/OAuth),
         restaurant owns its own bank + dashboard, cleanest alongside Square/Toast, and it's what the
-        test account already is. *Open verify (TTP-021c-v):* confirm `card_present` + the Terminal Location
-        can be **enabled platform-side** on a Standard account without forcing the restaurant into Stripe's
-        dashboard — the provisioning *mechanism*, not whether `card_present` is needed (it always is). If
-        the mechanism is too restrictive, revisit Express. Model + ship the same type.
+        test account already is. *Verified (TTP-021c-v, RESOLVED):* the Terminal gate is the
+        `card_payments` capability — requestable and auto-active on Standard — and there is **no
+        `card_present` capability** to provision (it's a PaymentMethod type). So Standard is not
+        restrictive here; the choice stays Standard.
   - [ ] **TTP-021b** Connected account onboarded: `charges_enabled` + `payouts_enabled`,
         `restaurants.stripe_account_id` = real `acct_…`, `stripe_onboarding_complete = true`
-  - [ ] **TTP-021c** **`card_present` capability active** + Stripe **Terminal / Tap to Pay services
-        agreement** accepted on the connected account. **Required, unconditional** — Tap to Pay *is* a
-        card-present payment; the account cannot tap-to-pay without it. This is the actual gap today
-        (the existing account has every capability *except* `card_present`), *not* generic onboarding.
-  - [x] **TTP-021c-v** *(RESOLVED June 12)* `card_present` **cannot** be requested at account-**creation**
-        time on a Standard account — Stripe 400s the create with `parameter_unknown` for
-        `capabilities[card_present]`. So the create requests only `card_payments`+`transfers`; the account
-        onboards as payments-ready. **Open sub-question for TTP-021c:** the *provisioning mechanism* for
-        `card_present` on the now-created Standard account — whether the platform can request it via a
-        post-onboarding `accounts.update` / Terminal-terms call, or the restaurant must enable Tap to Pay
-        in their own Stripe dashboard. This is the friction point that could still reopen Standard-vs-Express
-        (TTP-021a); creation-time requestability is settled (no).
+  - [ ] **TTP-021c** **`card_payments` capability active** on the connected account (the Terminal /
+        Tap-to-Pay gate; goes active when onboarding completes) **+ a Terminal Location** (TTP-021d)
+        **+ the Apple entitlement + on-device Tap-to-Pay terms** (TTP-024, device-side). **There is no
+        `card_present` capability** — Tap to Pay *is* card-present, but `card_present` is a PaymentMethod
+        type, not something to enable on the account. The real per-account gap today is the **Terminal
+        Location**, not a missing capability.
+  - [x] **TTP-021c-v** *(RESOLVED June 12)* The original question ("can the platform provision
+        `card_present` on a Standard account?") was malformed — **`card_present` is not a Connect
+        capability** (it's a PaymentMethod type; Stripe 400s a Standard create that requests
+        `capabilities[card_present]` with `parameter_unknown`). The Terminal gate is `card_payments`,
+        which Standard supports and auto-activates on onboarding. Nothing card_present-shaped to provision;
+        Standard stays. Remaining readiness is mechanical (Location + Apple), not an account-type question.
   - [ ] **TTP-021d** **Create a Terminal Location** on the connected account; write its id to
         `locations.stripe_terminal_location_id` (null today → `pos_connection_token` 404s `not_configured`)
 - [ ] **TTP-022** 🔴 **Connect webhook endpoint** subscribed to **connected-account** `payment_intent.succeeded`
       (Direct-Charge events fire on the connected account, not the platform stream; order still resolves via
       `metadata`). Keys + account + webhook must all live in the **same** Stripe env. Add to the prod runbook.
 - [ ] **TTP-023** 🔴 **Stripe Terminal product enabled** + platform approved for **Tap to Pay** (staging **and** prod)
-- [ ] **TTP-024** 🟠 **#283 / #282 — Apple `proximity-reader.payment.acceptance` entitlement**
-      (multi-week approval; longest lead — start the moment bundle IDs (TTP-010) are reserved)
+- [~] **TTP-024** 🟠 **#283 / #282 — Apple `com.apple.developer.proximity-reader.payment.acceptance`
+      entitlement** — **distribution entitlement FILED June 13** (multi-week Apple ops review; the long
+      pole). Dev tier auto-approves; lives on the `dialtone_pos` App ID (#284), attached once the app is
+      scaffolded + provisioning profiles regenerated.
 - [ ] **TTP-025** **Admin Settings → Payments toggle** for `tap_to_pay_enabled`
       (not built in #462; only settable via SQL today)
 

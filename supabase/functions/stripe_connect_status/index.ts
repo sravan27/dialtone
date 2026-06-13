@@ -12,7 +12,12 @@
  * Input:  `{ restaurant_id: uuid }`
  * Output: `{ status: 'ok', connected: boolean, account_id?, charges_enabled?,
  *            payouts_enabled?, details_submitted?, onboarding_complete?,
- *            card_present?, card_payments? }`
+ *            card_payments? }`
+ *
+ * NOTE: `card_payments` (not `card_present`) is the capability that gates
+ * Terminal / Tap to Pay. `card_present` is a PaymentMethod *type*, not a Connect
+ * capability — Stripe doesn't expose it as one — so reporting it always read
+ * 'unrequested' and the readiness badge never lit. See TTP-021c.
  * Errors: 401 unauthorized · 403 forbidden · 500 Stripe/DB failure
  */
 
@@ -109,7 +114,6 @@ Deno.serve(async (req) => {
       payouts_enabled: account.payouts_enabled,
       details_submitted: account.details_submitted,
       onboarding_complete: onboardingComplete,
-      card_present: account.capabilities['card_present'] ?? 'unrequested',
       card_payments: account.capabilities['card_payments'] ?? 'unrequested',
     });
   } catch (err) {

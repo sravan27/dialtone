@@ -5,10 +5,11 @@
  * Connect flow (#302): owners start/continue/manage hosted onboarding via the
  * `stripe_connect_start` Edge Function (which creates-or-reuses a Standard
  * connected account and mints an Account Link), and the page reads live
- * account state from `stripe_connect_status` — `card_present` for Tap-to-Pay
- * readiness and `payouts_enabled` so "Connected" can't show while payouts are
- * blocked. On mount it pulls live status whenever an account exists (neither
- * `card_present` nor `payouts_enabled` is persisted, so a DB-only read would
+ * account state from `stripe_connect_status` — `card_payments` for Tap-to-Pay
+ * readiness (that's the capability that gates Terminal; `card_present` is a
+ * PaymentMethod type, not a capability) and `payouts_enabled` so "Connected"
+ * can't show while payouts are blocked. On mount it pulls live status whenever
+ * an account exists (neither is persisted, so a DB-only read would
  * false-negative the badges). Managers may view; only owners may mutate.
  */
 
@@ -42,10 +43,15 @@ async function callConnectFn(
   return { status: res.status, json };
 }
 
-/** Stripe capability state → a Tap-to-Pay readiness label + tone. */
-function tapToPayReadiness(cardPresent: string | null): { label: string; tone: 'green' | 'amber' | 'stone' } {
-  if (cardPresent === 'active') return { label: 'Tap to Pay: ready', tone: 'green' };
-  if (cardPresent === 'pending') return { label: 'Tap to Pay: pending Stripe verification', tone: 'amber' };
+/**
+ * Stripe capability state → a Tap-to-Pay readiness label + tone. Keyed on the
+ * `card_payments` capability — that's what gates Terminal / Tap to Pay on the
+ * connected account. (`card_present` is a PaymentMethod type, not a capability,
+ * so it never appears in account.capabilities.)
+ */
+function tapToPayReadiness(cardPayments: string | null): { label: string; tone: 'green' | 'amber' | 'stone' } {
+  if (cardPayments === 'active') return { label: 'Tap to Pay: ready', tone: 'green' };
+  if (cardPayments === 'pending') return { label: 'Tap to Pay: pending Stripe verification', tone: 'amber' };
   return { label: 'Tap to Pay: not yet enabled', tone: 'stone' };
 }
 
@@ -57,7 +63,7 @@ export function PaymentsSettingsPage() {
   const [loading, setLoading] = useState(true);
 
   // Stripe Connect onboarding (#302).
-  const [cardPresent, setCardPresent] = useState<string | null>(null);
+  const [cardPayments, setCardPayments] = useState<string | null>(null);
   const [payoutsEnabled, setPayoutsEnabled] = useState(false);
   const [connectBusy, setConnectBusy] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -100,12 +106,12 @@ export function PaymentsSettingsPage() {
       setStripeAccountId((json['account_id'] as string) ?? stripeAccountId);
       setOnboardingComplete(json['onboarding_complete'] === true);
       setPayoutsEnabled(json['payouts_enabled'] === true);
-      setCardPresent((json['card_present'] as string) ?? null);
+      setCardPayments((json['card_payments'] as string) ?? null);
     } else {
       setStripeAccountId(null);
       setOnboardingComplete(false);
       setPayoutsEnabled(false);
-      setCardPresent(null);
+      setCardPayments(null);
     }
   };
 
@@ -132,7 +138,7 @@ export function PaymentsSettingsPage() {
       setLoading(false);
 
       // Pull live Stripe status whenever an account exists so the Tap-to-Pay
-      // readiness badge (card_present) and payouts-aware "Connected" state are
+      // readiness badge (card_payments) and payouts-aware "Connected" state are
       // correct on first render — neither is persisted, so a DB-only read
       // false-negatives the badges for already-connected restaurants. This also
       // covers the return from hosted onboarding (?connect=return|refresh),
@@ -253,7 +259,7 @@ export function PaymentsSettingsPage() {
                   Tap to Pay readiness
                 </span>
                 {(() => {
-                  const r = tapToPayReadiness(cardPresent);
+                  const r = tapToPayReadiness(cardPayments);
                   return (
                     <span
                       className={`rounded-full px-2.5 py-1 text-xs ${
