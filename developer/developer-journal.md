@@ -4,6 +4,21 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 13, 2026 — Tap to Pay onboarding (#302) + Beverage KDS (#441) shipped to prod (release #470)
+
+Released to prod via `pnpm release:prod` → PR #470 (squash-synced `main → prod`). Two feature tracks landed together:
+
+- **#302 Stripe Connect (Standard) onboarding** — the full stack #464–#469: create-account fix (#466), readiness re-keyed onto `card_payments` (#467), Terminal Location backend (#468, TTP-021d), and the admin "Set up reader location" button (#469). **Validated end-to-end on staging against the real Stripe test API** before release: connect → hosted onboarding → Connected · **Tap to Pay: ready** · Payouts: Enabled · Reader location: **Configured** (a real test Terminal Location created on the connected account). The readiness badge flipping green is the proof of #467 — the old `card_present`-keyed code could never turn it green. Tap to Pay ships **gated off** (`tap_to_pay_enabled=false`) — no real charges until TTP-022/023 + the POS app.
+- **Beverage KDS (#441)** — the #441 stack shipped in the same release.
+
+**Migrations:** prod was at `0050`; `migrate.yml` (production) applied `0051`–`0054` (beverage KDS + tap-to-pay MVP) before the code deploy — dry-run first (confirmed exactly those four, nothing extra), then real apply, verified `0054 | 0054 | 0054`. **`deploy.yml` does not apply migrations**, so this manual gate (staging-first-prod-second) is mandatory for any release carrying a migration file.
+
+**Beverage prod host:** `beverage.dialtone.menu` bound as a Cloudflare **Custom Domain** on the `dialtone-beverage` Worker (the `dialtone-beverage` prod Worker is created by the prod `deploy-beverage` job, so the domain binding happens *after* the deploy). Mirrors staging — the DNS record shows type **"Worker"**, proxied, which is the Custom-Domain signature (not a manual CNAME Route). Universal SSL covers the one-level subdomain; no ACM cert.
+
+**Remaining Tap to Pay (no customer impact):** TTP-022 Connect webhook — Direct-Charge events hit a separate Stripe Connect endpoint with its own secret; **Part-1 code (#472)** teaches `stripe_webhook` to verify `[STRIPE_WEBHOOK_SECRET, STRIPE_CONNECT_WEBHOOK_SECRET]`, with the activation **runbook (#471)** for the operational half. Then TTP-023 (Terminal enable) and the POS app (#284, on the Apple entitlement filed today).
+
+---
+
 ## June 13, 2026 — `stripe_webhook` accepts a Connect signing secret (#302, TTP-022 Part 1)
 
 Implemented the prerequisite code change from the TTP-022 runbook (`developer/tap-to-pay-plan.md`). Direct-Charge `payment_intent.succeeded` (and `account.updated`) fire on the **connected account** and are delivered to a separate Stripe **Connect** webhook endpoint with its **own** signing secret — but `stripe_webhook` verified only `STRIPE_WEBHOOK_SECRET`, so a Connect event would 400 on signature and a tapped order would never flip to `paid`.
