@@ -204,6 +204,74 @@ On receipt:
 
 ---
 
+## TTP-022 — Connect webhook activation (runbook)
+
+**Why this is not purely operational.** Direct-Charge `payment_intent.succeeded` (and `account.updated`) fire on the **connected account**, not the platform account. Stripe delivers connected-account events only to a **Connect webhook endpoint**, which has its **own signing secret** — distinct from the platform endpoint's `STRIPE_WEBHOOK_SECRET`. `stripe_webhook` today verifies only `STRIPE_WEBHOOK_SECRET`, so a Connect event 400s on signature. (This is also why `account.updated` currently only takes effect via the `stripe_connect_status` retrieve fallback, never the webhook — a latent #302 gap this closes.) For Tap to Pay there is **no retrieve fallback**: without this, a tapped order never flips to `paid`.
+
+### Part 1 — Code change (prerequisite PR)
+
+Teach `stripe_webhook` to accept either secret. Add an optional `STRIPE_CONNECT_WEBHOOK_SECRET`; verify against the platform secret, then the connect secret, and accept whichever validates. Sketch (replaces the single-secret block in `supabase/functions/stripe_webhook/index.ts`):
+
+```ts
+const secrets = [
+  optionalEnv('STRIPE_WEBHOOK_SECRET'),          // platform endpoint
+  optionalEnv('STRIPE_CONNECT_WEBHOOK_SECRET'),  // Connect endpoint (TTP-022)
+].filter((s): s is string => Boolean(s));
+
+if (secrets.length > 0) {
+  let verified: StripeWebhookEvent | null = null;
+  let lastReason = 'no_matching_secret';
+  for (const s of secrets) {
+    const v = await verifyStripeSignature(rawBody, signatureHeader, s);
+    if (v.ok) { verified = v.event; break; }
+    lastReason = v.reason;
+  }
+  if (!verified) return jsonResponse({ status: 'bad_signature', reason: lastReason }, 400);
+  event = verified;
+} else {
+  // unchanged mock-mode path (no secret set)
+}
+```
+
+- The event-dispatch logic is **unchanged** — the `payment_intent.succeeded` branch already keys off `payment_method_types` + metadata, which work identically whether the event came from the platform or a connected account.
+- Add a unit test in `packages/shared/test/db/payment.test.ts`: a connect-secret-signed `payment_intent.succeeded` verifies and flips the order. Update the docblock (it currently says "Verify … against `STRIPE_WEBHOOK_SECRET`").
+
+### Part 2 — Stripe + secret setup (per env — **staging first, then prod**)
+
+Register the Connect endpoint in **Stripe Workbench → Shell** (it runs in whatever env you're viewing — this is the fix for the cross-env silent-failure trap; see `developer/m8-live-demo-checklist.md` "Lessons learned"):
+
+```bash
+stripe webhook_endpoints create \
+  --connect \
+  --url https://<project-ref>.supabase.co/functions/v1/stripe_webhook \
+  --enabled-events payment_intent.succeeded \
+  --enabled-events account.updated
+```
+
+`--connect` makes it a connected-accounts endpoint (receives events from every connected account). Copy the returned `whsec_…` (the **Connect** signing secret — different from the platform one) and set it:
+
+```bash
+pnpm supabase secrets set STRIPE_CONNECT_WEBHOOK_SECRET=whsec_… --project-ref <ref>
+pnpm supabase functions deploy stripe_webhook --project-ref <ref>   # pick up the secret
+```
+
+**Env-matching invariant (the #1 failure mode):** the platform API keys + the connected `acct_…` + this Connect webhook must **all live in the same Stripe env** (live vs legacy test vs sandbox). Mismatch = events fire in env A, the endpoint listens in env B, `pending_webhooks: 0`, silent failure.
+
+### Part 3 — Verify
+
+1. `pos_create_payment` for a `pending_payment` order → confirm with a **card-present test PaymentMethod** → Stripe fires `payment_intent.succeeded` on the connected account.
+2. Stripe dashboard → the **Connect** webhook endpoint → Recent deliveries show **200** (not 400 `bad_signature`, not `pending_webhooks: 0`).
+3. DB: order flips to `paid`; a `payment_events` row exists (`kind='stripe_webhook'`, `stripe_event_type='payment_intent.succeeded'`); confirmation SMS dispatched (Telnyx — ensure `DIALTONE_DEBUG_MODE` off).
+4. Bonus: re-run an onboarding completion and confirm `account.updated` now flips `stripe_onboarding_complete` via the webhook (no longer retrieve-only).
+
+### Prod runbook checklist additions
+
+- [ ] `STRIPE_CONNECT_WEBHOOK_SECRET` set on **staging** and **prod** Supabase projects (different value per env)
+- [ ] Connect webhook endpoint id recorded for each env (subscribed to `payment_intent.succeeded` + `account.updated`)
+- [ ] One real card-present test charge verified end-to-end per env
+
+---
+
 ## New repo: `dialtone_pos`
 
 ### Stack

@@ -133,7 +133,12 @@ Task IDs (`TTP-###`) are stable references for cross-linking; milestone IDs (`M0
         once a staging account finishes onboarding.
 - [ ] **TTP-022** 🔴 **Connect webhook endpoint** subscribed to **connected-account** `payment_intent.succeeded`
       (Direct-Charge events fire on the connected account, not the platform stream; order still resolves via
-      `metadata`). Keys + account + webhook must all live in the **same** Stripe env. Add to the prod runbook.
+      `metadata`). Keys + account + webhook must all live in the **same** Stripe env. **Not purely operational —
+      needs a code change first:** Connect events use a *separate* signing secret, but `stripe_webhook` verifies
+      only `STRIPE_WEBHOOK_SECRET`, so add `STRIPE_CONNECT_WEBHOOK_SECRET` and verify against either. Full runbook
+      (code sketch + Workbench Shell `webhook_endpoints create --connect` + per-env secret + verify) in
+      [tap-to-pay-plan.md](tap-to-pay-plan.md) §"TTP-022 — Connect webhook activation". Also closes the latent
+      #302 gap where `account.updated` only works via the status-retrieve fallback, never the webhook.
 - [ ] **TTP-023** 🔴 **Stripe Terminal product enabled** + platform approved for **Tap to Pay** (staging **and** prod)
 - [~] **TTP-024** 🟠 **#283 / #282 — Apple `com.apple.developer.proximity-reader.payment.acceptance`
       entitlement** — **distribution entitlement FILED June 13** (multi-week Apple ops review; the long
