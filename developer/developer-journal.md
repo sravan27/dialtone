@@ -4,6 +4,27 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 12, 2026 — Stripe Connect (Standard) onboarding in admin (#302, PRs #464 + #465) — shipped to staging; create-account 500 resolved (`card_present` not requestable on a Standard create)
+
+Built the owner-facing Stripe Connect onboarding flow — the hard gate (TTP-021 / #302) before Tap to Pay or SMS-link Direct Charge can move real money. Account type decided: **Standard** (lowest platform liability, least onboarding to build, restaurant owns bank/dashboard/disputes, cleanest alongside Square/Toast — see `developer/tap-to-pay-status.md` TTP-021a).
+
+**Shipped (both PRs MERGED to main → deployed to staging):**
+
+- **`stripe_connect_start`** (owner-gated): create-or-reuse a Standard connected account requesting `card_payments` + `transfers` + `card_present`, persist `restaurants.stripe_account_id`, mint an `account_onboarding` Account Link, return its URL. Reuse-on-retry resumes a half-finished onboarding.
+- **`stripe_connect_status`** (owner/manager): retrieve the account, sync `stripe_onboarding_complete`, report `charges_enabled`/`payouts_enabled`/`card_present`.
+- **`stripe_webhook`**: new `account.updated` branch, looked up by `stripe_account_id` (ahead of the order-metadata path; the event object is the Account, not an order).
+- **`_shared/stripe.ts`**: `createConnectAccount` / `retrieveConnectAccount` / `createAccountLink`, all mock-aware (no `STRIPE_SECRET_KEY` → `acct_mock_…` + bounce-back URL).
+- **admin `payments-page.tsx`**: previously a placeholder; now Connect/Continue/Manage + Refresh status + Tap-to-Pay readiness badge + Payouts-to-bank row; owner-gated mutations, manager read-only; pulls live status on mount whenever an account exists (card_present + payouts aren't persisted).
+- No migration — `stripe_account_id` + `stripe_onboarding_complete` already existed.
+
+**#464 review fixes (#465):** (1) readiness false-negative — pull live status on mount, not only on `?connect`/Refresh; (2) `onboarding_complete` now requires `payouts_enabled` too so "Connected" can't show while payouts are blocked; (3) stale docblock rewritten.
+
+**Bug found + fixed:** `restaurant_id` validated with `z.string().uuid()` rejected our tenant IDs. The seed + real tenant IDs are all-same-digit UUIDs (`11111111-…`, `22222222-…`, Al's Place staging `a1500000-…`) that fail zod's RFC-4122 **variant** check, so every `stripe_connect_*` call 400'd "Invalid payload" before auth — this failed CI on #464 and surfaced as "Invalid payload" on staging. Switched both functions to `z.string().min(1)`, matching the `admin_invite_staff` convention. **Lesson: never use `z.string().uuid()` for `restaurant_id` in this codebase.**
+
+**Create-account 500 — diagnosed + fixed (this session):** the staging logs gave the thrown line verbatim — Stripe returned `400 parameter_unknown`: *"Received unknown parameter: capabilities[card_present]. Did you mean card_payments?"*, param `capabilities[card_present]`. So it was candidate (1), and cleanly: `card_present` is **not** a platform-requestable capability at account-**creation** time on a **Standard** account — Stripe doesn't recognize the parameter (it's not "rejected pending terms," it's unknown). `card_payments` + `transfers` are fine (Stripe would have listed them too if not). **Fix:** dropped the single `capabilities[card_present][requested]` param from the Standard create in `_shared/stripe.ts createConnectAccount`; the account now onboards payments-ready, and `card_present` provisioning moves to a separate post-onboarding step (TTP-021c). This **resolves TTP-021c-v** for creation-time requestability (answer: no). Open sub-question that remains under TTP-021c: the *mechanism* to provision `card_present` on the now-created Standard account (platform `accounts.update` / Terminal-terms call vs. the restaurant enabling Tap to Pay in their own dashboard) — that friction is the only thing that could still reopen Standard-vs-Express. **Lesson: on a Standard create, request only `card_payments`+`transfers`; never `card_present` (Stripe 400s `parameter_unknown`).**
+
+---
+
 ## June 11, 2026 — PR #462 review fixes: Terminal webhook wiring + full-amount charge + mock-mode parity
 
 Follow-up pass on the Tap to Pay MVP backend after owner review on PR #462. The original scaffolding was correct, but three wiring defects made the end-to-end flow non-functional: Terminal PaymentIntents lacked order metadata, the webhook looked for `card_present` on the wrong payload field, and `pos_create_payment` charged subtotal instead of total.

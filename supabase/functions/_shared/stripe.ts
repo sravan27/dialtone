@@ -244,11 +244,11 @@ function parseConnectAccount(raw: unknown): ConnectAccount {
  * Create a Standard connected account (#302). Standard = the restaurant owns
  * its Stripe account/dashboard and bears refund/dispute/negative-balance
  * liability; the platform takes its cut via `application_fee` on Direct
- * Charges. We request `card_present` at creation so the account is
- * Tap-to-Pay-ready (TTP-021c). Whether Stripe grants a platform-requested
- * `card_present` on a *Standard* account is the open question (TTP-021c-v);
- * if it rejects, the Stripe error surfaces to the caller rather than silently
- * shipping a payments-only account.
+ * Charges. We request only `card_payments` + `transfers` here. `card_present`
+ * is NOT requestable at creation on a Standard account — Stripe 400s it with
+ * `parameter_unknown` (resolved TTP-021c-v, June 12 2026) — so Tap-to-Pay
+ * readiness (`card_present` + the Terminal/Tap-to-Pay services agreement) is a
+ * separate post-onboarding step (TTP-021c), not part of the create call.
  */
 export async function createConnectAccount(
   input: CreateConnectAccountInput,
@@ -277,7 +277,12 @@ export async function createConnectAccount(
     country: input.country ?? 'US',
     'capabilities[card_payments][requested]': 'true',
     'capabilities[transfers][requested]': 'true',
-    'capabilities[card_present][requested]': 'true',
+    // NOTE: card_present is intentionally NOT requested here. Stripe rejects it
+    // on a Standard create with `parameter_unknown` (TTP-021c-v, June 12 2026) —
+    // it is not a platform-requestable capability at account-creation time for a
+    // Standard account. card_present is provisioned in a separate post-onboarding
+    // step (see TTP-021c); leaving it off lets the account onboard for card
+    // payments instead of 400ing the whole Connect flow.
     'metadata[restaurant_id]': input.restaurantId,
   };
   if (input.email) params['email'] = input.email;

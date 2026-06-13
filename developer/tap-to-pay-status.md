@@ -75,14 +75,20 @@ Task IDs (`TTP-###`) are stable references for cross-linking; milestone IDs (`M0
 > **first** code that actually charges on a connected account. Model the whole flow in **one**
 > Stripe environment first (sandbox **or** legacy test — not mixed), then repeat for live.
 
-> **Build progress (branch `feat/302-stripe-connect-onboarding`):** the admin-side Connect
-> onboarding flow is now coded — `stripe_connect_start` (owner-gated: create-or-reuse Standard
-> account requesting `card_payments`+`transfers`+**`card_present`**, mint Account Link) +
+> **Build progress (#464/#465 merged → staging):** the admin-side Connect
+> onboarding flow is coded — `stripe_connect_start` (owner-gated: create-or-reuse Standard
+> account requesting `card_payments`+`transfers`, mint Account Link) +
 > `stripe_connect_status` (retrieve + sync + capability readout) + `stripe_webhook` `account.updated`
 > handler + wired **Settings → Payments** UI (Connect / Continue / Refresh + Tap-to-Pay readiness) +
-> mock-aware shared helpers + integration tests. `ci:fast` green. **Still operational, not code:**
+> mock-aware shared helpers + integration tests. **Still operational, not code:**
 > running real onboarding in staging (TTP-021b–d), the Connect webhook subscription (TTP-022), and
 > Terminal product enable (TTP-023).
+>
+> **Staging 500 RESOLVED (June 12):** "Connect Stripe" 500'd on `createConnectAccount` because the
+> create requested `capabilities[card_present][requested]` — Stripe rejects it on a **Standard**
+> create with `parameter_unknown` ("Received unknown parameter: capabilities[card_present]"). Fix:
+> request only `card_payments`+`transfers` at creation; `card_present` is provisioned post-onboarding
+> (TTP-021c). This answers TTP-021c-v (see below).
 
 ### M2 gates
 
@@ -100,10 +106,14 @@ Task IDs (`TTP-###`) are stable references for cross-linking; milestone IDs (`M0
         agreement** accepted on the connected account. **Required, unconditional** — Tap to Pay *is* a
         card-present payment; the account cannot tap-to-pay without it. This is the actual gap today
         (the existing account has every capability *except* `card_present`), *not* generic onboarding.
-  - [ ] **TTP-021c-v** *(account-type verify, not a capability question)* Confirm DialTone can **request/
-        enable `card_present` platform-side** on a **Standard** account (vs the restaurant having to flip
-        it in their own Stripe dashboard). The *mechanism/friction* — never the requirement — is what
-        could reopen the Standard-vs-Express choice (TTP-021a).
+  - [x] **TTP-021c-v** *(RESOLVED June 12)* `card_present` **cannot** be requested at account-**creation**
+        time on a Standard account — Stripe 400s the create with `parameter_unknown` for
+        `capabilities[card_present]`. So the create requests only `card_payments`+`transfers`; the account
+        onboards as payments-ready. **Open sub-question for TTP-021c:** the *provisioning mechanism* for
+        `card_present` on the now-created Standard account — whether the platform can request it via a
+        post-onboarding `accounts.update` / Terminal-terms call, or the restaurant must enable Tap to Pay
+        in their own Stripe dashboard. This is the friction point that could still reopen Standard-vs-Express
+        (TTP-021a); creation-time requestability is settled (no).
   - [ ] **TTP-021d** **Create a Terminal Location** on the connected account; write its id to
         `locations.stripe_terminal_location_id` (null today → `pos_connection_token` 404s `not_configured`)
 - [ ] **TTP-022** 🔴 **Connect webhook endpoint** subscribed to **connected-account** `payment_intent.succeeded`
