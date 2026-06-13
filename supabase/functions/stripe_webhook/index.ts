@@ -3,7 +3,12 @@
  *
  * Flow:
  *   1. Read the raw request body (must be exact bytes for HMAC).
- *   2. Verify the Stripe-Signature header against STRIPE_WEBHOOK_SECRET.
+ *   2. Verify the Stripe-Signature header against the configured signing
+ *      secret(s): STRIPE_WEBHOOK_SECRET (platform endpoint) and, when set,
+ *      STRIPE_CONNECT_WEBHOOK_SECRET (Connect endpoint for connected-account
+ *      events — Direct-Charge payment_intent.succeeded + account.updated,
+ *      TTP-022). Each endpoint signs with its own secret, so we accept the
+ *      first secret that verifies.
  *   3. Insert a `payment_events` row. `stripe_event_id` is UNIQUE so
  *      duplicate deliveries (Stripe retries on any non-2xx) are
  *      swallowed by the constraint — that's the idempotency boundary.
@@ -16,13 +21,12 @@
  *      Return 400 on signature failure (Stripe won't retry a bad sig).
  *      Return 500 on unexpected error (Stripe will retry).
  *
- * Dev-mode: if STRIPE_WEBHOOK_SECRET is unset and
- * STRIPE_MOCK_MODE != 'never', the signature check is skipped. This
- * lets Supabase CLI + local tests post simulated events without
- * signing. Production must always set the secret.
+ * Dev-mode: if NO webhook secret is set and STRIPE_MOCK_MODE != 'never',
+ * the signature check is skipped. This lets Supabase CLI + local tests post
+ * simulated events without signing. Production must always set the secret(s).
  */
 
-import { verifyStripeSignature } from '../../../packages/shared/src/payment/index.ts';
+import { verifyStripeSignatureAny } from '../../../packages/shared/src/payment/index.ts';
 import type {
   StripeWebhookEvent,
 } from '../../../packages/shared/src/payment/index.ts';
@@ -48,12 +52,20 @@ Deno.serve(async (req) => {
   }
 
   const signatureHeader = req.headers.get('stripe-signature');
-  const secret = optionalEnv('STRIPE_WEBHOOK_SECRET');
+  // Two Stripe endpoints can hit this one URL, each with its own signing
+  // secret: the platform-account endpoint (STRIPE_WEBHOOK_SECRET) and the
+  // Connect endpoint for connected-account events (STRIPE_CONNECT_WEBHOOK_SECRET,
+  // TTP-022). Stripe signs each delivery with the originating endpoint's secret,
+  // so verify against whichever is configured and accept the first that matches.
+  const secrets = [
+    optionalEnv('STRIPE_WEBHOOK_SECRET'),
+    optionalEnv('STRIPE_CONNECT_WEBHOOK_SECRET'),
+  ].filter((s): s is string => Boolean(s));
   const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
 
   let event: StripeWebhookEvent;
-  if (secret) {
-    const verification = await verifyStripeSignature(rawBody, signatureHeader, secret);
+  if (secrets.length > 0) {
+    const verification = await verifyStripeSignatureAny(rawBody, signatureHeader, secrets);
     if (!verification.ok) {
       // 400 — bad signature is client error; Stripe won't retry.
       return jsonResponse(

@@ -59,6 +59,32 @@ export async function verifyStripeSignature(
   return { ok: true, event };
 }
 
+/**
+ * Verify a webhook against multiple endpoint secrets, accepting the first that
+ * matches. One webhook URL can receive deliveries from more than one Stripe
+ * endpoint — the platform-account endpoint (`STRIPE_WEBHOOK_SECRET`) and a
+ * Connect endpoint for connected-account events (`STRIPE_CONNECT_WEBHOOK_SECRET`,
+ * TTP-022). Stripe signs each delivery with the originating endpoint's secret,
+ * so the receiver must try each configured secret. Returns the first successful
+ * verification; otherwise the last failure (so a body that matches none of the
+ * secrets surfaces `no_matching_signature`, an expired one `timestamp_outside_tolerance`,
+ * etc.). An empty secret list is `missing_secret`.
+ */
+export async function verifyStripeSignatureAny(
+  rawBody: string,
+  signatureHeader: string | null,
+  endpointSecrets: string[],
+  options: { toleranceSeconds?: number; now?: () => number } = {},
+): Promise<SignatureVerification> {
+  if (endpointSecrets.length === 0) return fail('missing_secret');
+  let last: SignatureVerification = fail('missing_secret');
+  for (const secret of endpointSecrets) {
+    last = await verifyStripeSignature(rawBody, signatureHeader, secret, options);
+    if (last.ok) return last;
+  }
+  return last;
+}
+
 function fail(reason: SignatureFailureReason): SignatureVerification {
   return { ok: false, reason };
 }

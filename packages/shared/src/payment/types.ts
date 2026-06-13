@@ -123,4 +123,5 @@ export type SignatureFailureReason =
   | 'malformed_header'
   | 'timestamp_outside_tolerance'
   | 'no_matching_signature'
-  | 'invalid_json';
+  | 'invalid_json'
+  | 'missing_secret';

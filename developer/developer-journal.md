@@ -4,6 +4,16 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 13, 2026 — `stripe_webhook` accepts a Connect signing secret (#302, TTP-022 Part 1)
+
+Implemented the prerequisite code change from the TTP-022 runbook (`developer/tap-to-pay-plan.md`). Direct-Charge `payment_intent.succeeded` (and `account.updated`) fire on the **connected account** and are delivered to a separate Stripe **Connect** webhook endpoint with its **own** signing secret — but `stripe_webhook` verified only `STRIPE_WEBHOOK_SECRET`, so a Connect event would 400 on signature and a tapped order would never flip to `paid`.
+
+Change: added `verifyStripeSignatureAny(rawBody, sig, secrets[])` to `packages/shared/src/payment/stripe-signature.ts` (tries each configured secret, accepts the first match, returns the last failure otherwise; empty list → new `missing_secret` reason). `stripe_webhook` now verifies against `[STRIPE_WEBHOOK_SECRET, STRIPE_CONNECT_WEBHOOK_SECRET].filter(Boolean)`. Event dispatch is unchanged — `payment_intent.succeeded` already keys off `payment_method_types` + metadata, which is account-agnostic. Mock-mode (no secret) path unchanged. 5 unit tests cover platform-secret, **Connect-secret**, neither-secret, empty-list, and single-secret cases.
+
+This is purely the verification boundary; the operational half (register the `--connect` endpoint per env, set `STRIPE_CONNECT_WEBHOOK_SECRET`, redeploy) is Parts 2–3 of the runbook and still pending. Bonus: once wired, this also closes the latent #302 gap where `account.updated` only took effect via the `stripe_connect_status` retrieve fallback, never the webhook.
+
+---
+
 ## June 13, 2026 — Terminal Location setup backend (#302, TTP-021d)
 
 The last per-account gate before Tap to Pay can mint reader tokens: a Stripe **Terminal Location** on the connected account (until `locations.stripe_terminal_location_id` is set, `pos_connection_token` 404s `not_configured`). Shipped the backend:

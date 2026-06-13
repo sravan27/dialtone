@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parseSignatureHeader,
   verifyStripeSignature,
+  verifyStripeSignatureAny,
 } from '../../src/payment/stripe-signature';
 
 const SECRET = 'whsec_test_shared_secret';
@@ -127,6 +128,62 @@ describe('verifyStripeSignature', () => {
       now,
       toleranceSeconds: 3600,
     });
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe('verifyStripeSignatureAny (TTP-022 — platform + Connect secrets)', () => {
+  const nowSeconds = 1_700_000_000;
+  const now = () => nowSeconds * 1000;
+  const PLATFORM_SECRET = SECRET;
+  const CONNECT_SECRET = 'whsec_test_connect_secret';
+
+  it('accepts an event signed with the first (platform) secret', async () => {
+    const header = await signPayload(SAMPLE_BODY, nowSeconds, PLATFORM_SECRET);
+    const result = await verifyStripeSignatureAny(
+      SAMPLE_BODY,
+      header,
+      [PLATFORM_SECRET, CONNECT_SECRET],
+      { now },
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.event.type).toBe('checkout.session.completed');
+  });
+
+  it('accepts a connected-account event signed with the Connect secret', async () => {
+    // The TTP-022 case: a Direct-Charge payment_intent.succeeded delivered to the
+    // Connect endpoint, signed with STRIPE_CONNECT_WEBHOOK_SECRET.
+    const header = await signPayload(SAMPLE_BODY, nowSeconds, CONNECT_SECRET);
+    const result = await verifyStripeSignatureAny(
+      SAMPLE_BODY,
+      header,
+      [PLATFORM_SECRET, CONNECT_SECRET],
+      { now },
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.event.data.object['id']).toBe('cs_456');
+  });
+
+  it('rejects an event signed with a secret in neither slot', async () => {
+    const header = await signPayload(SAMPLE_BODY, nowSeconds, 'whsec_unknown');
+    const result = await verifyStripeSignatureAny(
+      SAMPLE_BODY,
+      header,
+      [PLATFORM_SECRET, CONNECT_SECRET],
+      { now },
+    );
+    expect(result).toEqual({ ok: false, reason: 'no_matching_signature' });
+  });
+
+  it('returns missing_secret when no secrets are configured', async () => {
+    const header = await signPayload(SAMPLE_BODY, nowSeconds, PLATFORM_SECRET);
+    const result = await verifyStripeSignatureAny(SAMPLE_BODY, header, [], { now });
+    expect(result).toEqual({ ok: false, reason: 'missing_secret' });
+  });
+
+  it('works with only one secret configured (Connect endpoint not yet wired)', async () => {
+    const header = await signPayload(SAMPLE_BODY, nowSeconds, PLATFORM_SECRET);
+    const result = await verifyStripeSignatureAny(SAMPLE_BODY, header, [PLATFORM_SECRET], { now });
     expect(result.ok).toBe(true);
   });
 });
