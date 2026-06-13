@@ -11,6 +11,11 @@
  * can't show while payouts are blocked. On mount it pulls live status whenever
  * an account exists (neither is persisted, so a DB-only read would
  * false-negative the badges). Managers may view; only owners may mutate.
+ *
+ * Tap to Pay reader location (#302 TTP-021d): owners provision the connected
+ * account's Stripe Terminal Location via the `stripe_connect_terminal_location`
+ * Edge Function — the last per-account gate before `pos_connection_token` works.
+ * State is read directly from the primary location's `stripe_terminal_location_id`.
  */
 
 import { useEffect, useState } from 'react';
@@ -28,7 +33,7 @@ const FUNCTIONS_URL =
   `${(import.meta.env['VITE_SUPABASE_URL'] as string | undefined) ?? 'http://127.0.0.1:54321'}/functions/v1`;
 
 async function callConnectFn(
-  name: 'stripe_connect_start' | 'stripe_connect_status',
+  name: 'stripe_connect_start' | 'stripe_connect_status' | 'stripe_connect_terminal_location',
   restaurantId: string,
 ): Promise<{ status: number; json: Record<string, unknown> }> {
   const { data: sessionData } = await supabase.auth.getSession();
@@ -67,6 +72,13 @@ export function PaymentsSettingsPage() {
   const [payoutsEnabled, setPayoutsEnabled] = useState(false);
   const [connectBusy, setConnectBusy] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+
+  // Tap to Pay reader location (#302 TTP-021d). terminalConfigured mirrors the
+  // primary location's stripe_terminal_location_id; the button provisions it via
+  // the stripe_connect_terminal_location Edge Function.
+  const [terminalConfigured, setTerminalConfigured] = useState(false);
+  const [readerBusy, setReaderBusy] = useState(false);
+  const [readerError, setReaderError] = useState<string | null>(null);
 
   // SMS sender DID (#218). Empty string = "no value"; saved as null.
   const [smsFromNumber, setSmsFromNumber] = useState<string>('');
@@ -143,6 +155,21 @@ export function PaymentsSettingsPage() {
       // false-negatives the badges for already-connected restaurants. This also
       // covers the return from hosted onboarding (?connect=return|refresh),
       // since stripe_connect_start persisted the account id before redirecting.
+      // Reader (Terminal) location state — read the primary active location
+      // directly (RLS lets staff read their restaurant's locations). Mirrors the
+      // stripe_connect_terminal_location resolution (primary active, then first).
+      const { data: locRows } = await supabase
+        .from('locations')
+        .select('stripe_terminal_location_id')
+        .eq('restaurant_id', restaurant.id)
+        .eq('is_active', true)
+        .order('is_primary', { ascending: false })
+        .order('id')
+        .limit(1);
+      if (!cancelled) {
+        setTerminalConfigured(Boolean(locRows?.[0]?.stripe_terminal_location_id));
+      }
+
       if (data?.stripe_account_id && !cancelled) {
         await refreshStatus();
       }
@@ -175,6 +202,20 @@ export function PaymentsSettingsPage() {
     }
     // Hand off to Stripe's hosted onboarding (or, in mock mode, straight back).
     window.location.assign(json['url'] as string);
+  };
+
+  const setupReaderLocation = async (): Promise<void> => {
+    if (!restaurant || !isOwner) return;
+    setReaderBusy(true);
+    setReaderError(null);
+    const { status, json } = await callConnectFn('stripe_connect_terminal_location', restaurant.id);
+    setReaderBusy(false);
+    if (status !== 200) {
+      // Surfaces address_incomplete (422) / not_connected (409) messages verbatim.
+      setReaderError((json['message'] as string) ?? `Could not set up the reader location (${status}).`);
+      return;
+    }
+    setTerminalConfigured(true);
   };
 
   const saveCallbackSla = async (): Promise<void> => {
@@ -291,6 +332,35 @@ export function PaymentsSettingsPage() {
                 </span>
               </div>
             )}
+
+            {stripeAccountId && (
+              <div className="flex items-center justify-between rounded-lg border border-stone-200 dark:border-white/10 px-3 py-2">
+                <span className="text-xs text-stone-600 dark:text-stone-400">
+                  Tap to Pay reader location
+                </span>
+                {terminalConfigured ? (
+                  <span className="rounded-full px-2.5 py-1 text-xs bg-green-500/20 text-green-300">
+                    Configured
+                  </span>
+                ) : isOwner ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => void setupReaderLocation()}
+                    disabled={readerBusy}
+                    loading={readerBusy}
+                  >
+                    Set up reader location
+                  </Button>
+                ) : (
+                  <span className="rounded-full px-2.5 py-1 text-xs bg-stone-500/20 text-stone-300">
+                    Not set up
+                  </span>
+                )}
+              </div>
+            )}
+
+            {readerError && <FieldError message={readerError} />}
 
             {connectError && <FieldError message={connectError} />}
 
