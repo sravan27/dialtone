@@ -1400,6 +1400,7 @@ export type Database = {
         Row: {
           alcohol_enabled: boolean
           announce_specials_in_greeting: boolean
+          beverage_console_enabled: boolean
           callback_sla_minutes: number
           carrier_markup_bps: number
           created_at: string
@@ -1432,6 +1433,7 @@ export type Database = {
         Insert: {
           alcohol_enabled?: boolean
           announce_specials_in_greeting?: boolean
+          beverage_console_enabled?: boolean
           callback_sla_minutes?: number
           carrier_markup_bps?: number
           created_at?: string
@@ -1464,6 +1466,7 @@ export type Database = {
         Update: {
           alcohol_enabled?: boolean
           announce_specials_in_greeting?: boolean
+          beverage_console_enabled?: boolean
           callback_sla_minutes?: number
           carrier_markup_bps?: number
           created_at?: string

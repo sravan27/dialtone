@@ -4,6 +4,25 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## December 19, 2024 — Single-console mode + beverage_console_enabled flag (#454)
+
+Implemented configuration flag + kitchen board behavior for single-console restaurants (those without a separate beverage display). **Three layers:**
+
+1. **Database**: migration `0055_beverage_console_enabled.sql` adds `restaurants.beverage_console_enabled` boolean (default `false`). Safe default — kitchen board owns beverage lines unless the operator explicitly enables a separate beverage console.
+
+2. **Admin settings**: Settings index page now includes a toggle "We use a separate beverage/bar display" that reads/writes the column. Follows the existing `sms_status_updates` / `alcohol_enabled` pattern (per-card save, optimistic feedback).
+
+3. **Kitchen board behavior**: 
+   - When `beverageConsoleEnabled` is `false` (default), the kitchen station enters **single-console mode** where `singleConsoleMode = !IS_BEVERAGE_STATION && !beverageConsoleEnabled` is `true`.
+   - In single-console mode: all items (kitchen + beverage) are visible on cards; the "Show drinks" toggle is hidden; ordering follows the simple whole-order status (`paid` → `preparing` → `ready` → `completed`) via `kitchen_advance_order`, not per-station line advancement (`kds_advance_station`).
+   - When enabled, the kitchen board reverts to the multi-console flow (toggle visible, per-station advancement, station-level visibility filtering).
+
+**Code coverage:** 0055 migration, types.ts updated, admin settings page (load/save), kitchen app import + grouping logic + advancement path + toggle visibility + call-site updates. All lint/typecheck/unit tests pass (753/753 green). No breaking changes — existing restaurants default to single-console-safe behavior.
+
+This resolves #454 (beverage-only tickets no longer disappear from the kitchen board when no separate beverage console is running) and gives restaurants explicit control over multi-KDS topology.
+
+---
+
 ## June 13, 2026 — Tap to Pay onboarding (#302) + Beverage KDS (#441) shipped to prod (release #470)
 
 Released to prod via `pnpm release:prod` → PR #470 (squash-synced `main → prod`). Two feature tracks landed together:

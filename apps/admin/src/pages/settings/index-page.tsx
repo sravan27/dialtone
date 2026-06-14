@@ -132,6 +132,11 @@ export function SettingsIndexPage() {
   const [statusSmsInitial, setStatusSmsInitial] = useState(true);
   const [statusSmsSave, setStatusSmsSave] = useState<SaveState>({ kind: 'idle' });
 
+  // Beverage KDS ownership (#454)
+  const [beverageConsoleEnabled, setBeverageConsoleEnabled] = useState(false);
+  const [beverageConsoleEnabledInitial, setBeverageConsoleEnabledInitial] = useState(false);
+  const [beverageConsoleSave, setBeverageConsoleSave] = useState<SaveState>({ kind: 'idle' });
+
   // Voice agent tone
   const [tone, setTone] = useState<ToneName>('warm_casual');
   const [toneInitial, setToneInitial] = useState<ToneName>('warm_casual');
@@ -175,7 +180,7 @@ export function SettingsIndexPage() {
       if (!restaurant) return;
       const { data, error } = await supabase
         .from('restaurants')
-        .select('announce_specials_in_greeting, sms_status_updates, voice_agent_tone, voice_agent_name, voice_id, voice_agent_greeting, tagline, website_url, slug')
+        .select('announce_specials_in_greeting, sms_status_updates, beverage_console_enabled, voice_agent_tone, voice_agent_name, voice_id, voice_agent_greeting, tagline, website_url, slug')
         .eq('id', restaurant.id)
         .single();
       if (cancelled) return;
@@ -191,6 +196,9 @@ export function SettingsIndexPage() {
 
       setStatusSmsInitial(data.sms_status_updates);
       setStatusSms(data.sms_status_updates);
+
+      setBeverageConsoleEnabledInitial(data.beverage_console_enabled);
+      setBeverageConsoleEnabled(data.beverage_console_enabled);
 
       const initialTone = (data.voice_agent_tone ?? 'warm_casual') as ToneName;
       setToneInitial(initialTone);
@@ -260,6 +268,13 @@ export function SettingsIndexPage() {
       { sms_status_updates: statusSms },
       () => setStatusSmsInitial(statusSms),
       setStatusSmsSave,
+    );
+
+  const saveBeverageConsole = (): Promise<void> =>
+    applyUpdate(
+      { beverage_console_enabled: beverageConsoleEnabled },
+      () => setBeverageConsoleEnabledInitial(beverageConsoleEnabled),
+      setBeverageConsoleSave,
     );
 
   const saveTone = (): Promise<void> =>
@@ -425,6 +440,47 @@ export function SettingsIndexPage() {
               )}
               {statusSmsSave.kind === 'error' && (
                 <FieldError message={statusSmsSave.message} />
+              )}
+            </div>
+          </section>
+
+          {/* Beverage console ownership (#454) */}
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">Separate beverage display</h2>
+              <p className="text-xs text-stone-500">
+                Turn on only if this restaurant runs a dedicated beverage/bar KDS display.
+                When off (default), the kitchen display owns beverage-only tickets and can
+                complete drink lines itself.
+              </p>
+            </div>
+            <label className="flex items-center gap-3 text-sm text-stone-700 dark:text-stone-300">
+              <input
+                type="checkbox"
+                checked={beverageConsoleEnabled}
+                onChange={(e) => {
+                  setBeverageConsoleEnabled(e.target.checked);
+                  setBeverageConsoleSave({ kind: 'idle' });
+                }}
+                className="h-4 w-4 accent-[var(--brand-primary)]"
+              />
+              We use a separate beverage/bar display
+            </label>
+            <div className="flex items-center gap-3">
+              <Button
+                type="button"
+                size="sm"
+                disabled={beverageConsoleEnabled === beverageConsoleEnabledInitial || beverageConsoleSave.kind === 'saving'}
+                loading={beverageConsoleSave.kind === 'saving'}
+                onClick={() => void saveBeverageConsole()}
+              >
+                Save
+              </Button>
+              {beverageConsoleSave.kind === 'saved' && (
+                <span className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</span>
+              )}
+              {beverageConsoleSave.kind === 'error' && (
+                <FieldError message={beverageConsoleSave.message} />
               )}
             </div>
           </section>

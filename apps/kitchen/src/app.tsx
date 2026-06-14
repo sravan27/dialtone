@@ -8,6 +8,7 @@ import {
   safeLogoUrl,
 } from '@dialtone/shared/branding';
 import {
+  createOptimisticAdvance,
   customerLabel,
   getConnectionStateForNetworkChange,
   getConnectionStateForRealtimeStatus,
@@ -61,7 +62,12 @@ function readShowOther(): boolean {
 
 // Items to show on a card. Beverage build: drinks only. Kitchen build: food,
 // plus drinks (read-only) when the toggle is on.
-function visibleCardItems<T extends { station: string }>(items: T[], showOther: boolean): T[] {
+function visibleCardItems<T extends { station: string }>(
+  items: T[],
+  showOther: boolean,
+  singleConsoleMode: boolean,
+): T[] {
+  if (singleConsoleMode) return items;
   if (IS_BEVERAGE_STATION) return items.filter((i) => i.station === 'beverage');
   return showOther ? items : items.filter((i) => i.station === 'kitchen');
 }
@@ -184,6 +190,7 @@ export function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [restaurantId, setRestaurantId] = useState<string | null>(null);
   const [restaurantBranding, setRestaurantBranding] = useState<RestaurantBranding | null>(null);
+  const [beverageConsoleEnabled, setBeverageConsoleEnabled] = useState(false);
   // Demo hygiene (#428): hide orders created before this cutoff.
   const [demoCutoff, setDemoCutoff] = useState<string | null>(null);
   const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
@@ -193,6 +200,7 @@ export function App() {
     setAccessError(null);
     setRestaurantId(null);
     setRestaurantBranding(null);
+    setBeverageConsoleEnabled(false);
     setDemoCutoff(null);
     setStaffRole(null);
     setUser(null);
@@ -212,6 +220,7 @@ export function App() {
       setAccessError(`Could not load ${STATION_LABEL_LOWER} access. Refresh and try again.`);
       setRestaurantId(null);
       setRestaurantBranding(null);
+      setBeverageConsoleEnabled(false);
       setStaffRole(null);
       Sentry.setTag('restaurant_id', undefined);
       return;
@@ -221,6 +230,7 @@ export function App() {
       setAccessError(`This account does not have active ${STATION_LABEL_LOWER} access.`);
       setRestaurantId(null);
       setRestaurantBranding(null);
+      setBeverageConsoleEnabled(false);
       setStaffRole(null);
       Sentry.setTag('restaurant_id', undefined);
       return;
@@ -235,7 +245,7 @@ export function App() {
     const { data: restaurantRow, error: restaurantError } = await supabase
       .from('restaurants')
       .select(
-        'name, display_name, logo_url, primary_color, secondary_color, font, tagline, demo_orders_hidden_before',
+        'name, display_name, logo_url, primary_color, secondary_color, font, tagline, demo_orders_hidden_before, beverage_console_enabled',
       )
       .eq('id', staffRow.restaurant_id)
       .maybeSingle();
@@ -243,10 +253,12 @@ export function App() {
     if (restaurantError) {
       console.error('Failed to load kitchen restaurant', restaurantError);
       setRestaurantBranding(FALLBACK_BRANDING);
+      setBeverageConsoleEnabled(false);
       return;
     }
 
     setRestaurantBranding(restaurantRow ?? FALLBACK_BRANDING);
+    setBeverageConsoleEnabled(restaurantRow?.beverage_console_enabled ?? false);
     setDemoCutoff(restaurantRow?.demo_orders_hidden_before ?? null);
   }, []);
 
@@ -314,6 +326,7 @@ export function App() {
     <KitchenBoard
       restaurantId={restaurantId}
       branding={restaurantBranding ?? FALLBACK_BRANDING}
+      beverageConsoleEnabled={beverageConsoleEnabled}
       demoCutoff={demoCutoff}
       onSignOut={signOut}
     />
@@ -324,11 +337,13 @@ function KitchenBoard({
   onSignOut,
   restaurantId,
   branding,
+  beverageConsoleEnabled,
   demoCutoff,
 }: {
   onSignOut: () => Promise<void>;
   restaurantId: string;
   branding: RestaurantBranding;
+  beverageConsoleEnabled: boolean;
   demoCutoff: string | null;
 }) {
   const [boardError, setBoardError] = useState<string | null>(null);
@@ -341,6 +356,9 @@ function KitchenBoard({
   const [resendingIds, setResendingIds] = useState<string[]>([]);
   // #441 Phase 4 — kitchen-only "show drinks" toggle (per-device).
   const [showOther, setShowOther] = useState<boolean>(readShowOther);
+  // #454: when a restaurant does NOT run a separate beverage display, the
+  // kitchen owns beverage tickets and should behave as a single-console board.
+  const singleConsoleMode = !IS_BEVERAGE_STATION && !beverageConsoleEnabled;
   const toggleShowOther = useCallback(() => {
     setShowOther((prev) => {
       const next = !prev;
@@ -716,7 +734,7 @@ function KitchenBoard({
       // single-station (all-'kitchen') order the two agree exactly.
       const lines = itemsByOrder[order.id];
       let column: KitchenColumnKey;
-      if (lines === undefined) {
+      if (singleConsoleMode || lines === undefined) {
         column = getKitchenColumn(order.status);
       } else {
         const stationColumn = stationColumnForLines(lines, STATION);
@@ -727,7 +745,7 @@ function KitchenBoard({
     }
 
     return { groupedOrders: nextGroups, scheduledOrders: scheduled };
-  }, [orders, nowMs, itemsByOrder]);
+  }, [orders, nowMs, itemsByOrder, singleConsoleMode]);
 
   // A status flip succeeds on the server even if the customer text fails
   // (non-fatal). Surface it so the kitchen can resend (#387/#389).
@@ -753,6 +771,45 @@ function KitchenBoard({
   // For a single-station order this is exactly the old paid→…→completed flow.
   const advanceOrder = useCallback(async (order: Order) => {
     if (!isVisibleKitchenStatus(order.status)) return;
+
+    if (singleConsoleMode) {
+      const { data: session } = await supabase.auth.getSession();
+      const accessToken = session.session?.access_token;
+      const headers = {
+        'content-type': 'application/json',
+        ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+      };
+      setBoardError(null);
+
+      const now = new Date().toISOString();
+      const { optimisticOrder } = createOptimisticAdvance(order, now);
+      setMutatingIds((c) => [...c, order.id]);
+      setOrders((current) => upsertKitchenOrder(current, optimisticOrder));
+
+      let advanceError: string | null = null;
+      try {
+        const response = await fetch(`${FUNCTIONS_URL}/kitchen_advance_order`, {
+          method: 'POST', headers,
+          body: JSON.stringify({ order_id: order.id, current_status: order.status }),
+        });
+        if (!response.ok) {
+          advanceError = response.status === 409
+            ? 'Another device already updated this order. The board will refresh automatically.'
+            : 'Could not update the order state. The board has been rolled back.';
+        } else {
+          await recordSmsFailure(response, order);
+        }
+      } catch {
+        advanceError = 'Could not update the order state. Check your connection.';
+      }
+      setMutatingIds((c) => c.filter((id) => id !== order.id));
+
+      if (advanceError) {
+        setOrders((current) => upsertKitchenOrder(current, order));
+        setBoardError(advanceError);
+      }
+      return;
+    }
 
     const lines = itemsByOrder[order.id] ?? [];
     // Current line status for this station = the optimistic-concurrency guard we
@@ -825,7 +882,7 @@ function KitchenBoard({
       return;
     }
     await fetchItemsForOrder(order.id);
-  }, [itemsByOrder, fetchItemsForOrder, recordSmsFailure]);
+  }, [itemsByOrder, fetchItemsForOrder, recordSmsFailure, singleConsoleMode]);
 
   // Resend the customer status text for an order whose send failed
   // (#387/#389). Reuses admin_resend_sms, which picks the right purpose
@@ -935,7 +992,7 @@ function KitchenBoard({
               {soundEnabled ? 'Sound armed' : 'Enable sound'}
             </FlatButton>
             <FlatButton onClick={() => { void testSound(); }}>Test sound</FlatButton>
-            {!IS_BEVERAGE_STATION && (
+            {!IS_BEVERAGE_STATION && beverageConsoleEnabled && (
               <FlatButton onClick={toggleShowOther} active={showOther}>
                 {showOther ? 'Hide drinks' : 'Show drinks'}
               </FlatButton>
@@ -1045,7 +1102,7 @@ function KitchenBoard({
                 <OrderCard
                   column="new"
                   isUpdating={mutatingIds.includes(order.id)}
-                  items={visibleCardItems(itemsByOrder[order.id] ?? [], showOther)}
+                  items={visibleCardItems(itemsByOrder[order.id] ?? [], showOther, singleConsoleMode)}
                   order={order}
                   onAdvance={advanceOrder}
                   onSelect={(selected) => markOrderSeen(selected.id)}
@@ -1098,7 +1155,7 @@ function KitchenBoard({
                       key={order.id}
                       column={column.key}
                       isUpdating={mutatingIds.includes(order.id)}
-                      items={visibleCardItems(itemsByOrder[order.id] ?? [], showOther)}
+                      items={visibleCardItems(itemsByOrder[order.id] ?? [], showOther, singleConsoleMode)}
                       order={order}
                       onAdvance={advanceOrder}
                       onSelect={(selected) => markOrderSeen(selected.id)}
