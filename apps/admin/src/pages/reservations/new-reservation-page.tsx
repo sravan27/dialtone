@@ -13,7 +13,7 @@ import {
 } from '../../lib/reservation-hours';
 import {
   ManualReservationSchema,
-  type ManualReservationValues,
+  type ManualReservationInputValues,
 } from '../../lib/schemas';
 import { Button } from '../../components/ui/button';
 import { Input, Label, FieldError, Textarea } from '../../components/ui/input';
@@ -103,7 +103,7 @@ export function NewReservationPage() {
     watch,
     handleSubmit,
     formState: { errors, isSubmitting },
-  } = useForm<ManualReservationValues>({
+  } = useForm<ManualReservationInputValues>({
     resolver: zodResolver(ManualReservationSchema),
     defaultValues: {
       customer_name: '',
@@ -132,7 +132,7 @@ export function NewReservationPage() {
           : 'Outside opening hours. Pick a time while the restaurant is open.'
       : null;
 
-  const onSubmit = async (values: ManualReservationValues): Promise<void> => {
+  const onSubmit = async (values: ManualReservationInputValues): Promise<void> => {
     setSubmitError(null);
 
     if (!restaurant || !location) {

@@ -11,7 +11,7 @@ import { formatServingHoursWindow } from '../../lib/serving-hours';
 import {
   ManualOrderSchema,
   type ManualOrderModifierValues,
-  type ManualOrderValues,
+  type ManualOrderInputValues,
 } from '../../lib/schemas';
 import { Button } from '../../components/ui/button';
 import { Input, Label, FieldError, Textarea } from '../../components/ui/input';
@@ -83,7 +83,7 @@ export function NewOrderPage() {
     watch,
     handleSubmit,
     formState: { errors, isSubmitting },
-  } = useForm<ManualOrderValues>({
+  } = useForm<ManualOrderInputValues>({
     resolver: zodResolver(ManualOrderSchema),
     defaultValues: { fulfillment: 'pickup', payment_method: 'cash', items: [] },
   });
@@ -284,7 +284,7 @@ export function NewOrderPage() {
   const taxPreview = Math.round((subtotal * taxRateBps) / 10000);
   const totalPreview = subtotal + taxPreview;
 
-  const onSubmit = async (values: ManualOrderValues) => {
+  const onSubmit = async (values: ManualOrderInputValues) => {
     if (!restaurant || !location || lineItems.length === 0) return;
     setSubmitError(null);
     setSmsWarning(null);

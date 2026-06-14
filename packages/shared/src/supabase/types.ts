@@ -34,6 +34,189 @@ export type Database = {
   }
   public: {
     Tables: {
+      callback_requests: {
+        Row: {
+          created_at: string
+          customer_name: string | null
+          customer_phone: string
+          id: string
+          notes: string | null
+          reason: string
+          requested_at: string
+          resolved_at: string | null
+          resolved_by: string | null
+          restaurant_id: string
+          sla_minutes: number
+          voice_call_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          customer_name?: string | null
+          customer_phone: string
+          id?: string
+          notes?: string | null
+          reason: string
+          requested_at?: string
+          resolved_at?: string | null
+          resolved_by?: string | null
+          restaurant_id: string
+          sla_minutes: number
+          voice_call_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          customer_name?: string | null
+          customer_phone?: string
+          id?: string
+          notes?: string | null
+          reason?: string
+          requested_at?: string
+          resolved_at?: string | null
+          resolved_by?: string | null
+          restaurant_id?: string
+          sla_minutes?: number
+          voice_call_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "callback_requests_resolved_by_fkey"
+            columns: ["resolved_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "callback_requests_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "callback_requests_voice_call_id_fkey"
+            columns: ["voice_call_id"]
+            isOneToOne: false
+            referencedRelation: "voice_calls"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      carrier_deliveries: {
+        Row: {
+          actual_fee_cents: number | null
+          created_at: string
+          currency: string
+          dasher_name: string | null
+          dasher_phone: string | null
+          dropoff_eta: string | null
+          external_delivery_id: string
+          id: string
+          marked_up_fee_cents: number | null
+          order_id: string
+          pickup_eta: string | null
+          provider: Database["public"]["Enums"]["carrier_provider"]
+          raw_payload: Json | null
+          status: string
+          tip_cents: number | null
+          tracking_url: string | null
+          updated_at: string
+        }
+        Insert: {
+          actual_fee_cents?: number | null
+          created_at?: string
+          currency?: string
+          dasher_name?: string | null
+          dasher_phone?: string | null
+          dropoff_eta?: string | null
+          external_delivery_id: string
+          id?: string
+          marked_up_fee_cents?: number | null
+          order_id: string
+          pickup_eta?: string | null
+          provider: Database["public"]["Enums"]["carrier_provider"]
+          raw_payload?: Json | null
+          status: string
+          tip_cents?: number | null
+          tracking_url?: string | null
+          updated_at?: string
+        }
+        Update: {
+          actual_fee_cents?: number | null
+          created_at?: string
+          currency?: string
+          dasher_name?: string | null
+          dasher_phone?: string | null
+          dropoff_eta?: string | null
+          external_delivery_id?: string
+          id?: string
+          marked_up_fee_cents?: number | null
+          order_id?: string
+          pickup_eta?: string | null
+          provider?: Database["public"]["Enums"]["carrier_provider"]
+          raw_payload?: Json | null
+          status?: string
+          tip_cents?: number | null
+          tracking_url?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "carrier_deliveries_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      carrier_webhook_events: {
+        Row: {
+          event_at: string
+          event_name: string
+          external_delivery_id: string
+          id: number
+          payload: Json
+          provider: Database["public"]["Enums"]["carrier_provider"]
+          received_at: string
+        }
+        Insert: {
+          event_at: string
+          event_name: string
+          external_delivery_id: string
+          id?: number
+          payload: Json
+          provider: Database["public"]["Enums"]["carrier_provider"]
+          received_at?: string
+        }
+        Update: {
+          event_at?: string
+          event_name?: string
+          external_delivery_id?: string
+          id?: number
+          payload?: Json
+          provider?: Database["public"]["Enums"]["carrier_provider"]
+          received_at?: string
+        }
+        Relationships: []
+      }
+      cron_state: {
+        Row: {
+          key: string
+          updated_at: string
+          value: Json
+        }
+        Insert: {
+          key: string
+          updated_at?: string
+          value: Json
+        }
+        Update: {
+          key?: string
+          updated_at?: string
+          value?: Json
+        }
+        Relationships: []
+      }
       customers: {
         Row: {
           created_at: string
@@ -97,6 +280,7 @@ export type Database = {
         Row: {
           capacity: number
           created_at: string
+          duration_minutes: number
           id: string
           is_active: boolean
           label: string
@@ -108,6 +292,7 @@ export type Database = {
         Insert: {
           capacity: number
           created_at?: string
+          duration_minutes?: number
           id?: string
           is_active?: boolean
           label: string
@@ -119,6 +304,7 @@ export type Database = {
         Update: {
           capacity?: number
           created_at?: string
+          duration_minutes?: number
           id?: string
           is_active?: boolean
           label?: string
@@ -202,6 +388,7 @@ export type Database = {
           index_status: Database["public"]["Enums"]["knowledge_index_status"]
           indexed_at: string | null
           is_active: boolean
+          menu_item_id: string | null
           restaurant_id: string
           title: string
           updated_at: string
@@ -215,6 +402,7 @@ export type Database = {
           index_status?: Database["public"]["Enums"]["knowledge_index_status"]
           indexed_at?: string | null
           is_active?: boolean
+          menu_item_id?: string | null
           restaurant_id: string
           title: string
           updated_at?: string
@@ -228,11 +416,19 @@ export type Database = {
           index_status?: Database["public"]["Enums"]["knowledge_index_status"]
           indexed_at?: string | null
           is_active?: boolean
+          menu_item_id?: string | null
           restaurant_id?: string
           title?: string
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "knowledge_sources_menu_item_id_fkey"
+            columns: ["menu_item_id"]
+            isOneToOne: false
+            referencedRelation: "menu_items"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "knowledge_sources_restaurant_id_fkey"
             columns: ["restaurant_id"]
@@ -262,6 +458,7 @@ export type Database = {
           postal_code: string | null
           restaurant_id: string
           state: string | null
+          stripe_terminal_location_id: string | null
           tax_rate_bps: number
           updated_at: string
         }
@@ -284,6 +481,7 @@ export type Database = {
           postal_code?: string | null
           restaurant_id: string
           state?: string | null
+          stripe_terminal_location_id?: string | null
           tax_rate_bps?: number
           updated_at?: string
         }
@@ -306,6 +504,7 @@ export type Database = {
           postal_code?: string | null
           restaurant_id?: string
           state?: string | null
+          stripe_terminal_location_id?: string | null
           tax_rate_bps?: number
           updated_at?: string
         }
@@ -327,6 +526,8 @@ export type Database = {
           is_active: boolean
           name: string
           restaurant_id: string
+          serving_end_time: string | null
+          serving_start_time: string | null
           sort_order: number
           updated_at: string
         }
@@ -337,6 +538,8 @@ export type Database = {
           is_active?: boolean
           name: string
           restaurant_id: string
+          serving_end_time?: string | null
+          serving_start_time?: string | null
           sort_order?: number
           updated_at?: string
         }
@@ -347,6 +550,8 @@ export type Database = {
           is_active?: boolean
           name?: string
           restaurant_id?: string
+          serving_end_time?: string | null
+          serving_start_time?: string | null
           sort_order?: number
           updated_at?: string
         }
@@ -365,42 +570,63 @@ export type Database = {
           base_price_cents: number
           category_id: string
           created_at: string
+          delivery_eligible: boolean
           description: string | null
+          dine_in_eligible: boolean
           id: string
           image_url: string | null
           is_active: boolean
+          is_alcohol: boolean
           is_available: boolean
           name: string
+          pickup_eligible: boolean
           restaurant_id: string
           sort_order: number
+          special_price_cents: number | null
+          spoken_name: string | null
+          station: Database["public"]["Enums"]["kds_station"]
           updated_at: string
         }
         Insert: {
           base_price_cents: number
           category_id: string
           created_at?: string
+          delivery_eligible?: boolean
           description?: string | null
+          dine_in_eligible?: boolean
           id?: string
           image_url?: string | null
           is_active?: boolean
+          is_alcohol?: boolean
           is_available?: boolean
           name: string
+          pickup_eligible?: boolean
           restaurant_id: string
           sort_order?: number
+          special_price_cents?: number | null
+          spoken_name?: string | null
+          station?: Database["public"]["Enums"]["kds_station"]
           updated_at?: string
         }
         Update: {
           base_price_cents?: number
           category_id?: string
           created_at?: string
+          delivery_eligible?: boolean
           description?: string | null
+          dine_in_eligible?: boolean
           id?: string
           image_url?: string | null
           is_active?: boolean
+          is_alcohol?: boolean
           is_available?: boolean
           name?: string
+          pickup_eligible?: boolean
           restaurant_id?: string
           sort_order?: number
+          special_price_cents?: number | null
+          spoken_name?: string | null
+          station?: Database["public"]["Enums"]["kds_station"]
           updated_at?: string
         }
         Relationships: [
@@ -656,44 +882,62 @@ export type Database = {
       order_items: {
         Row: {
           base_price_cents: number
+          completed_at: string | null
           created_at: string
           id: string
+          is_alcohol: boolean
           line_total_cents: number
           menu_item_id: string | null
           name: string
           notes: string | null
           order_id: string
+          prep_started_at: string | null
           quantity: number
+          ready_at: string | null
           restaurant_id: string
           sort_order: number
+          station: Database["public"]["Enums"]["kds_station"]
+          station_status: string
           updated_at: string
         }
         Insert: {
           base_price_cents: number
+          completed_at?: string | null
           created_at?: string
           id?: string
+          is_alcohol?: boolean
           line_total_cents: number
           menu_item_id?: string | null
           name: string
           notes?: string | null
           order_id: string
+          prep_started_at?: string | null
           quantity?: number
+          ready_at?: string | null
           restaurant_id: string
           sort_order?: number
+          station?: Database["public"]["Enums"]["kds_station"]
+          station_status?: string
           updated_at?: string
         }
         Update: {
           base_price_cents?: number
+          completed_at?: string | null
           created_at?: string
           id?: string
+          is_alcohol?: boolean
           line_total_cents?: number
           menu_item_id?: string | null
           name?: string
           notes?: string | null
           order_id?: string
+          prep_started_at?: string | null
           quantity?: number
+          ready_at?: string | null
           restaurant_id?: string
           sort_order?: number
+          station?: Database["public"]["Enums"]["kds_station"]
+          station_status?: string
           updated_at?: string
         }
         Relationships: [
@@ -722,7 +966,9 @@ export type Database = {
       }
       orders: {
         Row: {
+          cancellation_reason: string | null
           cancelled_at: string | null
+          carrier_tip_cents: number | null
           completed_at: string | null
           created_at: string
           created_by_staff_id: string | null
@@ -736,12 +982,15 @@ export type Database = {
           delivery_instructions: string | null
           delivery_postal_code: string | null
           delivery_state: string | null
+          dine_in_arrive_at: string | null
           fulfillment: Database["public"]["Enums"]["fulfillment_type"]
           id: string
           location_id: string
           notes: string | null
+          order_number: number
           paid_at: string | null
           payment_method: Database["public"]["Enums"]["payment_method"]
+          payment_short_code: string | null
           preparing_at: string | null
           ready_at: string | null
           requested_for: string | null
@@ -753,14 +1002,19 @@ export type Database = {
           stripe_payment_link_id: string | null
           stripe_payment_url: string | null
           subtotal_cents: number
+          table_number: string | null
+          target_serve_time: string | null
           tax_cents: number
+          terminal_reader_id: string | null
           tip_cents: number
           total_cents: number
           updated_at: string
           vapi_call_id: string | null
         }
         Insert: {
+          cancellation_reason?: string | null
           cancelled_at?: string | null
+          carrier_tip_cents?: number | null
           completed_at?: string | null
           created_at?: string
           created_by_staff_id?: string | null
@@ -774,12 +1028,15 @@ export type Database = {
           delivery_instructions?: string | null
           delivery_postal_code?: string | null
           delivery_state?: string | null
+          dine_in_arrive_at?: string | null
           fulfillment: Database["public"]["Enums"]["fulfillment_type"]
           id?: string
           location_id: string
           notes?: string | null
+          order_number: number
           paid_at?: string | null
           payment_method?: Database["public"]["Enums"]["payment_method"]
+          payment_short_code?: string | null
           preparing_at?: string | null
           ready_at?: string | null
           requested_for?: string | null
@@ -791,14 +1048,19 @@ export type Database = {
           stripe_payment_link_id?: string | null
           stripe_payment_url?: string | null
           subtotal_cents?: number
+          table_number?: string | null
+          target_serve_time?: string | null
           tax_cents?: number
+          terminal_reader_id?: string | null
           tip_cents?: number
           total_cents?: number
           updated_at?: string
           vapi_call_id?: string | null
         }
         Update: {
+          cancellation_reason?: string | null
           cancelled_at?: string | null
+          carrier_tip_cents?: number | null
           completed_at?: string | null
           created_at?: string
           created_by_staff_id?: string | null
@@ -812,12 +1074,15 @@ export type Database = {
           delivery_instructions?: string | null
           delivery_postal_code?: string | null
           delivery_state?: string | null
+          dine_in_arrive_at?: string | null
           fulfillment?: Database["public"]["Enums"]["fulfillment_type"]
           id?: string
           location_id?: string
           notes?: string | null
+          order_number?: number
           paid_at?: string | null
           payment_method?: Database["public"]["Enums"]["payment_method"]
+          payment_short_code?: string | null
           preparing_at?: string | null
           ready_at?: string | null
           requested_for?: string | null
@@ -829,7 +1094,10 @@ export type Database = {
           stripe_payment_link_id?: string | null
           stripe_payment_url?: string | null
           subtotal_cents?: number
+          table_number?: string | null
+          target_serve_time?: string | null
           tax_cents?: number
+          terminal_reader_id?: string | null
           tip_cents?: number
           total_cents?: number
           updated_at?: string
@@ -874,6 +1142,7 @@ export type Database = {
           kind: Database["public"]["Enums"]["payment_event_kind"]
           order_id: string | null
           raw_payload: Json
+          refund_reason_code: string | null
           restaurant_id: string
           stripe_event_id: string | null
           stripe_event_type: string | null
@@ -886,6 +1155,7 @@ export type Database = {
           kind?: Database["public"]["Enums"]["payment_event_kind"]
           order_id?: string | null
           raw_payload: Json
+          refund_reason_code?: string | null
           restaurant_id: string
           stripe_event_id?: string | null
           stripe_event_type?: string | null
@@ -898,6 +1168,7 @@ export type Database = {
           kind?: Database["public"]["Enums"]["payment_event_kind"]
           order_id?: string | null
           raw_payload?: Json
+          refund_reason_code?: string | null
           restaurant_id?: string
           stripe_event_id?: string | null
           stripe_event_type?: string | null
@@ -919,6 +1190,21 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      payment_short_codes_reserved: {
+        Row: {
+          code: string
+          created_at: string
+        }
+        Insert: {
+          code: string
+          created_at?: string
+        }
+        Update: {
+          code?: string
+          created_at?: string
+        }
+        Relationships: []
       }
       reservation_rules: {
         Row: {
@@ -990,7 +1276,7 @@ export type Database = {
           created_at: string
           customer_id: string | null
           customer_name: string | null
-          customer_phone: string
+          customer_phone: string | null
           duration_minutes: number
           id: string
           location_id: string
@@ -999,6 +1285,7 @@ export type Database = {
           requested_for: string
           restaurant_id: string
           seated_at: string | null
+          seating_preference: string | null
           special_requests: string | null
           status: Database["public"]["Enums"]["reservation_status"]
           table_id: string | null
@@ -1011,7 +1298,7 @@ export type Database = {
           created_at?: string
           customer_id?: string | null
           customer_name?: string | null
-          customer_phone: string
+          customer_phone?: string | null
           duration_minutes: number
           id?: string
           location_id: string
@@ -1020,6 +1307,7 @@ export type Database = {
           requested_for: string
           restaurant_id: string
           seated_at?: string | null
+          seating_preference?: string | null
           special_requests?: string | null
           status?: Database["public"]["Enums"]["reservation_status"]
           table_id?: string | null
@@ -1032,7 +1320,7 @@ export type Database = {
           created_at?: string
           customer_id?: string | null
           customer_name?: string | null
-          customer_phone?: string
+          customer_phone?: string | null
           duration_minutes?: number
           id?: string
           location_id?: string
@@ -1041,6 +1329,7 @@ export type Database = {
           requested_for?: string
           restaurant_id?: string
           seated_at?: string | null
+          seating_preference?: string | null
           special_requests?: string | null
           status?: Database["public"]["Enums"]["reservation_status"]
           table_id?: string | null
@@ -1078,48 +1367,134 @@ export type Database = {
           },
         ]
       }
-      restaurants: {
+      restaurant_order_counters: {
         Row: {
           created_at: string
-          id: string
-          is_active: boolean
-          name: string
-          phone_number: string | null
-          slug: string
-          stripe_account_id: string | null
-          stripe_onboarding_complete: boolean
-          timezone: string
+          next_order_number: number
+          restaurant_id: string
           updated_at: string
-          voice_agent_greeting: string | null
-          voice_agent_tone: string
         }
         Insert: {
           created_at?: string
-          id?: string
-          is_active?: boolean
-          name: string
-          phone_number?: string | null
-          slug: string
-          stripe_account_id?: string | null
-          stripe_onboarding_complete?: boolean
-          timezone?: string
+          next_order_number?: number
+          restaurant_id: string
           updated_at?: string
-          voice_agent_greeting?: string | null
-          voice_agent_tone?: string
         }
         Update: {
           created_at?: string
+          next_order_number?: number
+          restaurant_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_order_counters_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: true
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      restaurants: {
+        Row: {
+          alcohol_enabled: boolean
+          announce_specials_in_greeting: boolean
+          beverage_console_enabled: boolean
+          callback_sla_minutes: number
+          carrier_markup_bps: number
+          created_at: string
+          demo_orders_hidden_before: string | null
+          display_name: string | null
+          font: string | null
+          id: string
+          is_active: boolean
+          logo_url: string | null
+          name: string
+          phone_number: string | null
+          primary_color: string | null
+          secondary_color: string | null
+          slug: string
+          sms_from_number: string | null
+          sms_status_updates: boolean
+          stripe_account_id: string | null
+          stripe_onboarding_complete: boolean
+          tagline: string | null
+          tap_to_pay_enabled: boolean
+          timezone: string
+          updated_at: string
+          voice_agent_closed_greeting: string | null
+          voice_agent_greeting: string | null
+          voice_agent_name: string | null
+          voice_agent_tone: string
+          voice_id: string | null
+          website_url: string | null
+        }
+        Insert: {
+          alcohol_enabled?: boolean
+          announce_specials_in_greeting?: boolean
+          beverage_console_enabled?: boolean
+          callback_sla_minutes?: number
+          carrier_markup_bps?: number
+          created_at?: string
+          demo_orders_hidden_before?: string | null
+          display_name?: string | null
+          font?: string | null
           id?: string
           is_active?: boolean
-          name?: string
+          logo_url?: string | null
+          name: string
           phone_number?: string | null
-          slug?: string
+          primary_color?: string | null
+          secondary_color?: string | null
+          slug: string
+          sms_from_number?: string | null
+          sms_status_updates?: boolean
           stripe_account_id?: string | null
           stripe_onboarding_complete?: boolean
+          tagline?: string | null
+          tap_to_pay_enabled?: boolean
           timezone?: string
           updated_at?: string
+          voice_agent_closed_greeting?: string | null
           voice_agent_greeting?: string | null
+          voice_agent_name?: string | null
           voice_agent_tone?: string
+          voice_id?: string | null
+          website_url?: string | null
+        }
+        Update: {
+          alcohol_enabled?: boolean
+          announce_specials_in_greeting?: boolean
+          beverage_console_enabled?: boolean
+          callback_sla_minutes?: number
+          carrier_markup_bps?: number
+          created_at?: string
+          demo_orders_hidden_before?: string | null
+          display_name?: string | null
+          font?: string | null
+          id?: string
+          is_active?: boolean
+          logo_url?: string | null
+          name?: string
+          phone_number?: string | null
+          primary_color?: string | null
+          secondary_color?: string | null
+          slug?: string
+          sms_from_number?: string | null
+          sms_status_updates?: boolean
+          stripe_account_id?: string | null
+          stripe_onboarding_complete?: boolean
+          tagline?: string | null
+          tap_to_pay_enabled?: boolean
+          timezone?: string
+          updated_at?: string
+          voice_agent_closed_greeting?: string | null
+          voice_agent_greeting?: string | null
+          voice_agent_name?: string | null
+          voice_agent_tone?: string
+          voice_id?: string | null
+          website_url?: string | null
         }
         Relationships: []
       }
@@ -1311,6 +1686,39 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_create_reservation: {
+        Args: {
+          p_customer_name: string
+          p_customer_phone: string
+          p_location_id: string
+          p_party_size: number
+          p_requested_for: string
+          p_restaurant_id: string
+          p_seating_preference?: string
+          p_special_requests?: string
+        }
+        Returns: string
+      }
+      advance_station_lines: {
+        Args: {
+          p_current_status: string
+          p_order_id: string
+          p_station: Database["public"]["Enums"]["kds_station"]
+        }
+        Returns: {
+          line_advanced: boolean
+          order_transition: string
+        }[]
+      }
+      check_reservation_availability: {
+        Args: {
+          p_location_id: string
+          p_party_size: number
+          p_requested_for: string
+          p_seating_preference?: string
+        }
+        Returns: Json
+      }
       create_pending_card_order: {
         Args: {
           p_created_by_staff_id: string
@@ -1325,6 +1733,7 @@ export type Database = {
           p_restaurant_id: string
           p_subtotal_cents: number
           p_tax_cents: number
+          p_tip_cents?: number
           p_total_cents: number
         }
         Returns: string
@@ -1343,6 +1752,7 @@ export type Database = {
           p_restaurant_id: string
           p_subtotal_cents: number
           p_tax_cents: number
+          p_tip_cents?: number
           p_total_cents: number
         }
         Returns: string
@@ -1356,16 +1766,119 @@ export type Database = {
           p_items: Json
           p_subtotal_cents: number
           p_tax_cents: number
+          p_tip_cents?: number
           p_total_cents: number
           p_vapi_call_id: string
         }
         Returns: string
       }
+      find_available_table: {
+        Args: {
+          p_location_id: string
+          p_party_size: number
+          p_requested_for: string
+          p_seating_preference?: string
+        }
+        Returns: string
+      }
+      find_reservations_due_for_reminder: {
+        Args: never
+        Returns: {
+          customer_id: string
+          customer_name: string
+          customer_phone: string
+          duration_minutes: number
+          id: string
+          location_id: string
+          party_size: number
+          requested_for: string
+          restaurant_id: string
+        }[]
+      }
+      find_stale_pending_payments: {
+        Args: { stale_minutes: number }
+        Returns: {
+          created_at: string
+          customer_phone: string
+          id: string
+          restaurant_id: string
+          total_cents: number
+        }[]
+      }
+      generate_payment_short_code: { Args: never; Returns: string }
+      get_order_for_payment: { Args: { p_short_code: string }; Returns: Json }
+      get_paid_order_totals: { Args: { p_order_id: string }; Returns: Json }
+      get_public_menu_by_slug: { Args: { p_slug: string }; Returns: Json }
+      get_restaurant_branding: {
+        Args: { p_order_id: string }
+        Returns: {
+          display_name: string
+          font: string
+          logo_url: string
+          name: string
+          primary_color: string
+          restaurant_id: string
+          secondary_color: string
+          tagline: string
+        }[]
+      }
+      knowledge_lookup: {
+        Args: {
+          p_category?: string
+          p_limit?: number
+          p_menu_item_id?: string
+          p_query_embedding: string
+          p_restaurant_id: string
+        }
+        Returns: {
+          chunk_id: string
+          content: string
+          similarity: number
+          source_category: string
+          source_id: string
+          source_title: string
+        }[]
+      }
+      knowledge_replace_chunks: {
+        Args: { p_chunks: Json; p_source_id: string }
+        Returns: number
+      }
+      list_restaurant_staff: {
+        Args: { p_restaurant_id: string }
+        Returns: {
+          created_at: string
+          email: string
+          is_active: boolean
+          last_sign_in_at: string
+          role: Database["public"]["Enums"]["staff_role"]
+          staff_id: string
+          user_id: string
+        }[]
+      }
+      lookup_auth_user_by_email: { Args: { p_email: string }; Returns: string }
+      next_order_number: { Args: { p_restaurant_id: string }; Returns: number }
+      reservation_within_operating_hours: {
+        Args: { p_location_id: string; p_requested_for: string }
+        Returns: boolean
+      }
       user_owned_restaurant_ids: { Args: never; Returns: string[] }
       user_restaurant_ids: { Args: never; Returns: string[] }
+      vapi_create_reservation: {
+        Args: {
+          p_customer_name: string
+          p_party_size: number
+          p_requested_for: string
+          p_seating_preference?: string
+          p_special_requests?: string
+          p_vapi_call_id: string
+        }
+        Returns: string
+      }
     }
     Enums: {
-      fulfillment_type: "pickup" | "delivery"
+      carrier_provider: "doordash" | "uber_direct" | "self_delivery"
+      fulfillment_type: "pickup" | "delivery" | "dine_in"
+      kds_station: "kitchen" | "beverage"
       knowledge_index_status: "pending" | "indexing" | "ready" | "error"
       knowledge_source_category:
         | "faq"
@@ -1384,7 +1897,7 @@ export type Database = {
         | "completed"
         | "cancelled"
         | "failed"
-      payment_event_kind: "stripe_webhook" | "cash_at_counter"
+      payment_event_kind: "stripe_webhook" | "cash_at_counter" | "stripe_refund"
       payment_method: "cash" | "card"
       reservation_status:
         | "confirmed"
@@ -1402,6 +1915,8 @@ export type Database = {
         | "reservation_confirmation"
         | "reservation_reminder"
         | "other"
+        | "order_confirmed"
+        | "order_cancelled"
       staff_role: "owner" | "manager" | "staff"
     }
     CompositeTypes: {
@@ -1533,7 +2048,9 @@ export const Constants = {
   },
   public: {
     Enums: {
-      fulfillment_type: ["pickup", "delivery"],
+      carrier_provider: ["doordash", "uber_direct", "self_delivery"],
+      fulfillment_type: ["pickup", "delivery", "dine_in"],
+      kds_station: ["kitchen", "beverage"],
       knowledge_index_status: ["pending", "indexing", "ready", "error"],
       knowledge_source_category: [
         "faq",
@@ -1554,7 +2071,11 @@ export const Constants = {
         "cancelled",
         "failed",
       ],
-      payment_event_kind: ["stripe_webhook", "cash_at_counter"],
+      payment_event_kind: [
+        "stripe_webhook",
+        "cash_at_counter",
+        "stripe_refund",
+      ],
       payment_method: ["cash", "card"],
       reservation_status: [
         "confirmed",
@@ -1573,6 +2094,8 @@ export const Constants = {
         "reservation_confirmation",
         "reservation_reminder",
         "other",
+        "order_confirmed",
+        "order_cancelled",
       ],
       staff_role: ["owner", "manager", "staff"],
     },

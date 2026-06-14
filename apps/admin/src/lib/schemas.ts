@@ -303,6 +303,7 @@ export const ManualOrderSchema = z.object({
 });
 
 export type ManualOrderValues = z.infer<typeof ManualOrderSchema>;
+export type ManualOrderInputValues = z.input<typeof ManualOrderSchema>;
 
 /**
  * Manual reservation entry (#344). Mirrors ManualOrderSchema in
@@ -372,6 +373,7 @@ export const ManualReservationSchema = z.object({
 });
 
 export type ManualReservationValues = z.infer<typeof ManualReservationSchema>;
+export type ManualReservationInputValues = z.input<typeof ManualReservationSchema>;
 
 // ---------------------------------------------------------------------------
 // Reservations — settings forms

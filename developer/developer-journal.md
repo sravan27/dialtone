@@ -4,6 +4,34 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 14, 2026 — CI #706 recovery (typecheck/lint break after #478 merge)
+
+Post-merge CI run #706 failed in the fast lane at typecheck/lint, primarily in `apps/kitchen` and then in admin form typings.
+
+What changed:
+- Regenerated Supabase types from the current migration set (`packages/shared/src/supabase/types.ts`) to restore schema/type parity after #478. This cleared the kitchen-side `SelectQueryError<...>` and missing-column cascades.
+- Added explicit Zod input-type exports in `apps/admin/src/lib/schemas.ts`:
+  - `ManualOrderInputValues = z.input<typeof ManualOrderSchema>`
+  - `ManualReservationInputValues = z.input<typeof ManualReservationSchema>`
+- Updated RHF usage in both admin pages to use input types instead of output types:
+  - `apps/admin/src/pages/orders/new-order-page.tsx`
+  - `apps/admin/src/pages/reservations/new-reservation-page.tsx`
+- Removed now-unused output-type imports in those pages (lint cleanup).
+
+Why:
+- `z.infer` returns schema output types (post-transform), while `useForm` expects input-field shape. Optional+transform phone/name fields in #457/#458 made this mismatch visible in CI.
+- Regenerating DB types ensured app queries align with the current schema snapshot.
+
+Validation:
+- `pnpm ci:fast` ✅
+  - lint: pass
+  - typecheck: pass (shared + admin + kitchen)
+  - unit tests: 754/754 pass
+
+Result: Fast lane is green locally with the exact CI command chain.
+
+---
+
 ## June 14, 2026 — #458 manual orders with optional phone for cash walk-ups
 
 Completed issue #458 (M12 requirements): admin staff can now create walk-up cash and card orders with no phone number, completing the manual order flow to match #457 reservations walk-up pattern.
