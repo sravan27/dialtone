@@ -26,6 +26,8 @@ type Reservation = Database['public']['Tables']['reservations']['Row'];
 type DiningTable = Database['public']['Tables']['dining_tables']['Row'];
 type OperatingHours = Database['public']['Tables']['operating_hours']['Row'];
 type ReservationStatus = Database['public']['Enums']['reservation_status'];
+type RealtimeSubscriptionState = 'SUBSCRIBED' | 'CHANNEL_ERROR' | 'TIMED_OUT' | 'CLOSED';
+type ReservationsConnectionState = 'connected' | 'connecting' | 'error' | 'offline' | 'reconnecting';
 
 type ReservationsView = 'list' | 'timeline';
 const VIEW_STORAGE_KEY = 'dialtone.reservations.view';
@@ -71,6 +73,50 @@ interface BoardError {
   message: string;
 }
 
+function connectionStateForRealtime(
+  status: RealtimeSubscriptionState,
+  isOnline: boolean,
+): ReservationsConnectionState {
+  if (!isOnline) return 'offline';
+  if (status === 'SUBSCRIBED') return 'connected';
+  if (status === 'CHANNEL_ERROR') return 'error';
+  return 'reconnecting';
+}
+
+function initialConnectionState(isOnline: boolean): ReservationsConnectionState {
+  return isOnline ? 'connecting' : 'offline';
+}
+
+function connectionStateForNetworkChange(isOnline: boolean): ReservationsConnectionState {
+  return isOnline ? 'reconnecting' : 'offline';
+}
+
+function ConnectionBadge({ state }: { state: ReservationsConnectionState }) {
+  const tone =
+    state === 'connected'
+      ? 'bg-emerald-500/20 text-emerald-300'
+      : state === 'connecting' || state === 'reconnecting'
+        ? 'bg-amber-500/20 text-amber-300'
+        : 'bg-red-500/20 text-red-300';
+
+  const label =
+    state === 'connected'
+      ? 'Connected'
+      : state === 'connecting'
+        ? 'Connecting'
+        : state === 'reconnecting'
+          ? 'Reconnecting'
+          : state === 'offline'
+            ? 'Offline'
+            : 'Connection error';
+
+  return (
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs ${tone}`}>
+      {label}
+    </span>
+  );
+}
+
 export function ReservationsPage() {
   const { restaurant, location, staffRole } = useAuth();
   const tz = restaurant?.timezone ?? 'UTC';
@@ -91,6 +137,9 @@ export function ReservationsPage() {
   const [selected, setSelected] = useState<Reservation | null>(null);
   const [error, setError] = useState<BoardError | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [connectionState, setConnectionState] = useState<ReservationsConnectionState>(() =>
+    initialConnectionState(typeof navigator !== 'undefined' ? navigator.onLine : true),
+  );
 
   const setViewPersisted = useCallback((next: ReservationsView) => {
     setView(next);
@@ -134,9 +183,27 @@ export function ReservationsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  useEffect(() => {
+    const onOnline = () => {
+      setConnectionState(connectionStateForNetworkChange(true));
+      void load();
+    };
+    const onOffline = () => {
+      setConnectionState(connectionStateForNetworkChange(false));
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [load]);
+
   // Realtime subscription on this restaurant's reservations.
   useEffect(() => {
     if (!restaurant) return;
+    setConnectionState(initialConnectionState(navigator.onLine));
     const channel = supabase
       .channel(`admin-reservations-${restaurant.id}`)
       .on(
@@ -174,6 +241,7 @@ export function ReservationsPage() {
         },
       )
       .subscribe((status) => {
+        setConnectionState(connectionStateForRealtime(status, navigator.onLine));
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           void load();
         }
@@ -296,6 +364,7 @@ export function ReservationsPage() {
         {/* Toolbar */}
         <div className="flex flex-wrap items-center gap-3 border-b border-stone-200 dark:border-white/10 px-4 py-4 md:px-6">
           <h1 className="mr-auto text-xl font-semibold text-stone-900 dark:text-stone-100">Reservations</h1>
+          <ConnectionBadge state={connectionState} />
           {canBook && (
             <Link to="/reservations/new">
               <Button size="sm">
@@ -379,6 +448,16 @@ export function ReservationsPage() {
         {error && (
           <div className="border-b border-red-200 dark:border-red-500/30 bg-red-100 dark:bg-red-500/10 px-4 py-2 text-xs text-red-700 dark:text-red-300 md:px-6">
             {error.message}
+          </div>
+        )}
+
+        {connectionState !== 'connected' && (
+          <div className="border-b border-amber-200 dark:border-amber-500/30 bg-amber-100 dark:bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-300 md:px-6">
+            {connectionState === 'offline'
+              ? 'Offline: reservation updates may be stale until reconnect.'
+              : connectionState === 'error'
+                ? 'Realtime connection error: attempting to recover.'
+                : 'Reconnecting to live reservation updates...'}
           </div>
         )}
 

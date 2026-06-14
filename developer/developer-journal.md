@@ -4,6 +4,27 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 14, 2026 — #390 admin reservations realtime offline indicator
+
+Addressed issue #390 (FR-4 rehearsal finding): admin `/reservations` now surfaces realtime connectivity state instead of silently going stale/disappearing during disconnects.
+
+What changed:
+- Added reservations-page realtime/network connection state model (`connected`, `connecting`, `reconnecting`, `offline`, `error`) in `apps/admin/src/pages/reservations/reservations-page.tsx`.
+- Wired Supabase channel subscription statuses (`SUBSCRIBED`, `CHANNEL_ERROR`, `TIMED_OUT`, `CLOSED`) into that state.
+- Added online/offline event listeners so network drops are reflected immediately.
+- Added a visible connection badge in the reservations toolbar.
+- Added an amber inline status banner when not connected:
+  - Offline: reservation updates may be stale until reconnect.
+  - Connection error: attempting to recover.
+  - Reconnecting: retry in progress.
+
+Validation:
+- `pnpm ci:fast` ✅ (lint + typecheck + full unit suite)
+
+Result: reservations view now matches kitchen behavior for FR-4 expectations by making connectivity loss explicit to operators.
+
+---
+
 ## June 14, 2026 — #391 sanitize KB reindex errors (no raw OpenAI body leaks)
 
 Addressed issue #391 (FR-5 rehearsal finding): OpenAI embedding failures must not persist provider raw error bodies into `knowledge_sources.index_error`.
