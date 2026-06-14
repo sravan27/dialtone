@@ -40,6 +40,21 @@ const RequestSchema = z.object({
   source_id: z.string().regex(/^[0-9a-f-]{36}$/i, 'Expected UUID-shaped string'),
 });
 
+const SAFE_INDEX_ERROR_FALLBACK = 'Indexing failed. Check configuration and try again.';
+
+function sanitizeIndexError(input: unknown): string {
+  const raw = input instanceof Error ? input.message : String(input ?? '');
+  const sanitized = raw
+    // Never persist provider keys/tokens in operator-facing error text.
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, '[redacted-key]')
+    .replace(/\bBearer\s+[A-Za-z0-9._-]+\b/gi, 'Bearer [redacted-token]')
+    .replace(/https?:\/\/\S+/gi, '[redacted-url]')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return (sanitized || SAFE_INDEX_ERROR_FALLBACK).slice(0, 500);
+}
+
 Deno.serve(async (req) => {
   const preflight = handlePreflight(req);
   if (preflight) return preflight;
@@ -102,13 +117,13 @@ Deno.serve(async (req) => {
     try {
       chunks = chunkBody(source.body);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const safeMessage = sanitizeIndexError(err);
       await service
         .from('knowledge_sources')
-        .update({ index_status: 'error', index_error: msg.slice(0, 500) })
+        .update({ index_status: 'error', index_error: safeMessage })
         .eq('id', source_id);
       return jsonResponse(
-        { status: 'validation_error', error: 'empty_body', message: msg },
+        { status: 'validation_error', error: 'empty_body', message: safeMessage },
         400,
       );
     }
@@ -119,10 +134,10 @@ Deno.serve(async (req) => {
     try {
       embeddings = await embedBatch(chunks.map((c) => c.content));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const safeMessage = sanitizeIndexError(err);
       await service
         .from('knowledge_sources')
-        .update({ index_status: 'error', index_error: msg.slice(0, 500) })
+        .update({ index_status: 'error', index_error: safeMessage })
         .eq('id', source_id);
       throw err;
     }
@@ -140,10 +155,10 @@ Deno.serve(async (req) => {
       { p_source_id: source_id, p_chunks: chunkPayload },
     );
     if (rpcErr) {
-      const msg = rpcErr.message ?? 'replace_chunks rpc failed';
+      const safeMessage = sanitizeIndexError(rpcErr.message ?? 'replace_chunks rpc failed');
       await service
         .from('knowledge_sources')
-        .update({ index_status: 'error', index_error: msg.slice(0, 500) })
+        .update({ index_status: 'error', index_error: safeMessage })
         .eq('id', source_id);
       throw rpcErr;
     }

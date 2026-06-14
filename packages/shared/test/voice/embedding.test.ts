@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   EMBEDDING_DIMS,
@@ -75,6 +75,44 @@ describe('embedText', () => {
     await expect(embedText('hello', { openaiKey: undefined, mockMode: 'never' })).rejects.toThrow(
       /OPENAI_API_KEY is required/,
     );
+  });
+
+  it('does not leak raw OpenAI error body details', async () => {
+    const originalFetch = global.fetch;
+    const leakedBodySnippet =
+      'Incorrect API key provided: sk-test-super-secret-12345. See https://platform.openai.com/account/api-keys';
+
+    global.fetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'invalid_api_key',
+            type: 'invalid_request_error',
+            message: leakedBodySnippet,
+          },
+        }),
+        {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        },
+      );
+    }) as typeof fetch;
+
+    try {
+      await expect(embedText('hello', { openaiKey: 'sk-live-key-for-test' })).rejects.toThrow(
+        'OpenAI embeddings 401 (invalid_api_key)',
+      );
+
+      try {
+        await embedText('hello', { openaiKey: 'sk-live-key-for-test' });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        expect(message).not.toContain('sk-test-super-secret-12345');
+        expect(message).not.toContain('https://platform.openai.com/account/api-keys');
+      }
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 
   it('throws on empty input', async () => {

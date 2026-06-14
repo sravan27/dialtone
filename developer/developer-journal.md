@@ -4,6 +4,24 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 14, 2026 — #391 sanitize KB reindex errors (no raw OpenAI body leaks)
+
+Addressed issue #391 (FR-5 rehearsal finding): OpenAI embedding failures must not persist provider raw error bodies into `knowledge_sources.index_error`.
+
+What changed:
+- Added `sanitizeIndexError()` in `supabase/functions/knowledge_reindex/index.ts` and routed all error persistence paths through it.
+- Sanitizer now redacts likely secrets/tokens/URLs before writing operator-facing error text (`sk-...`, `Bearer ...`, `http(s)://...`), normalizes whitespace, and applies a safe fallback message.
+- Applied sanitization to chunk-validation errors, embedding failures, and replace-chunks RPC failures.
+- Added regression unit test in `packages/shared/test/voice/embedding.test.ts` asserting `embedText()` does not leak raw OpenAI key fragments or help URLs from provider error payloads.
+
+Validation:
+- `pnpm vitest run packages/shared/test/voice/embedding.test.ts` ✅
+- `pnpm ci:fast` ✅ (lint + typecheck + full unit suite)
+
+Result: operator-visible KB indexing errors are now sanitized defense-in-depth, even if an upstream provider returns sensitive error-body content.
+
+---
+
 ## December 19, 2024 — Single-console mode + beverage_console_enabled flag (#454)
 
 Implemented configuration flag + kitchen board behavior for single-console restaurants (those without a separate beverage display). **Three layers:**
