@@ -4,6 +4,33 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 14, 2026 — CI #708 recovery (walk-up integration failures after #478)
+
+Post-merge CI #708 failed in the full integration lane on the new walk-up tests added in #457/#458:
+- `admin_create_manual_order` walk-up cash/card paths returned 500
+- `admin_create_manual_reservation` walk-up no-name/no-phone path returned 500
+
+Root causes:
+- **Reservations:** the Edge Function passed `customer_name: undefined` into `service.rpc(...)`. PostgREST omits `undefined` keys, so the call no longer matched the 8-arg `admin_create_reservation(...)` signature in the schema cache.
+- **Manual orders:** the admin form/Edge Function allowed null phone, but the SQL layer still required `orders.customer_phone` and always upserted a `customers` row, so walk-up orders hit a DB `NOT NULL` violation in integration.
+
+What changed:
+- Added migration `0057_manual_order_phone_optional.sql`:
+  - `orders.customer_phone` now allows null for walk-up manual orders.
+  - Recreated `finalize_cash_order` and `create_pending_card_order` to skip customer upsert when phone is blank and leave `customer_id` / `customer_phone` null on the order.
+- Updated `supabase/functions/admin_create_manual_reservation/index.ts`:
+  - RPC args now coerce `customer_name` / `customer_phone` to `null` instead of passing `undefined`.
+  - `sms_dispatched` now reflects an actual delivered confirmation text, not merely `skip_sms=false`.
+- Regenerated `packages/shared/src/supabase/types.ts` after the new migration.
+
+Validation:
+- Targeted integration reruns: `payment.test.ts` + `reservations.test.ts` ✅ (`115/115` across those files)
+- `pnpm ci:fast` ✅
+
+Result: the exact CI #708 failure surface is fixed locally; walk-up reservations and walk-up manual orders now both work all the way through the DB path.
+
+---
+
 ## June 14, 2026 — CI #706 recovery (typecheck/lint break after #478 merge)
 
 Post-merge CI run #706 failed in the fast lane at typecheck/lint, primarily in `apps/kitchen` and then in admin form typings.

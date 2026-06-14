@@ -165,8 +165,8 @@ Deno.serve(async (req) => {
         p_location_id: body.location_id,
         p_requested_for: body.requested_for,
         p_party_size: body.party_size,
-        p_customer_name: body.customer_name,
-        p_customer_phone: body.customer_phone,
+        p_customer_name: body.customer_name ?? null,
+        p_customer_phone: body.customer_phone ?? null,
         p_seating_preference: body.seating_preference ?? null,
         p_special_requests: body.special_requests ?? null,
       },
@@ -236,7 +236,7 @@ Deno.serve(async (req) => {
       status: 'ok',
       reservation_id: reservationId,
       requested_for_display,
-      sms_dispatched: !body.skip_sms,
+      sms_dispatched: sms_outcome?.delivered === true,
       sms_outcome,
     });
   } catch (e) {

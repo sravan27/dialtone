@@ -974,7 +974,7 @@ export type Database = {
           created_by_staff_id: string | null
           customer_id: string | null
           customer_name: string | null
-          customer_phone: string
+          customer_phone: string | null
           delivery_address_line1: string | null
           delivery_address_line2: string | null
           delivery_city: string | null
@@ -1020,7 +1020,7 @@ export type Database = {
           created_by_staff_id?: string | null
           customer_id?: string | null
           customer_name?: string | null
-          customer_phone: string
+          customer_phone?: string | null
           delivery_address_line1?: string | null
           delivery_address_line2?: string | null
           delivery_city?: string | null
@@ -1066,7 +1066,7 @@ export type Database = {
           created_by_staff_id?: string | null
           customer_id?: string | null
           customer_name?: string | null
-          customer_phone?: string
+          customer_phone?: string | null
           delivery_address_line1?: string | null
           delivery_address_line2?: string | null
           delivery_city?: string | null
