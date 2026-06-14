@@ -44,6 +44,12 @@ import { describeSmsFailure, dispatchSms } from '../_shared/sms.ts';
 type OrderStatus = Database['public']['Enums']['order_status'];
 type SmsPurpose = Database['public']['Enums']['sms_purpose'];
 
+const ORDER_STATUS_SMS_SEQUENCE: SmsPurpose[] = [
+  'order_preparing',
+  'order_ready',
+  'order_completed',
+];
+
 const VALID_TRANSITIONS: Record<string, { next: OrderStatus; smsPurpose: SmsPurpose }> = {
   paid: { next: 'preparing', smsPurpose: 'order_preparing' },
   preparing: { next: 'ready', smsPurpose: 'order_ready' },
@@ -54,6 +60,34 @@ const RequestSchema = z.object({
   order_id: z.string().uuid(),
   current_status: z.enum(['paid', 'preparing', 'ready']),
 });
+
+function statusSmsBody(purpose: SmsPurpose, restaurantName: string): string {
+  if (purpose === 'order_preparing') {
+    return orderPreparingSms({ restaurant_name: restaurantName });
+  }
+  if (purpose === 'order_ready') {
+    return orderReadySms({ restaurant_name: restaurantName });
+  }
+  return orderCompletedSms({ restaurant_name: restaurantName });
+}
+
+async function hasDeliveredStatusSms(
+  service: ReturnType<typeof serviceClient>,
+  orderId: string,
+  purpose: SmsPurpose,
+): Promise<boolean> {
+  const { data, error } = await service
+    .from('sms_messages')
+    .select('id')
+    .eq('order_id', orderId)
+    .eq('direction', 'outbound')
+    .eq('purpose', purpose)
+    .or('twilio_status.is.null,twilio_status.neq.failed')
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return Boolean(data?.id);
+}
 
 Deno.serve(async (req) => {
   const preflight = handlePreflight(req);
@@ -157,22 +191,45 @@ Deno.serve(async (req) => {
       | null = null;
     try {
       if (order.customer_phone && statusSmsEnabled) {
-        let body_text: string;
-        if (transition.smsPurpose === 'order_preparing') {
-          body_text = orderPreparingSms({ restaurant_name: restaurantName });
-        } else if (transition.smsPurpose === 'order_ready') {
-          body_text = orderReadySms({ restaurant_name: restaurantName });
-        } else {
-          body_text = orderCompletedSms({ restaurant_name: restaurantName });
+        const targetIndex = ORDER_STATUS_SMS_SEQUENCE.indexOf(transition.smsPurpose);
+        const purposesToSend: SmsPurpose[] = [];
+        for (let i = 0; i <= targetIndex; i += 1) {
+          const purpose = ORDER_STATUS_SMS_SEQUENCE[i]!;
+          const alreadyDelivered = await hasDeliveredStatusSms(service, order.id, purpose);
+          if (!alreadyDelivered) {
+            purposesToSend.push(purpose);
+          }
         }
-        const outcome = await dispatchSms(service, {
-          restaurant_id: order.restaurant_id,
-          to: order.customer_phone,
-          body: body_text,
-          purpose: transition.smsPurpose,
-          order_id: order.id,
-        });
-        sms_outcome = { delivered: true, mode: outcome.mode };
+
+        let deliveredMode: 'live' | 'mock' | null = null;
+        let firstFailure: { code: string | null; reason: string } | null = null;
+        for (const purpose of purposesToSend) {
+          try {
+            const outcome = await dispatchSms(service, {
+              restaurant_id: order.restaurant_id,
+              to: order.customer_phone,
+              body: statusSmsBody(purpose, restaurantName),
+              purpose,
+              order_id: order.id,
+            });
+            deliveredMode = outcome.mode;
+          } catch (smsErr) {
+            console.error('[kitchen_advance_order] SMS dispatch failed (non-fatal)', {
+              purpose,
+              error: smsErr,
+            });
+            if (!firstFailure) {
+              const { code, reason } = describeSmsFailure(smsErr);
+              firstFailure = { code, reason };
+            }
+          }
+        }
+
+        if (firstFailure) {
+          sms_outcome = { delivered: false, ...firstFailure };
+        } else if (purposesToSend.length > 0) {
+          sms_outcome = { delivered: true, mode: deliveredMode ?? 'mock' };
+        }
       }
     } catch (smsErr) {
       console.error('[kitchen_advance_order] SMS dispatch failed (non-fatal)', smsErr);

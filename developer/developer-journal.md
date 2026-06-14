@@ -4,6 +4,28 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 14, 2026 — #387 kitchen status-SMS backfill after outage recovery
+
+Addressed issue #387 (FR-1 rehearsal finding): when paid -> preparing SMS failed during a Telnyx outage, the later preparing -> ready transition previously sent only order_ready, leaving order_preparing permanently missed.
+
+What changed:
+- Added backfill logic in `supabase/functions/kitchen_advance_order/index.ts`:
+  - Introduced an ordered status-SMS sequence (`order_preparing`, `order_ready`, `order_completed`).
+  - Before sending the current transition SMS, the function now checks `sms_messages` for previously delivered statuses and sends any missing earlier status texts first.
+  - Delivery check treats rows with `twilio_status != 'failed'` (or null) as already delivered.
+  - SMS failures remain non-fatal to order status advancement, preserving existing resilient kitchen flow.
+- Added integration coverage in `packages/shared/test/db/payment.test.ts`:
+  - New test seeds a realistic outage state (order already at preparing + failed order_preparing row), then advances to ready.
+  - Asserts a successful backfilled `order_preparing` and `order_ready` are both present after recovery.
+
+Validation:
+- `pnpm ci:fast` ✅ (lint + typecheck + unit suite)
+- Integration test added for CI full-lane verification.
+
+Result: missed preparing notifications are now retried/backfilled on the next successful kitchen advance, so outage-recovery no longer silently drops the earlier customer status text.
+
+---
+
 ## June 14, 2026 — #390 admin reservations realtime offline indicator
 
 Addressed issue #390 (FR-4 rehearsal finding): admin `/reservations` now surfaces realtime connectivity state instead of silently going stale/disappearing during disconnects.

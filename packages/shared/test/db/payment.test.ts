@@ -1249,6 +1249,58 @@ describe('kitchen_advance_order', () => {
     expect(sms?.some((r) => r.purpose === 'order_ready')).toBe(true);
   });
 
+  it('backfills a missed order_preparing SMS when advancing to ready after recovery (#387)', async () => {
+    const orderId = await createPaidOrder('+14155550037');
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    // Simulate the outage state: status advanced to preparing, but the
+    // original preparing SMS attempt was persisted as failed.
+    const now = new Date().toISOString();
+    await serviceClient
+      .from('orders')
+      .update({ status: 'preparing', preparing_at: now })
+      .eq('id', orderId);
+
+    await serviceClient
+      .from('sms_messages')
+      .insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        order_id: orderId,
+        direction: 'outbound',
+        purpose: 'order_preparing',
+        to_number: '+14155550037',
+        from_number: '+15555555555',
+        body: 'simulated outage attempt',
+        twilio_status: 'failed',
+        error_message: 'simulated telnyx outage',
+      });
+
+    const { status, json } = await callFn<{ status: string; new_status: string }>(
+      'kitchen_advance_order',
+      { order_id: orderId, current_status: 'preparing' },
+      `Bearer ${accessToken}`,
+    );
+    expect(status).toBe(200);
+    expect(json.new_status).toBe('ready');
+
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('purpose, twilio_status')
+      .eq('order_id', orderId)
+      .eq('direction', 'outbound');
+    const rows = sms ?? [];
+
+    const deliveredPreparing = rows.some(
+      (r) => r.purpose === 'order_preparing' && r.twilio_status !== 'failed',
+    );
+    const deliveredReady = rows.some(
+      (r) => r.purpose === 'order_ready' && r.twilio_status !== 'failed',
+    );
+
+    expect(deliveredPreparing).toBe(true);
+    expect(deliveredReady).toBe(true);
+  });
+
   it('advances ready -> completed, sets completed_at', async () => {
     const orderId = await createPaidOrder('+14155550033');
     const accessToken = await accessTokenFor('staff@suissushi.test');
