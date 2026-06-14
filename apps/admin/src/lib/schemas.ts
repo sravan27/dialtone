@@ -226,15 +226,24 @@ export const ManualOrderSchema = z.object({
   // Schema strips non-digits and tolerates a leading "1" so programmatic
   // callers passing E.164 (e.g. "+14155551234") still parse cleanly.
   // Output is always 10 digits.
+  //
+  // #458 — phone is optional for cash-only walk-ups (no customer contact).
+  // Empty string is coerced to undefined and passed as null to the backend.
   customer_phone: z
     .string()
+    .trim()
+    .optional()
     .transform((s) => {
+      if (!s || s.trim() === '') return undefined;
       const digits = s.replace(/\D/g, '');
       return digits.length === 11 && digits.startsWith('1')
         ? digits.slice(1)
         : digits;
     })
-    .refine((s) => /^\d{10}$/.test(s), 'Enter a 10-digit US phone number'),
+    .refine(
+      (s) => s === undefined || /^\d{10}$/.test(s),
+      'Enter a 10-digit US phone number or leave blank',
+    ),
   customer_name: z.string().max(200).optional(),
   fulfillment: z.enum(['pickup', 'dine_in', 'delivery']),
   payment_method: z.enum(['cash', 'card']),
@@ -304,21 +313,43 @@ export type ManualOrderValues = z.infer<typeof ManualOrderSchema>;
  * boundary.
  */
 export const ManualReservationSchema = z.object({
-  customer_name: z.string().trim().min(1, 'Customer name is required').max(120),
-  // #349 — Same transform pattern as ManualOrderSchema. Form value is
-  // the 10-digit national string ("9014689344"); the submit handler
-  // prepends "+1" before sending E.164 to the Edge Function. Schema
-  // strips non-digits and drops a leading "1" so programmatic callers
-  // passing E.164 or formatted strings still parse cleanly.
+  // #457 — name optional for walk-ups (no contact info). Empty string
+  // is coerced to undefined and passed as undefined to the Edge Function.
+  customer_name: z
+    .string()
+    .trim()
+    .optional()
+    .refine(
+      (v) => v === undefined || v === '' || v.length >= 1,
+      'Customer name is required if provided',
+    )
+    .refine(
+      (v) => v === undefined || v === '' || v.length <= 120,
+      'Customer name must be 120 characters or less',
+    )
+    .transform((v) => (v === '' ? undefined : v)),
+  // #349 / #457 — Same transform pattern as ManualOrderSchema. Form value is
+  // the 10-digit national string ("9014689344"); the submit handler prepends
+  // "+1" before sending E.164 to the Edge Function. Schema strips non-digits
+  // and drops a leading "1" so programmatic callers passing E.164 or formatted
+  // strings still parse cleanly.
+  //
+  // #457: phone is optional for walk-ups. Empty string is treated as
+  // "no phone provided" and passed as undefined/null to the backend.
   customer_phone: z
     .string()
+    .optional()
     .transform((s) => {
+      if (!s || s.trim() === '') return undefined;
       const digits = s.replace(/\D/g, '');
       return digits.length === 11 && digits.startsWith('1')
         ? digits.slice(1)
         : digits;
     })
-    .refine((s) => /^\d{10}$/.test(s), 'Enter a 10-digit US phone number'),
+    .refine(
+      (s) => s === undefined || /^\d{10}$/.test(s),
+      'Enter a 10-digit US phone number',
+    ),
   /**
    * Local datetime in the form's <input type="datetime-local"> shape
    * (`YYYY-MM-DDTHH:MM`). Converted to ISO with restaurant tz offset

@@ -144,6 +144,60 @@ describe('admin_create_manual_order — cash path', () => {
     expect(events![0].amount_cents).toBe(1101);
   });
 
+  it('creates a walk-up cash order with no phone (#458)', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      order_id: string;
+      totals: { subtotal_cents: number; tax_cents: number; total_cents: number };
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: null, // Walk-up: no phone
+        customer_name: undefined, // Can omit entirely
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    createdOrderIds.push(json.order_id);
+    expect(json.totals.subtotal_cents).toBe(999);
+    expect(json.totals.tax_cents).toBe(102);
+    expect(json.totals.total_cents).toBe(1101);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, payment_method, customer_phone, customer_name')
+      .eq('id', json.order_id)
+      .single();
+    expect(order?.status).toBe('paid');
+    expect(order?.payment_method).toBe('cash');
+    expect(order?.customer_phone).toBeNull();
+    expect(order?.customer_name).toBeNull();
+
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('kind')
+      .eq('order_id', json.order_id);
+    expect(events).toHaveLength(1);
+    expect(events![0].kind).toBe('cash_at_counter');
+  });
+
   it('rejects without an Authorization header', async () => {
     const { status, json } = await callFn<{ status: string }>('admin_create_manual_order', {
       restaurant_id: SUIS_SUSHI_ID,
@@ -204,6 +258,66 @@ describe('admin_create_manual_order — card path', () => {
       await serviceClient.from('orders').delete().in('id', createdOrderIds);
       createdOrderIds.length = 0;
     }
+  });
+
+  it('creates a walk-up card order with no phone (no SMS dispatch) (#458)', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      order_id: string;
+      payment_url: string;
+      payment_short_code: string;
+      sms_outcome: { delivered: boolean; mode?: 'live' | 'mock' } | null;
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'card',
+        fulfillment: 'pickup',
+        customer_phone: null, // Walk-up: no phone
+        customer_name: undefined, // Can omit entirely
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    createdOrderIds.push(json.order_id);
+    expect(json.payment_short_code).toMatch(/^[a-z0-9]{6}$/);
+    expect(json.payment_url).toBe(
+      `https://suis-sushi.pay.dialtone.menu/p/${json.payment_short_code}`,
+    );
+    // No SMS dispatched for walk-up card order — sms_outcome stays null
+    // (no SMS record created at all).
+    expect(json.sms_outcome).toBeNull();
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, payment_method, customer_phone, customer_name')
+      .eq('id', json.order_id)
+      .single();
+    expect(order?.status).toBe('pending_payment');
+    expect(order?.payment_method).toBe('card');
+    expect(order?.customer_phone).toBeNull();
+    expect(order?.customer_name).toBeNull();
+
+    // No SMS record created (walk-up, no phone dispatch).
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('id')
+      .eq('order_id', json.order_id);
+    expect(sms).toHaveLength(0);
   });
 
   it('creates a pending order with a payment_short_code and an SMS pointing at /p/<code>', async () => {

@@ -308,7 +308,8 @@ export function NewOrderPage() {
         payment_method: values.payment_method,
         fulfillment: values.fulfillment,
         // Schema transform stripped to 10 digits; the backend wants E.164.
-        customer_phone: `+1${values.customer_phone}`,
+        // #458 — only prepend +1 if phone is present; pass null for walk-ups.
+        customer_phone: values.customer_phone ? `+1${values.customer_phone}` : null,
         customer_name: values.customer_name,
         notes: values.notes,
         // datetime-local returns "YYYY-MM-DDTHH:MM" with no offset.
@@ -434,10 +435,13 @@ export function NewOrderPage() {
                 <span className="text-xs text-stone-500">{cartItemCount} items in cart</span>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="phone">Phone</Label>
+                <Label htmlFor="phone">
+                  Phone <span className="text-xs text-stone-500">(optional)</span>
+                </Label>
                 {/* #349 — controlled natural-format US mask. The +1 prefix
                     is implicit (10-digit US); the submit handler prepends
-                    it before sending E.164 to the backend. */}
+                    it before sending E.164 to the backend.
+                    #458 — phone is optional for cash walk-ups. */}
                 <PhoneInput
                   id="phone"
                   onDigitsChange={(digits) =>

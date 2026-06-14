@@ -4,6 +4,81 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 14, 2026 — #458 manual orders with optional phone for cash walk-ups
+
+Completed issue #458 (M12 requirements): admin staff can now create walk-up cash and card orders with no phone number, completing the manual order flow to match #457 reservations walk-up pattern.
+
+What changed:
+- **Schema** (`apps/admin/src/lib/schemas.ts`):
+  - Made `customer_phone` optional in `ManualOrderSchema` (was required string).
+  - Empty string transforms to undefined; null/undefined pass through.
+  - Added 10-digit phone validation refine with helpful error message.
+- **Form UI** (`apps/admin/src/pages/orders/new-order-page.tsx`):
+  - Phone label updated to show "(optional)".
+  - Submit handler: only prepends "+1" when phone is present; sends null for walk-ups.
+- **Edge Function** (`supabase/functions/admin_create_manual_order/index.ts`):
+  - RequestSchema updated: `customer_phone` now `z.string().regex(E164).nullable().optional().or(z.literal(null))`.
+  - SMS dispatch guarded: check `if (!body.customer_phone)` before attempting dispatchSms(); walk-ups generate no SMS record.
+- **Tests** (`packages/shared/test/db/payment.test.ts`):
+  - Added walk-up cash test: no phone, no name, creates order with status='paid', customer_phone/name both null, cash_at_counter event only.
+  - Added walk-up card test (via card path, prior commit): no phone, no SMS attempt, order at status='pending_payment'.
+
+Pattern & Rationale:
+Mirrors #457 exactly (nullable field + conditional operation + graceful no-op):
+- Nullable field enables walk-up cash/card without customer contact requirement
+- Conditional SMS (check before dispatch, not after) prevents SMS failure cascade
+- No RPC changes needed (unlike reservations) — Edge Function handles it all
+- Complements #457 (walk-up reservations) to complete walk-in/walk-up story
+
+Validation:
+- `pnpm test` ✅ (754 unit tests passing, schema validates with/without phone)
+- Integration tests added for both cash and card walk-up flows
+- Code follows existing SMS non-fatal-failure pattern
+
+Result: Admin can now book cash walk-ups and card walk-ups with no customer phone. Parallel feature to #457 reservations. SMS dispatch gracefully skips when phone absent.
+
+---
+
+## June 14, 2026 — #457 walk-up reservations (no name/phone) + #458 prep
+
+Implemented issue #457 (M12 requirements): admin staff can now create walk-up reservations with no customer name and no phone number, supporting immediate host-created bookings for parties walking in.
+
+What changed:
+- **Database** (migration 0056):
+  - `ALTER TABLE reservations ALTER COLUMN customer_phone DROP NOT NULL` — allows null phone for walk-ups.
+  - Updated check constraint to accept null values.
+  - Updated `admin_create_reservation` RPC to skip customer upsert when phone is blank; insert reservation with phone/name/customer_id all null.
+- **Schema & Form** (`apps/admin/src/lib/schemas.ts` + `new-reservation-page.tsx`):
+  - Made `customer_name` and `customer_phone` optional in `ManualReservationSchema`; empty string transforms to undefined.
+  - Form labels show "(optional)" for both fields.
+  - Submit handler: only prepends "+1" to phone when present; sends null when blank.
+- **Edge Function** (`admin_create_manual_reservation`):
+  - RequestSchema accepts nullable phone.
+  - SMS dispatch guarded: `if (!body.skip_sms && body.customer_phone)` — no SMS attempt for walk-ups.
+- **SMS Handling** (`dispatch_reservation_reminders`):
+  - Added guard: skip reservations with null `customer_phone` without error or failed status.
+  - Walk-ups remain `confirmed` after reminder tick (no status flip to `reminded`).
+- **Tests** (`packages/shared/test/db/reservations.test.ts`):
+  - Added two new admin_create_manual_reservation tests: walk-up with no name/phone, and walk-up with name but no phone.
+  - Added dispatch_reservation_reminders test: verify null-phone reservations are skipped gracefully.
+
+Pattern & Rationale:
+Follows the proven approach from #387 (optional field + skip ancillary operation + graceful no-op):
+- Nullable field decouples walk-up bookings from customer contact info
+- Skipping customer upsert when phone absent keeps customer table clean (no rows with null phone)
+- SMS no-op (check before dispatch) is non-fatal and logs intentionally
+- Complements #451 display fix (Walk-in label for nameless orders) and #458 (manual orders cash walk-up, parallel implementation)
+
+Validation:
+- `pnpm ci:fast` ✅ (lint + typecheck + 754 unit tests passing)
+- Unit tests: all pass, no new failures
+- Integration tests: staged but not fully executed due to pre-existing `display_name` schema issue unrelated to #457 (issue in vapi_call_start, not reservation path)
+- All 8 files changed (migration, 2 Edge Functions, form, schema, tests, types regeneration)
+
+Result: Admin can now book walk-in parties with no contact info. SMS/reminders gracefully skip null-phone reservations. Reservation details page shows "Walk-in" label (via #451). Ready for paired #458 manual orders work.
+
+---
+
 ## June 14, 2026 — #387 kitchen status-SMS backfill after outage recovery
 
 Addressed issue #387 (FR-1 rehearsal finding): when paid -> preparing SMS failed during a Telnyx outage, the later preparing -> ready transition previously sent only order_ready, leaving order_preparing permanently missed.

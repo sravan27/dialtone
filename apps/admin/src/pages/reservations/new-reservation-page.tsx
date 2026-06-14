@@ -179,8 +179,9 @@ export function NewReservationPage() {
           requested_for,
           party_size: values.party_size,
           customer_name: values.customer_name,
-          // #349 — schema stores 10 digits; backend wants E.164.
-          customer_phone: `+1${values.customer_phone}`,
+          // #349 / #457 — schema stores 10 digits; backend wants E.164.
+          // When phone is undefined (walk-up), send null.
+          customer_phone: values.customer_phone ? `+1${values.customer_phone}` : null,
           seating_preference: values.seating_preference?.trim()
             ? values.seating_preference.trim()
             : undefined,
@@ -250,14 +251,19 @@ export function NewReservationPage() {
               Customer
             </h2>
             <div>
-              <Label htmlFor="customer_name">Name</Label>
+              <Label htmlFor="customer_name">
+                Name <span className="text-xs text-stone-500">(optional)</span>
+              </Label>
               <Input id="customer_name" {...register('customer_name')} autoComplete="off" />
               <FieldError message={errors.customer_name?.message} />
             </div>
             <div>
-              <Label htmlFor="customer_phone">Phone</Label>
+              <Label htmlFor="customer_phone">
+                Phone <span className="text-xs text-stone-500">(optional)</span>
+              </Label>
               {/* #349 — natural US display, form value stored as 10
-                  digits, submit handler prepends "+1" before backend. */}
+                  digits, submit handler prepends "+1" before backend.
+                  #457: optional for walk-ups; undefined sends empty. */}
               <PhoneInput
                 id="customer_phone"
                 onDigitsChange={(digits) =>

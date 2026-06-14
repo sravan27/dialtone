@@ -827,6 +827,48 @@ describe('dispatch_reservation_reminders', () => {
     expect(after?.status).toBe('confirmed');
     expect(after?.reminded_at).toBeNull();
   });
+
+  it('skips reservations with no phone (walk-ups) without error (#457)', async () => {
+    // Create a walk-up reservation with no phone in the reminder window.
+    const slot = localDateTimeFromNow(1);
+    const { data: walkupRow } = await serviceClient
+      .from('reservations')
+      .insert({
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        customer_phone: null,
+        customer_name: 'Walk-Up Guest',
+        customer_id: null,
+        party_size: 2,
+        requested_for: slot.iso,
+        duration_minutes: 90,
+        status: 'confirmed',
+      })
+      .select('id')
+      .single();
+
+    // Invoke reminder dispatch.
+    const { status, json } = await invoke();
+    expect(status).toBe(200);
+    expect(json.failed).toBe(0); // No failures — the skip is a graceful no-op
+
+    // Walk-up reservation should still be 'confirmed' (not 'reminded').
+    const { data: after } = await serviceClient
+      .from('reservations')
+      .select('status, reminded_at')
+      .eq('id', walkupRow!.id)
+      .single();
+    expect(after?.status).toBe('confirmed');
+    expect(after?.reminded_at).toBeNull();
+
+    // No SMS should have been sent.
+    const { count: smsCount } = await serviceClient
+      .from('sms_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('purpose', 'reservation_reminder')
+      .is('to_number', null);
+    expect(smsCount).toBe(0);
+  });
 });
 
 // =====================================================================
@@ -1071,6 +1113,89 @@ describe('admin_create_manual_reservation', () => {
         .update({ is_active: true })
         .in('id', others.map((t) => t.id));
     }
+  });
+
+  it('creates a walk-up reservation with no name and no phone (#457)', async () => {
+    const token = await adminAccessTokenFor('staff@suissushi.test');
+    const slot = localDateTimeFromNow(12);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id: string;
+      sms_dispatched: boolean;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 3,
+        customer_name: undefined,
+        customer_phone: null,
+        skip_sms: false, // SMS should auto-skip due to no phone
+      },
+      { authorization: `Bearer ${token}` },
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.sms_dispatched).toBe(false); // No SMS attempted (no phone)
+
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .select('id, status, customer_phone, customer_name, customer_id, party_size, table_id')
+      .eq('id', json.reservation_id)
+      .single();
+
+    expect(row?.status).toBe('confirmed');
+    expect(row?.customer_phone).toBeNull();
+    expect(row?.customer_name).toBeNull();
+    expect(row?.customer_id).toBeNull(); // No customer upsert
+    expect(row?.party_size).toBe(3);
+    expect(row?.table_id).toMatch(/^[0-9a-f-]{36}$/); // Table still assigned
+
+    // Verify no SMS was sent
+    const { count: smsCount } = await serviceClient
+      .from('sms_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('purpose', 'reservation_confirmation')
+      .eq('to_number', 'walk-up-no-phone');
+    expect(smsCount).toBe(0);
+  });
+
+  it('creates a walk-up reservation with name but no phone (#457)', async () => {
+    const token = await adminAccessTokenFor('staff@suissushi.test');
+    const slot = localDateTimeFromNow(13);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id: string;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Walk-In Guest',
+        customer_phone: null,
+        skip_sms: false,
+      },
+      { authorization: `Bearer ${token}` },
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .select('customer_phone, customer_name, customer_id')
+      .eq('id', json.reservation_id)
+      .single();
+
+    expect(row?.customer_phone).toBeNull();
+    expect(row?.customer_name).toBe('Walk-In Guest');
+    expect(row?.customer_id).toBeNull(); // Still no upsert without phone
   });
 });
 

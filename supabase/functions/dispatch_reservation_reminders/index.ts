@@ -66,6 +66,15 @@ Deno.serve(async (req) => {
 
     for (const row of due ?? []) {
       try {
+        // #457 — skip reservations with no phone (walk-up walk-ins).
+        if (!row.customer_phone) {
+          console.log(
+            '[dispatch_reservation_reminders] skipping walk-up (no phone)',
+            row.id,
+          );
+          continue;
+        }
+
         let restaurant = restaurantCache.get(row.restaurant_id);
         if (!restaurant) {
           const { data, error } = await client

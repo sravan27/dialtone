@@ -58,8 +58,9 @@ const RequestSchema = z.object({
    */
   requested_for: z.string().datetime({ offset: true }),
   party_size: z.number().int().min(1).max(50),
-  customer_name: z.string().trim().min(1).max(120),
-  customer_phone: z.string().regex(E164),
+  customer_name: z.string().trim().min(1).max(120).optional(),
+  // #457 — customer_phone optional for walk-ups. null/undefined = no contact info.
+  customer_phone: z.string().regex(E164).nullable().optional().or(z.literal(null)),
   seating_preference: z.string().trim().min(1).max(60).optional(),
   special_requests: z.string().trim().min(1).max(500).optional(),
   /**
@@ -198,16 +199,17 @@ Deno.serve(async (req) => {
 
     // Confirmation SMS — best-effort (failure does not roll back the
     // booking). Skipped when caller set skip_sms=true (walk-in already
-    // confirmed in person, historical entry, etc.).
+    // confirmed in person, historical entry, etc.) OR when phone is null
+    // (walk-up with no contact info).
     // The booking is already committed (non-fatal SMS). Report the dispatch
     // outcome so the admin can see the confirmation text failed and resend
     // rather than assuming the guest was notified (#388). `null` = no text
-    // was attempted (skip_sms).
+    // was attempted (skip_sms or no phone).
     let sms_outcome:
       | { delivered: true; mode: 'live' | 'mock' }
       | { delivered: false; code: string | null; reason: string }
       | null = null;
-    if (!body.skip_sms) {
+    if (!body.skip_sms && body.customer_phone) {
       try {
         const outcome = await dispatchSms(service, {
           restaurant_id: body.restaurant_id,

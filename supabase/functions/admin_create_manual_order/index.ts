@@ -86,12 +86,18 @@ const DeliveryAddressSchema = z.object({
   instructions: z.string().optional(),
 });
 
+// Loose E.164 check — leading "+", 8-15 digits. Permissive on purpose;
+// Telnyx will reject a truly malformed number when SMS goes out.
+const E164 = /^\+\d{8,15}$/;
+
 const RequestSchema = z.object({
   restaurant_id: z.string().min(1),
   location_id: z.string().min(1),
   payment_method: z.enum(['cash', 'card']),
   fulfillment: z.enum(['pickup', 'delivery']),
-  customer_phone: z.string().min(1),
+  // #458 — phone is optional for cash walk-ups. Empty string or null
+  // coerces to null for walk-ups (no SMS dispatch).
+  customer_phone: z.string().regex(E164).nullable().optional().or(z.literal(null)),
   customer_name: z.string().optional(),
   items: z.array(ItemSchema).min(1),
   delivery_address: DeliveryAddressSchema.optional(),
@@ -350,30 +356,37 @@ Deno.serve(async (req) => {
     // UI can tell the operator the text didn't send (and to resend / share
     // the link manually) rather than silently appearing to succeed.
     // `delivered: false` is the signal the frontend gates on.
+    //
+    // #458 — skip SMS dispatch entirely for walk-ups (no phone provided).
     let sms_outcome:
       | { delivered: true; mode: 'live' | 'mock' }
       | { delivered: false; code: string | null; reason: string }
       | null = null;
-    try {
-      const smsBody = paymentLinkSms({
-        restaurant_name: restaurant?.display_name ?? restaurant?.name ?? 'Your order',
-        payment_url: paymentUrl,
-      });
-      const outcome = await dispatchSms(service, {
-        restaurant_id: body.restaurant_id,
-        to: body.customer_phone,
-        body: smsBody,
-        purpose: 'payment_link',
-        order_id: orderId as string,
-      });
-      sms_outcome = { delivered: true, mode: outcome.mode };
-    } catch (e) {
-      // Order creation already succeeded (graceful degradation, #362) —
-      // surface *why* the text didn't send so the operator can fix the
-      // number / retry rather than guessing (#425).
-      console.error('[admin_create_manual_order_sms_failed]', e);
-      const { code, reason } = describeSmsFailure(e);
-      sms_outcome = { delivered: false, code, reason };
+    if (!body.customer_phone) {
+      // Walk-up card order with no phone — no SMS link dispatch.
+      console.log('[admin_create_manual_order] skipping SMS for walk-up (no phone)', orderId);
+    } else {
+      try {
+        const smsBody = paymentLinkSms({
+          restaurant_name: restaurant?.display_name ?? restaurant?.name ?? 'Your order',
+          payment_url: paymentUrl,
+        });
+        const outcome = await dispatchSms(service, {
+          restaurant_id: body.restaurant_id,
+          to: body.customer_phone,
+          body: smsBody,
+          purpose: 'payment_link',
+          order_id: orderId as string,
+        });
+        sms_outcome = { delivered: true, mode: outcome.mode };
+      } catch (e) {
+        // Order creation already succeeded (graceful degradation, #362) —
+        // surface *why* the text didn't send so the operator can fix the
+        // number / retry rather than guessing (#425).
+        console.error('[admin_create_manual_order_sms_failed]', e);
+        const { code, reason } = describeSmsFailure(e);
+        sms_outcome = { delivered: false, code, reason };
+      }
     }
 
     return jsonResponse({
