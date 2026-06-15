@@ -7,8 +7,8 @@ import { isVisibleUnderCutoff } from '../../lib/demo-cutoff';
 import { canCancelOrder } from '../../lib/role';
 import { formatCents, formatPhoneE164 } from '../../lib/format';
 import { Button } from '../../components/ui/button';
+import { EmptyState, ErrorState, LoadingState } from '../../components/ui/async-state';
 import { OrderStatusBadge } from '../../components/ui/badge';
-import { Spinner } from '../../components/ui/spinner';
 import { Modal } from '../../components/ui/modal';
 
 type Order = Database['public']['Tables']['orders']['Row'];
@@ -184,6 +184,7 @@ export function OrdersPage() {
   const [items, setItems] = useState<ItemWithModifiers[]>([]);
   const [carrierDelivery, setCarrierDelivery] = useState<CarrierDelivery | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!restaurantId) return;
@@ -193,7 +194,7 @@ export function OrdersPage() {
     const windowStart = new Date(dayStart.getTime() - 24 * 60 * 60 * 1000).toISOString();
     const windowEnd = new Date(dayStart.getTime() + 48 * 60 * 60 * 1000).toISOString();
 
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('orders')
       .select('*')
       .eq('restaurant_id', restaurantId)
@@ -201,9 +202,17 @@ export function OrdersPage() {
       .lt('created_at', windowEnd)
       .order('order_number', { ascending: false });
 
+    if (error) {
+      console.error('[orders] load failed', error);
+      setLoadError('Could not load orders. Please try again.');
+      setLoading(false);
+      return;
+    }
+
     const rows = (data ?? []).filter(
       (o) => isSameRestaurantDay(o.created_at, tz, today) && isVisibleUnderCutoff(o.created_at, cutoff),
     );
+    setLoadError(null);
     setOrders(rows);
     setLoading(false);
   }, [restaurantId, tz, today, cutoff]);
@@ -519,13 +528,11 @@ export function OrdersPage() {
 
         <div className="flex-1 overflow-auto px-4 py-4 md:px-6 md:py-5">
           {loading ? (
-            <div className="flex h-full items-center justify-center">
-              <Spinner size="lg" />
-            </div>
+            <LoadingState message="Loading today's orders..." />
+          ) : loadError ? (
+            <ErrorState message={loadError} onRetry={() => void load()} />
           ) : filteredOrders.length === 0 ? (
-            <div className="rounded-xl border border-stone-200 bg-white p-12 text-center dark:border-stone-800 dark:bg-stone-900/50">
-              <p className="text-sm text-stone-500">No orders match this filter.</p>
-            </div>
+            <EmptyState message="No orders match this filter." />
           ) : (
             <div className="overflow-hidden rounded-xl border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900">
               {/* Column headers — desktop only; mobile rows are self-labeling. */}

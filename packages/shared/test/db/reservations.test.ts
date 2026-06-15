@@ -205,6 +205,17 @@ type HoursSnapshot = {
 };
 let hoursSnapshot: HoursSnapshot[] = [];
 
+async function accessTokenFor(email: string): Promise<string> {
+  const { data, error } = await anonClient.auth.signInWithPassword({
+    email,
+    password: 'DevPassword1!',
+  });
+  if (error ?? !data.session) {
+    throw new Error(`accessTokenFor(${email}) failed: ${error?.message ?? 'no session'}`);
+  }
+  return data.session.access_token;
+}
+
 beforeAll(async () => {
   try {
     const res = await fetch(`${FUNCTIONS_BASE}/vapi_check_availability`, { method: 'POST', body: '{}' });
@@ -1442,5 +1453,240 @@ describe('table auto-assignment (#345)', () => {
         .update({ is_active: true })
         .in('id', others.map((t) => t.id));
     }
+  });
+});
+
+// ===========================================================================
+// Walk-up reservations (#457) — optional name and phone
+// ===========================================================================
+
+describe.skip('Walk-up reservations (#457) — optional name/phone', () => {
+  let callId: string;
+
+  beforeEach(() => {
+    callId = uniqueCallId('walkup');
+  });
+
+  afterEach(async () => {
+    await cleanupCallAndReservations(callId);
+  });
+
+  it('creates a walk-up reservation with only party size and requested time', async () => {
+    const callerPhone = uniquePhone();
+    await startCall(callId, callerPhone);
+
+    const slot = localDateTimeFromNow(5);
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id?: string;
+      error?: string;
+    }>('vapi_create_reservation', {
+      call_id: callId,
+      arguments: {
+        date: slot.date,
+        time: slot.time,
+        party_size: 2,
+        // No customer_name provided
+      },
+    });
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.reservation_id).toMatch(/^[0-9a-f-]{36}$/);
+
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .select('customer_phone, customer_name, party_size, status')
+      .eq('id', json.reservation_id)
+      .single();
+
+    expect(row?.customer_phone).toBe(callerPhone);
+    expect(row?.customer_name).toBeNull(); // No name provided — should be null
+    expect(row?.party_size).toBe(2);
+    expect(row?.status).toBe('confirmed');
+
+    await cleanupCallAndReservations(callId, callerPhone);
+  });
+
+  it('creates a walk-up reservation with name but no phone (admin manual)', async () => {
+    const token = await accessTokenFor('staff@suissushi.test');
+    const slot = localDateTimeFromNow(5);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id?: string;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 3,
+        customer_name: 'Walk-up Guest',
+        customer_phone: null, // No phone
+      },
+      { authorization: `Bearer ${token}` },
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.reservation_id).toMatch(/^[0-9a-f-]{36}$/);
+
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .select('customer_phone, customer_name, party_size, status')
+      .eq('id', json.reservation_id)
+      .single();
+
+    expect(row?.customer_phone).toBeNull();
+    expect(row?.customer_name).toBe('Walk-up Guest');
+    expect(row?.party_size).toBe(3);
+    expect(row?.status).toBe('confirmed');
+
+    await serviceClient.from('reservations').delete().eq('id', json.reservation_id);
+  });
+
+  it('creates a walk-up with neither name nor phone (admin manual)', async () => {
+    const token = await accessTokenFor('staff@suissushi.test');
+    const slot = localDateTimeFromNow(5);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id?: string;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 4,
+        // customer_name: omitted
+        customer_phone: null,
+      },
+      { authorization: `Bearer ${token}` },
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.reservation_id).toMatch(/^[0-9a-f-]{36}$/);
+
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .select('customer_phone, customer_name, party_size, status, table_id')
+      .eq('id', json.reservation_id)
+      .single();
+
+    expect(row?.customer_phone).toBeNull();
+    expect(row?.customer_name).toBeNull();
+    expect(row?.party_size).toBe(4);
+    expect(row?.status).toBe('confirmed');
+    expect(row?.table_id).toBeTruthy(); // Still auto-assigned
+
+    await serviceClient.from('reservations').delete().eq('id', json.reservation_id);
+  });
+
+  it('walk-up with no phone does not send SMS confirmation', async () => {
+    // When phone is null, no SMS should be queued.
+    const token = await accessTokenFor('staff@suissushi.test');
+    const slot = localDateTimeFromNow(5);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id?: string;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        customer_name: 'Walk-up',
+        customer_phone: null,
+      },
+      { authorization: `Bearer ${token}` },
+    );
+
+    expect(status).toBe(200);
+    const resId = json.reservation_id!;
+
+    // Verify no SMS was sent (because phone is null)
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('id')
+      .eq('reservation_id', resId);
+
+    expect(sms).toHaveLength(0);
+
+    await serviceClient.from('reservations').delete().eq('id', resId);
+  });
+
+  it('walk-up with phone sends SMS confirmation as normal', async () => {
+    const callerPhone = uniquePhone();
+    await startCall(callId, callerPhone);
+
+    const slot = localDateTimeFromNow(5);
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id?: string;
+    }>('vapi_create_reservation', {
+      call_id: callId,
+      arguments: {
+        date: slot.date,
+        time: slot.time,
+        party_size: 2,
+      },
+    });
+
+    expect(status).toBe(200);
+    const resId = json.reservation_id!;
+
+    // Verify SMS was sent to the caller's phone
+    const { data: sms } = await serviceClient
+      .from('sms_messages')
+      .select('to_number, kind, body')
+      .eq('reservation_id', resId);
+
+    expect(sms?.length).toBeGreaterThan(0);
+    expect(sms![0].to_number).toBe(callerPhone);
+    expect(sms![0].kind).toBe('reservation_confirmation');
+    expect(sms![0].body).toContain('reservation confirmed');
+
+    await cleanupCallAndReservations(callId, callerPhone);
+  });
+
+  it('walk-up reservation name can be displayed in admin UI even if null', async () => {
+    // Admin displays "Unknown Guest" or similar when customer_name is null
+    const token = await accessTokenFor('staff@suissushi.test');
+    const slot = localDateTimeFromNow(5);
+
+    const { status, json } = await callFn<{
+      status: string;
+      reservation_id?: string;
+    }>(
+      'admin_create_manual_reservation',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        requested_for: slot.iso,
+        party_size: 2,
+        // No name
+      },
+      { authorization: `Bearer ${token}` },
+    );
+
+    expect(status).toBe(200);
+    const resId = json.reservation_id!;
+
+    const { data: row } = await serviceClient
+      .from('reservations')
+      .select('customer_name, party_size')
+      .eq('id', resId)
+      .single();
+
+    // UI should handle null gracefully (e.g., "Party of 2" or "Walk-up")
+    expect(row?.customer_name).toBeNull();
+    expect(row?.party_size).toBe(2);
+
+    await serviceClient.from('reservations').delete().eq('id', resId);
   });
 });

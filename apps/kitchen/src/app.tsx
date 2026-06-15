@@ -1049,9 +1049,18 @@ function KitchenBoard({
         </div>
 
         {boardError && (
-          <p className="border-t border-line bg-accent-red/10 px-5 py-2 font-mono text-[11px] tracking-wider text-accent-red">
-            {boardError}
-          </p>
+          <div className="flex flex-wrap items-center gap-3 border-t border-line bg-accent-red/10 px-5 py-2">
+            <p className="font-mono text-[11px] tracking-wider text-accent-red">{boardError}</p>
+            <button
+              type="button"
+              onClick={() => {
+                void loadBoard();
+              }}
+              className="rounded border border-accent-red/40 px-2 py-0.5 font-medium uppercase tracking-wider text-accent-red hover:bg-accent-red/20"
+            >
+              Retry
+            </button>
+          </div>
         )}
 
         {smsFailures.map((failure) => (
@@ -1339,6 +1348,7 @@ function OrderCard({
   // reserved for the allergy/note banner so the two never collide.
   const fulfillmentIcon = isDineIn ? '🍽' : isDelivery ? '🚚' : '📦';
   const fulfillmentLabel = isDineIn ? 'Dine-in' : isDelivery ? 'Delivery' : 'Pickup';
+  const tableLabel = order.table_number?.trim() ? `TABLE ${order.table_number}` : 'TABLE -';
   const fulfillmentLineClass = isDineIn
     ? 'text-accent-blue'
     : isDelivery
@@ -1386,16 +1396,28 @@ function OrderCard({
         {/* Fulfillment line (#155) — calm sub-line, not the loud #148
             banner (softened per product call). Timer rides on the right. */}
         <div className="mt-1.5 flex items-center justify-between gap-2">
-          <span
-            className={`flex min-w-0 flex-wrap items-center gap-x-1.5 font-mono text-[12px] font-semibold uppercase tracking-wide ${fulfillmentLineClass}`}
-          >
-            <span aria-hidden="true">{fulfillmentIcon}</span>
-            <span>{fulfillmentLabel}</span>
-            {isDineIn && order.table_number && <span>· Table {order.table_number}</span>}
-            {order.requested_for && (
-              <span className="text-fg-muted">· {formatPickupTime(order.requested_for)}</span>
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span
+              className={`flex min-w-0 flex-wrap items-center gap-x-1.5 font-mono text-[12px] font-semibold uppercase tracking-wide ${fulfillmentLineClass}`}
+            >
+              <span aria-hidden="true">{fulfillmentIcon}</span>
+              <span>{fulfillmentLabel}</span>
+              {order.requested_for && (
+                <span className="text-fg-muted">· {formatPickupTime(order.requested_for)}</span>
+              )}
+            </span>
+            {isDineIn && (
+              <span
+                className={`inline-flex items-center rounded-sm border px-2 py-0.5 font-mono text-[11px] font-extrabold uppercase tracking-wider ${
+                  order.table_number?.trim()
+                    ? 'border-accent-blue/50 bg-accent-blue/20 text-accent-blue'
+                    : 'border-accent-red/40 bg-accent-red/20 text-accent-red'
+                }`}
+              >
+                {tableLabel}
+              </span>
             )}
-          </span>
+          </div>
           <span className={`shrink-0 font-mono text-[13px] font-semibold tracking-wider tabular-nums ${timerClass}`}>
             {order.status === 'ready' ? 'READY' : display}
           </span>

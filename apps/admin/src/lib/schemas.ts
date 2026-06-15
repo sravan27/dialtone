@@ -274,31 +274,38 @@ export const ManualOrderSchema = z.object({
   // helper — client schema only validates shape.
   target_serve_time: z.string().optional(),
   // #220 — empty string is the natural RHF default for an untouched
-  // input; treating it as a violation made the field effectively
-  // required despite the label saying OPTIONAL. Drop the .min(1) so
-  // "" passes the schema, and let the submit handler coerce empty →
-  // undefined before POSTing.
+  // input. Keep base validation permissive here and enforce
+  // fulfillment-specific requirements in superRefine.
   table_number: z.string().max(40).optional(),
   items: z.array(ManualOrderItemSchema).min(1, 'Add at least one item'),
 }).superRefine((data, ctx) => {
   // #318 — when delivery is selected, the four core address fields
   // must all be present. line2 + instructions stay optional.
-  if (data.fulfillment !== 'delivery') return;
-  const required: Array<keyof ManualOrderValues> = [
-    'delivery_address_line1',
-    'delivery_city',
-    'delivery_state',
-    'delivery_postal_code',
-  ];
-  for (const field of required) {
-    const value = data[field as keyof typeof data];
-    if (typeof value !== 'string' || value.trim() === '') {
-      ctx.addIssue({
-        code: 'custom',
-        path: [field],
-        message: 'Required for delivery orders.',
-      });
+  if (data.fulfillment === 'delivery') {
+    const required: Array<keyof ManualOrderValues> = [
+      'delivery_address_line1',
+      'delivery_city',
+      'delivery_state',
+      'delivery_postal_code',
+    ];
+    for (const field of required) {
+      const value = data[field as keyof typeof data];
+      if (typeof value !== 'string' || value.trim() === '') {
+        ctx.addIssue({
+          code: 'custom',
+          path: [field],
+          message: 'Required for delivery orders.',
+        });
+      }
     }
+  }
+
+  if (data.fulfillment === 'dine_in' && (!data.table_number || data.table_number.trim() === '')) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['table_number'],
+      message: 'Table number is required for dine-in orders.',
+    });
   }
 });
 

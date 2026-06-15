@@ -701,11 +701,25 @@ describe('ManualOrderSchema', () => {
       expect(result.success).toBe(true);
     });
 
-    it('does NOT require delivery_address fields for dine_in orders', () => {
+    it('requires table_number for dine_in orders', () => {
       const result = ManualOrderSchema.safeParse({
         customer_phone: '+14155551234',
         fulfillment: 'dine_in',
         payment_method: 'cash',
+        items: [baseItem],
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues.map((i) => i.path.join('.'))).toContain('table_number');
+      }
+    });
+
+    it('accepts dine_in orders when table_number is provided', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'dine_in',
+        payment_method: 'cash',
+        table_number: '5',
         items: [baseItem],
       });
       expect(result.success).toBe(true);

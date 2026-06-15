@@ -513,7 +513,7 @@ export function NewOrderPage() {
                   </label>
                   {fulfillmentValue === 'dine_in' && (
                     <div className="space-y-1.5 pl-7">
-                      <Label htmlFor="table-number">Table (optional)</Label>
+                      <Label htmlFor="table-number">Table</Label>
                       <Input
                         id="table-number"
                         placeholder="e.g. 4 or Patio-2"
@@ -521,9 +521,10 @@ export function NewOrderPage() {
                         {...register('table_number')}
                       />
                       <p className="text-xs text-stone-500">
-                        Set when taking a dine-in walk-up. Surfaces on the kitchen card
+                        Required for dine-in orders. Surfaces on the kitchen card
                         so the runner knows where to bring the food.
                       </p>
+                      <FieldError message={errors.table_number?.message} />
                     </div>
                   )}
                   {/* #318 — Delivery radio is gated on the location offering

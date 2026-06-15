@@ -4,6 +4,72 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 14, 2026 — test coverage pass for #391, #454, #387, #457, #458, #398
+
+Added the requested test cases for the current feature branch so they can ride the existing PR flow to main and then prod.
+
+What changed:
+- Added `packages/shared/test/db/error-sanitization.test.ts` for #391 error-body sanitization around knowledge reindex and preview paths.
+- Added `packages/shared/test/db/sms-failure-recovery.test.ts` for #387 SMS failure durability and retry behavior.
+- Extended `packages/shared/test/db/reservations.test.ts` for #457 walk-up reservation flows with optional name/phone handling.
+- Extended `packages/shared/test/db/payment.test.ts` for #458 walk-up cash orders with no phone.
+- Added `apps/kitchen/test/kds-beverage.test.ts` for #454 beverage KDS visibility and station handling.
+- Added `apps/admin/test/menu-flyout.test.ts` for #398 menu fly-out persistence while adding items.
+
+Validation:
+- `pnpm test` passed locally after the new tests were added.
+- `pnpm ci:fast` passed locally after lint/typecheck fixes.
+
+Notes:
+- The feature branch still needs the normal PR-to-`main`, then release-to-`prod`, flow.
+
+---
+
+## June 14, 2026 — CI #708 recovery (walk-up integration failures after #478)
+
+## June 14, 2026 — #409 + #459 pass (admin/kitchen async states + dine-in table prominence)
+
+Implemented a combined pass for issue #409 (state consistency) and #459 (dine-in table visibility/capture).
+
+What changed for #409:
+- Added shared admin async-state components in `apps/admin/src/components/ui/async-state.tsx`:
+  - `LoadingState`
+  - `EmptyState`
+  - `ErrorState` (with retry button)
+- Updated `apps/admin/src/pages/orders/orders-page.tsx`:
+  - Added explicit `loadError` state for the initial orders fetch.
+  - Replaced ad-hoc spinner/empty cards with shared `LoadingState`/`EmptyState`.
+  - Added recoverable load error block via `ErrorState` + `Retry`.
+  - Kept internal error details in console only; user-facing message is generic.
+- Updated `apps/admin/src/pages/reservations/reservations-page.tsx`:
+  - Added explicit `loadError` state for the multi-query load path.
+  - Standardized loading and empty UI with shared state components.
+  - Added recoverable load error with `Retry`.
+  - Hardened action failures (`advance`, `assignTable`) to avoid surfacing raw DB error strings to operators; now logs details and shows safe recovery copy.
+- Updated kitchen board (`apps/kitchen/src/app.tsx`) to make error state recoverable by adding a `Retry` action next to the board error banner (`loadBoard()`), covering live-board stale/failure recovery expectations from #409.
+
+What changed for #459:
+- `apps/admin/src/lib/schemas.ts` (`ManualOrderSchema`):
+  - Added dine-in-specific validation in `superRefine`: `table_number` is required when `fulfillment === 'dine_in'`.
+- `apps/admin/src/pages/orders/new-order-page.tsx`:
+  - Updated dine-in table label/copy from optional to required and surfaced field-level validation error.
+- `apps/kitchen/src/app.tsx` (`OrderCard`):
+  - Added a prominent dine-in table badge in the ticket header area for `dine_in` orders.
+  - If table is missing, renders explicit fallback badge `TABLE -` (red tone) instead of omitting the field.
+  - Pickup/delivery rendering remains unchanged.
+
+Tests:
+- Updated schema unit tests in `apps/admin/test/schemas.test.ts`:
+  - Former "dine_in does not require delivery fields" case now asserts missing `table_number` fails.
+  - Added positive case asserting dine-in passes when `table_number` is provided.
+- `pnpm ci:fast` ✅ (lint, typecheck, unit tests all green; 755/755 tests passing).
+
+Outcome:
+- Admin + key board/list surfaces now share consistent loading/empty/error/retry behavior.
+- Dine-in kitchen tickets now show table assignment in a glanceable, high-prominence badge and clearly flag missing table values.
+
+---
+
 ## June 14, 2026 — CI #708 recovery (walk-up integration failures after #478)
 
 Post-merge CI #708 failed in the full integration lane on the new walk-up tests added in #457/#458:

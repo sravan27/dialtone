@@ -18,8 +18,8 @@ import { useAuth } from '../../lib/auth-context';
 import { canCreateReservations } from '../../lib/role';
 import { dayGroupLabel, formatTimeInTz } from '../../lib/format';
 import { tzDayKey } from '../../lib/timeline';
+import { EmptyState, ErrorState, LoadingState } from '../../components/ui/async-state';
 import { Button } from '../../components/ui/button';
-import { Spinner } from '../../components/ui/spinner';
 import { ReservationsTimeline } from './reservations-timeline';
 
 type Reservation = Database['public']['Tables']['reservations']['Row'];
@@ -136,6 +136,7 @@ export function ReservationsPage() {
   const [timelineOffset, setTimelineOffset] = useState(0);
   const [selected, setSelected] = useState<Reservation | null>(null);
   const [error, setError] = useState<BoardError | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [connectionState, setConnectionState] = useState<ReservationsConnectionState>(() =>
     initialConnectionState(typeof navigator !== 'undefined' ? navigator.onLine : true),
@@ -155,7 +156,7 @@ export function ReservationsPage() {
     setLoading(true);
     const startIso = new Date().toISOString();
     const endIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    const [{ data: rData }, { data: tData }, { data: hData }] = await Promise.all([
+    const [rRes, tRes, hRes] = await Promise.all([
       supabase
         .from('reservations')
         .select('*')
@@ -175,9 +176,20 @@ export function ReservationsPage() {
         .eq('restaurant_id', restaurant.id)
         .order('day_of_week', { ascending: true }),
     ]);
-    setReservations(rData ?? []);
-    setTables(tData ?? []);
-    setHours(hData ?? []);
+    if (rRes.error || tRes.error || hRes.error) {
+      console.error('[reservations] load failed', {
+        reservations: rRes.error,
+        tables: tRes.error,
+        hours: hRes.error,
+      });
+      setLoadError('Could not load reservations. Please try again.');
+      setLoading(false);
+      return;
+    }
+    setLoadError(null);
+    setReservations(rRes.data ?? []);
+    setTables(tRes.data ?? []);
+    setHours(hRes.data ?? []);
     setLoading(false);
   }, [restaurant]);
 
@@ -269,7 +281,8 @@ export function ReservationsPage() {
       .select('*')
       .maybeSingle();
     if (updErr) {
-      setError({ message: updErr.message });
+      console.error('[reservations] advance failed', updErr);
+      setError({ message: 'Could not update reservation status. Please try again.' });
       setBusyId(null);
       return;
     }
@@ -293,7 +306,8 @@ export function ReservationsPage() {
       .select('*')
       .maybeSingle();
     if (updErr) {
-      setError({ message: updErr.message });
+      console.error('[reservations] assign table failed', updErr);
+      setError({ message: 'Could not assign table. Please try again.' });
     } else if (updated && selected?.id === r.id) {
       setSelected(updated);
     }
@@ -463,8 +477,12 @@ export function ReservationsPage() {
 
         {/* Body: timeline or list */}
         {loading ? (
-          <div className="flex flex-1 items-center justify-center">
-            <Spinner size="lg" />
+          <div className="p-4 md:p-6">
+            <LoadingState message="Loading reservations..." />
+          </div>
+        ) : loadError ? (
+          <div className="p-4 md:p-6">
+            <ErrorState message={loadError} onRetry={() => void load()} />
           </div>
         ) : view === 'timeline' ? (
           <ReservationsTimeline
@@ -479,11 +497,15 @@ export function ReservationsPage() {
         ) : (
           <div className="flex-1 overflow-auto">
             {grouped.length === 0 ? (
-              <p className="px-4 py-12 text-sm text-stone-500 md:px-6">
-                {reservationsEnabledHint
-                  ? 'No reservations in the next 7 days yet.'
-                  : 'No reservations match the current filter.'}
-              </p>
+              <div className="px-4 py-6 md:px-6">
+                <EmptyState
+                  message={
+                    reservationsEnabledHint
+                      ? 'No reservations in the next 7 days yet.'
+                      : 'No reservations match the current filter.'
+                  }
+                />
+              </div>
             ) : (
               <div className="divide-y divide-stone-200 dark:divide-white/5">
               {grouped.map((g) => (

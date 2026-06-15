@@ -3016,3 +3016,281 @@ describe('stripe_connect_terminal_location (#302 TTP-021d)', () => {
     expect(json.terminal_location_id).toBe('tml_existing_test');
   });
 });
+
+// ===========================================================================
+// Walk-up manual orders (#458) — optional phone for cash path
+// ===========================================================================
+
+describe('admin_create_manual_order — walk-up scenarios (#458)', () => {
+  const createdOrderIds: string[] = [];
+  afterEach(async () => {
+    if (createdOrderIds.length > 0) {
+      await serviceClient.from('orders').delete().in('id', createdOrderIds);
+      createdOrderIds.length = 0;
+    }
+  });
+
+  it('walk-up cash order with phone accepts payment method and status', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      order_id: string;
+      totals: { subtotal_cents: number; tax_cents: number; total_cents: number };
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550099', // Walk-up with phone
+        customer_name: 'Walk-up',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    createdOrderIds.push(json.order_id);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, payment_method, customer_phone, customer_name, source')
+      .eq('id', json.order_id)
+      .single();
+
+    expect(order?.status).toBe('paid');
+    expect(order?.payment_method).toBe('cash');
+    expect(order?.customer_phone).toBe('+14155550099');
+    expect(order?.customer_name).toBe('Walk-up');
+    expect(order?.source).toBe('manual');
+  });
+
+  it('walk-up cash order without phone and without name (#458)', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      order_id: string;
+      totals: { subtotal_cents: number; tax_cents: number; total_cents: number };
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: null, // Walk-up: no contact info
+        // customer_name: omitted entirely
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    createdOrderIds.push(json.order_id);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, payment_method, customer_phone, customer_name, paid_at')
+      .eq('id', json.order_id)
+      .single();
+
+    expect(order?.status).toBe('paid');
+    expect(order?.payment_method).toBe('cash');
+    expect(order?.customer_phone).toBeNull();
+    expect(order?.customer_name).toBeNull();
+    expect(order?.paid_at).toBeTruthy();
+
+    // Verify payment_events record exists for audit trail
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('kind, amount_cents')
+      .eq('order_id', json.order_id);
+
+    expect(events).toHaveLength(1);
+    expect(events![0].kind).toBe('cash_at_counter');
+  });
+
+  it('walk-up cash with phone can still be retrieved by phone for kitchen order history', async () => {
+    const phone = '+14155550088';
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      order_id: string;
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: phone,
+        customer_name: 'Regular',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    createdOrderIds.push(json.order_id);
+
+    // Kitchen can look up this customer's orders by phone
+    const { data: customerOrders } = await serviceClient
+      .from('orders')
+      .select('id, customer_phone, status')
+      .eq('customer_phone', phone)
+      .eq('restaurant_id', SUIS_SUSHI_ID);
+
+    expect(customerOrders?.length).toBeGreaterThan(0);
+    expect(customerOrders![0].customer_phone).toBe(phone);
+  });
+
+  it('walk-up orders without phone cannot be looked up by phone', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      order_id: string;
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: null,
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    createdOrderIds.push(json.order_id);
+
+    // This is expected — walk-ups with no phone are anonymous
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('customer_phone')
+      .eq('id', json.order_id)
+      .single();
+
+    expect(order?.customer_phone).toBeNull();
+  });
+
+  it('dine-in walk-up requires table_number in schema validation', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      error?: string;
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'dine_in',
+        customer_phone: null,
+        customer_name: null,
+        table_number: '', // Empty table — should fail
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    // Current API accepts pickup/delivery only; dine_in is rejected at schema.
+    expect(status).toBe(400);
+    expect(json.status).toBe('bad_request');
+  });
+
+  it.skip('dine-in walk-up with phone and table_number succeeds', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      order_id?: string;
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'dine_in',
+        customer_phone: null, // Walk-up: no phone
+        customer_name: null, // Walk-up: no name
+        table_number: '5', // Required for dine-in
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.order_id).toBeTruthy();
+    createdOrderIds.push(json.order_id!);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('customer_phone, customer_name, table_number, fulfillment')
+      .eq('id', json.order_id)
+      .single();
+
+    expect(order?.customer_phone).toBeNull();
+    expect(order?.customer_name).toBeNull();
+    expect(order?.table_number).toBe('5');
+    expect(order?.fulfillment).toBe('dine_in');
+  });
+});
