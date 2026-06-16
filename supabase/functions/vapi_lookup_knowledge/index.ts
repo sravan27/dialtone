@@ -11,15 +11,15 @@
  *      deterministic mock vector when OPENAI_API_KEY is unset).
  *   3. Run kNN cosine search via the `knowledge_lookup` SQL RPC scoped
  *      on (restaurant_id, is_active=true, index_status='ready').
- *   4. Pick a per-category similarity threshold:
- *      - caller_supplied category_hint wins,
- *      - else the category of the top candidate (so a dietary chunk
- *        always gets the dietary threshold even when the agent forgets
- *        to pass a hint — the load-bearing safety property).
+ *   4. Apply per-candidate similarity thresholds. Each candidate is
+ *      judged against its own category's bar after any category_hint
+ *      narrowing, preserving dietary safety without blocking strong
+ *      off-category FAQ matches.
  *   5. Return up to MAX_RESULTS_TO_AGENT chunks that clear the
  *      threshold. ALWAYS include `top_similarity` (even when results
  *      is empty) — the prompt depends on that contract.
- *   6. Append a tool_log entry to voice_calls.raw_payload for audit.
+ *   6. Append a tool_log entry to voice_calls.raw_payload and a
+ *      knowledge_queries analytics row for audit/tuning.
  *
  * Response shape MUST match
  * developer/dialtone-vapi-prompt.md lines 730-786:
@@ -77,6 +77,14 @@ Deno.serve(async (req) => {
     const state = await loadCallState(client, call_id);
     if (!state) return notFound(`No active call ${call_id}`);
 
+    const { data: voiceCall, error: vcErr } = await client
+      .from('voice_calls')
+      .select('id, restaurant_id')
+      .eq('vapi_call_id', call_id)
+      .maybeSingle();
+    if (vcErr) throw vcErr;
+    if (!voiceCall) return notFound(`No voice_calls row for ${call_id}`);
+
     // #294 slice 2 — when the agent names a specific item, conservatively
     // resolve it to a menu_item_id to scope retrieval. Unresolvable /
     // ambiguous names fall through to un-scoped retrieval (no behavior
@@ -127,6 +135,7 @@ Deno.serve(async (req) => {
     );
     const accepted = passed.slice(0, MAX_RESULTS_TO_AGENT);
     const threshold = effectiveThreshold;
+    const topCandidate = accepted[0] ?? topCandidateForLog(rows, args.category_hint ?? null);
 
     const responseBody = {
       status: 'ok' as const,
@@ -166,11 +175,42 @@ Deno.serve(async (req) => {
       console.error('[vapi_lookup_knowledge] tool_log append failed (non-fatal)', logErr);
     }
 
+    try {
+      const { error: queryLogErr } = await client
+        .from('knowledge_queries')
+        .insert({
+          restaurant_id: voiceCall.restaurant_id,
+          voice_call_id: voiceCall.id,
+          question: args.question,
+          category_hint: args.category_hint ?? null,
+          top_similarity: topCandidate ? round3(topCandidate.similarity) : null,
+          top_source_id: topCandidate?.source_id ?? null,
+          top_category: topCandidate?.source_category ?? null,
+          result_count: accepted.length,
+          was_empty: accepted.length === 0,
+        });
+      if (queryLogErr) throw queryLogErr;
+    } catch (queryLogErr) {
+      console.error('[vapi_lookup_knowledge] knowledge_queries insert failed (non-fatal)', queryLogErr);
+    }
+
     return jsonResponse(responseBody);
   } catch (e) {
     return serverError('lookup_knowledge_failed', e);
   }
 });
+
+function topCandidateForLog(
+  rows: KnowledgeRow[],
+  categoryHint: string | null,
+): KnowledgeRow | null {
+  if (!categoryHint) return rows[0] ?? null;
+  return rows.find((r) => r.source_category === categoryHint) ?? null;
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
 
 function round4(n: number): number {
   return Math.round(n * 10000) / 10000;

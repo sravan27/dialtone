@@ -378,6 +378,70 @@ export type Database = {
           },
         ]
       }
+      knowledge_queries: {
+        Row: {
+          category_hint: string | null
+          created_at: string
+          id: string
+          question: string
+          restaurant_id: string
+          result_count: number
+          top_category: string | null
+          top_similarity: number | null
+          top_source_id: string | null
+          voice_call_id: string | null
+          was_empty: boolean
+        }
+        Insert: {
+          category_hint?: string | null
+          created_at?: string
+          id?: string
+          question: string
+          restaurant_id: string
+          result_count: number
+          top_category?: string | null
+          top_similarity?: number | null
+          top_source_id?: string | null
+          voice_call_id?: string | null
+          was_empty: boolean
+        }
+        Update: {
+          category_hint?: string | null
+          created_at?: string
+          id?: string
+          question?: string
+          restaurant_id?: string
+          result_count?: number
+          top_category?: string | null
+          top_similarity?: number | null
+          top_source_id?: string | null
+          voice_call_id?: string | null
+          was_empty?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "knowledge_queries_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "knowledge_queries_top_source_id_fkey"
+            columns: ["top_source_id"]
+            isOneToOne: false
+            referencedRelation: "knowledge_sources"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "knowledge_queries_voice_call_id_fkey"
+            columns: ["voice_call_id"]
+            isOneToOne: false
+            referencedRelation: "voice_calls"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       knowledge_sources: {
         Row: {
           body: string

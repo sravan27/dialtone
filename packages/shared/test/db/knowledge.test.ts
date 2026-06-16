@@ -15,7 +15,14 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import { SUIS_SUSHI_ID, SUIS_SUSHI_LOCATION_ID, anonClient, serviceClient } from './helpers';
+import {
+  RIVAL_RAMEN_ID,
+  SUIS_SUSHI_ID,
+  SUIS_SUSHI_LOCATION_ID,
+  anonClient,
+  serviceClient,
+  signInAs,
+} from './helpers';
 
 const FUNCTIONS_BASE =
   process.env['SUPABASE_FUNCTIONS_URL'] ?? 'http://127.0.0.1:54321/functions/v1';
@@ -324,6 +331,35 @@ describe('knowledge_preview', () => {
     expect(Array.isArray(res.json.results)).toBe(true);
     expect(res.json.debug.embedding_mode).toBeTruthy();
   });
+
+  it('logs preview queries with no voice_call_id', async () => {
+    const question = `preview salmon gluten free ${Date.now()}`;
+    try {
+      const res = await callFn<{
+        status: string;
+        results: unknown[];
+      }>(
+        'knowledge_preview',
+        { restaurant_id: SUIS_SUSHI_ID, question },
+        `Bearer ${suisToken}`,
+      );
+      expect(res.status).toBe(200);
+      expect(res.json.status).toBe('ok');
+
+      const { data, error } = await serviceClient
+        .from('knowledge_queries')
+        .select('restaurant_id, voice_call_id, question, result_count, was_empty')
+        .eq('restaurant_id', SUIS_SUSHI_ID)
+        .eq('question', question)
+        .single();
+      expect(error).toBeNull();
+      expect(data?.voice_call_id).toBeNull();
+      expect(data?.result_count).toBe(res.json.results.length);
+      expect(data?.was_empty).toBe(res.json.results.length === 0);
+    } finally {
+      await serviceClient.from('knowledge_queries').delete().eq('question', question);
+    }
+  });
 });
 
 // ===========================================================================
@@ -456,6 +492,53 @@ describe('vapi_lookup_knowledge', () => {
     const log = (data?.raw_payload as { tool_log?: { tool: string }[] }).tool_log ?? [];
     expect(log.some((e) => e.tool === 'lookup_knowledge')).toBe(true);
   });
+
+  it('logs one knowledge_queries row per lookup with empty flag', async () => {
+    const { data: voiceCall } = await serviceClient
+      .from('voice_calls')
+      .select('id')
+      .eq('vapi_call_id', callId)
+      .single();
+    expect(voiceCall?.id).toBeTruthy();
+
+    await serviceClient
+      .from('knowledge_queries')
+      .delete()
+      .eq('voice_call_id', voiceCall!.id);
+
+    const hit = await callFn<{ results: unknown[] }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'where do I park near the restaurant' },
+    });
+    expect(hit.status).toBe(200);
+    expect(hit.json.results.length).toBeGreaterThan(0);
+
+    const miss = await callFn<{ results: unknown[] }>('vapi_lookup_knowledge', {
+      call_id: callId,
+      arguments: { question: 'spacecraft trajectory hyperbolic geometry' },
+    });
+    expect(miss.status).toBe(200);
+    expect(miss.json.results).toHaveLength(0);
+
+    const { data, error } = await serviceClient
+      .from('knowledge_queries')
+      .select('question, result_count, was_empty, top_source_id, top_category, top_similarity')
+      .eq('voice_call_id', voiceCall!.id)
+      .order('created_at', { ascending: true });
+    expect(error).toBeNull();
+    expect(data).toHaveLength(2);
+
+    expect(data?.[0]?.question).toBe('where do I park near the restaurant');
+    expect(data?.[0]?.result_count).toBe(hit.json.results.length);
+    expect(data?.[0]?.was_empty).toBe(false);
+    expect(data?.[0]?.top_source_id).toBeTruthy();
+    expect(data?.[0]?.top_category).toBeTruthy();
+    expect(typeof data?.[0]?.top_similarity).toBe('number');
+
+    expect(data?.[1]?.question).toBe('spacecraft trajectory hyperbolic geometry');
+    expect(data?.[1]?.result_count).toBe(0);
+    expect(data?.[1]?.was_empty).toBe(true);
+  });
 });
 
 // ===========================================================================
@@ -463,6 +546,54 @@ describe('vapi_lookup_knowledge', () => {
 // ===========================================================================
 
 describe('cross-tenant scoping', () => {
+  it('enforces knowledge_queries RLS by restaurant', async () => {
+    const marker = `rls-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const rivalQuestion = `${marker}-rival`;
+    const suisQuestion = `${marker}-sui`;
+    try {
+      const { data: inserted, error: insertErr } = await serviceClient
+        .from('knowledge_queries')
+        .insert([
+          {
+            restaurant_id: SUIS_SUSHI_ID,
+            question: suisQuestion,
+            result_count: 0,
+            was_empty: true,
+          },
+          {
+            restaurant_id: RIVAL_RAMEN_ID,
+            question: rivalQuestion,
+            result_count: 0,
+            was_empty: true,
+          },
+        ])
+        .select('id');
+      expect(insertErr).toBeNull();
+      expect(inserted).toHaveLength(2);
+
+      const suisClient = await signInAs('owner@suissushi.test');
+      const { data: visibleToSui, error: suiErr } = await suisClient
+        .from('knowledge_queries')
+        .select('question')
+        .in('question', [suisQuestion, rivalQuestion]);
+      expect(suiErr).toBeNull();
+      expect(visibleToSui?.map((r) => r.question).sort()).toEqual([suisQuestion]);
+
+      const rivalClient = await signInAs('owner@rivalramen.test');
+      const { data: visibleToRival, error: rivalErr } = await rivalClient
+        .from('knowledge_queries')
+        .select('question')
+        .in('question', [suisQuestion, rivalQuestion]);
+      expect(rivalErr).toBeNull();
+      expect(visibleToRival?.map((r) => r.question).sort()).toEqual([rivalQuestion]);
+    } finally {
+      await serviceClient
+        .from('knowledge_queries')
+        .delete()
+        .in('question', [suisQuestion, rivalQuestion]);
+    }
+  });
+
   it('does not leak Sui sources into Rival Ramen retrieval', async () => {
     const rivalDestination = '+15551110200';
     const callId = uniqueCallId('rival');

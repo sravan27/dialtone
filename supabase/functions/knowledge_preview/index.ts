@@ -112,6 +112,26 @@ Deno.serve(async (req) => {
     );
     const accepted = passed.slice(0, MAX_RESULTS_TO_AGENT);
     const threshold = effectiveThreshold;
+    const topCandidate = accepted[0] ?? topCandidateForLog(rows, category_hint ?? null);
+
+    try {
+      const { error: queryLogErr } = await service
+        .from('knowledge_queries')
+        .insert({
+          restaurant_id,
+          voice_call_id: null,
+          question,
+          category_hint: category_hint ?? null,
+          top_similarity: topCandidate ? round3(topCandidate.similarity) : null,
+          top_source_id: topCandidate?.source_id ?? null,
+          top_category: topCandidate?.source_category ?? null,
+          result_count: accepted.length,
+          was_empty: accepted.length === 0,
+        });
+      if (queryLogErr) throw queryLogErr;
+    } catch (queryLogErr) {
+      console.error('[knowledge_preview] knowledge_queries insert failed (non-fatal)', queryLogErr);
+    }
 
     return jsonResponse({
       status: 'ok',
@@ -133,6 +153,18 @@ Deno.serve(async (req) => {
     return serverError('knowledge_preview_failed', e);
   }
 });
+
+function topCandidateForLog(
+  rows: KnowledgeRow[],
+  categoryHint: string | null,
+): KnowledgeRow | null {
+  if (!categoryHint) return rows[0] ?? null;
+  return rows.find((r) => r.source_category === categoryHint) ?? null;
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
 
 function round4(n: number): number {
   return Math.round(n * 10000) / 10000;

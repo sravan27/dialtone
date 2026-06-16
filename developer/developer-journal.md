@@ -4,6 +4,37 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 15, 2026 — #265 knowledge query activity log
+
+Implemented the data-flow half of the RAG tuning loop: every voice and admin-preview knowledge lookup now writes a restaurant-scoped analytics row.
+
+What changed:
+- Added migration `0058_knowledge_queries.sql`:
+  - New `knowledge_queries` table with `restaurant_id`, optional `voice_call_id`, question text, category hint, top candidate metadata, result count, `was_empty`, and `created_at`.
+  - Added `(restaurant_id, created_at desc)` and empty-query partial indexes.
+  - Enabled RLS with authenticated select scoped through `user_restaurant_ids()`; no client insert/update/delete policies.
+- Updated `vapi_lookup_knowledge`:
+  - Fetches the `voice_calls.id` alongside call-state lookup for the FK.
+  - Inserts one best-effort `knowledge_queries` row per lookup without affecting the voice response if analytics persistence fails.
+  - Refreshed the file header to describe the current per-candidate threshold behavior.
+- Updated `knowledge_preview`:
+  - Writes the same analytics shape with `voice_call_id = null`, preserving the issue's preview-vs-live distinction.
+- Regenerated `packages/shared/src/supabase/types.ts`.
+- Added integration coverage in `knowledge.test.ts`:
+  - Voice lookup hit + empty lookup create two rows with correct `was_empty`.
+  - Admin preview logs a row with no `voice_call_id`.
+  - RLS lets Sui staff see Sui query logs and blocks Rival query logs, and vice versa.
+
+Watchout:
+- #264's issue body says `applyThresholds()` already accepts a thresholds object, but the current helper still uses hardcoded platform maps. Left untouched here because #265 only needs query logging; #264 should account for that mismatch when implementing per-restaurant threshold overrides.
+
+Validation:
+- `pnpm ci:fast` passed locally (788/788 unit tests).
+- Targeted integration: `pnpm vitest run --config vitest.integration.config.ts packages/shared/test/db/knowledge.test.ts` passed (23/23).
+- Full `pnpm test:integration` passed locally (334/334, 12 skipped).
+
+---
+
 ## June 15, 2026 — documentation currency pass (README + AGENTS.md)
 
 Brought the two top-level docs back in line with the actual repo state after the recent M12 + off-roadmap work landed on `main`. No code changed — docs only.
