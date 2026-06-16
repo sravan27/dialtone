@@ -283,6 +283,20 @@ describe('renderPrompt — branching sections', () => {
     expect(rendered).toContain('that is WRONG');
   });
 
+  it('selects + confirms a gluten-free preparation only when the caller asks (#483)', () => {
+    // Collapse whitespace so the assertions survive line-wrapping in the
+    // template literal (the rule wraps across several indented lines).
+    const rendered = renderPrompt(baseContext()).replace(/\s+/g, ' ');
+    // GF is an optional modifier, so it inherits the don't-volunteer rule...
+    expect(rendered).toContain('DIETARY PREPARATIONS');
+    expect(rendered).toContain('never offer them on your own');
+    // ...but a caller request must flip it ON: select the modifier and
+    // confirm by name in the readback (the safety-confirm, not an upsell).
+    expect(rendered).toContain("SELECT that preparation option in 'modifiers'");
+    expect(rendered).toContain('Blackened Redfish, gluten-free');
+    expect(rendered).toContain('never assume gluten-free unless the caller raised it');
+  });
+
   it('mandates get_menu BEFORE any modifier ask (kids vs regular menu fix)', () => {
     const rendered = renderPrompt(baseContext());
     expect(rendered).toContain('ALWAYS call get_menu FIRST');
