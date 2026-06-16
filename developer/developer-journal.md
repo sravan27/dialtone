@@ -4,6 +4,30 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 15, 2026 — documentation currency pass (README + AGENTS.md)
+
+Brought the two top-level docs back in line with the actual repo state after the recent M12 + off-roadmap work landed on `main`. No code changed — docs only.
+
+What changed:
+
+- `README.md`:
+  - Status line rewritten: M1–M11 complete (11 of 13), **M12 in build** (not "not yet started"). Called out the off-roadmap tracks that shipped — DoorDash Drive, Beverage KDS (#441/#454), Stripe Connect / Tap to Pay (#302, gated off in prod), branded pay subdomains (#395), walk-up + optional-phone (#457/#458).
+  - "Where things live" table: migration reference bumped `0038` → through `0057_manual_order_phone_optional`; Edge Functions row expanded to match the current `supabase/functions/` tree (per-station `kds_advance_station`, Stripe Connect + POS functions, staff invite/update, callback/resend admin ops, knowledge pipeline, Sentry forwarder); added rows for `packages/shared/src/branding/`, `sentry.ts`, `tap-to-pay-status.md`, `m12-action-plan.md`, `production-architecture.md`; admin/kitchen app descriptions updated (Settings now lists Branding/Staff/Payments/tax+delivery; kitchen documents the dual-deploy kitchen + beverage board model gated by `beverage_console_enabled`).
+  - Stack: added pgvector, Stripe Connect/Terminal, Sentry. Testing: noted ~788 unit tests + the newer RAG / Connect integration suites. Deploy: added `beverage.dialtone.menu` + the `*.pay.dialtone.menu` wildcard Worker Route.
+- `AGENTS.md` (and via the symlink, `CLAUDE.md`):
+  - Replaced the stale "Next focus: M12 build phase … build not yet started" framing with a June 15 **M12 build progress** paragraph: what landed (Settings #261/#410/#263, Sentry #188, reliability fixes #387/#390/#391, spoken_name #420, #409/#459 via #481), the off-roadmap Beverage KDS (#441/#454, migrations `0051`–`0055`) and walk-up/optional-phone (#457/#458, `0056`/`0057`), migrations through `0057`, and what's still open (#408, #264/#265, #388/#389/#392).
+  - Updated the **planned-migrations** convention note — the `developer/planned-migrations/` directory is currently absent (no pending queue); applied migrations run through `0057`.
+- Fixed three broken doc links present across both files: `developer/architecture-diagram.md` → `developer/production-architecture.md`; `docs/PRD-DialTone-2026-04-17.md` → `docs/PRD-DialTone.md` (actual filename); removed the dead `developer/planned-migrations/` artifact pointer.
+
+Why: README + AGENTS.md are the first-read orientation for humans and AI agents respectively; both had drifted ~migration-19 and one milestone behind reality, and the broken PRD/architecture links had been dead for a while.
+
+Validation:
+
+- Verified every local link in `README.md` resolves (`[ -e ]` over each extracted path — all OK).
+- No code or tests touched; `ci:fast` unaffected.
+
+---
+
 ## June 14, 2026 — test coverage pass for #391, #454, #387, #457, #458, #398
 
 Added the requested test cases for the current feature branch so they can ride the existing PR flow to main and then prod.
