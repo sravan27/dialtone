@@ -394,6 +394,37 @@ describe('vapi_lookup_knowledge', () => {
     expect(top.similarity).toBeGreaterThanOrEqual(res.json.debug.threshold);
   });
 
+  it('honors a per-restaurant dietary threshold override', async () => {
+    try {
+      await serviceClient
+        .from('restaurants')
+        .update({ knowledge_threshold_dietary: 0.65 })
+        .eq('id', SUIS_SUSHI_ID);
+
+      const res = await callFn<{
+        status: string;
+        results: unknown[];
+        top_similarity: number;
+        debug: { threshold: number; category_used: string };
+      }>('vapi_lookup_knowledge', {
+        call_id: callId,
+        arguments: { question: 'is the salmon gluten free' },
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.json.status).toBe('ok');
+      expect(res.json.debug.category_used).toBe('dietary');
+      expect(res.json.debug.threshold).toBe(0.65);
+      expect(res.json.results).toHaveLength(0);
+      expect(res.json.top_similarity).toBeLessThan(res.json.debug.threshold);
+    } finally {
+      await serviceClient
+        .from('restaurants')
+        .update({ knowledge_threshold_dietary: null })
+        .eq('id', SUIS_SUSHI_ID);
+    }
+  });
+
   it('does NOT answer an off-topic question with the dietary chunk', async () => {
     // Load-bearing safety test. Even though dietary is in the KB, an
     // unrelated question must NOT trigger that chunk above the dietary

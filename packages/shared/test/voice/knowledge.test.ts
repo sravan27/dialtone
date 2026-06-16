@@ -35,6 +35,15 @@ describe('thresholdFor (live mode, default)', () => {
     expect(thresholdFor('dietary')).toBeGreaterThan(thresholdFor('parking'));
     expect(thresholdFor('parking')).toBeGreaterThan(thresholdFor('faq'));
   });
+
+  it('uses per-restaurant overrides when present', () => {
+    expect(thresholdFor('dietary', 'live', { dietary: 0.65 })).toBe(0.65);
+    expect(thresholdFor('parking', 'live', { dietary: 0.65 })).toBe(0.45);
+  });
+
+  it('treats null overrides as defaults', () => {
+    expect(thresholdFor('dietary', 'live', { dietary: null })).toBe(0.55);
+  });
 });
 
 describe('thresholdFor (mock mode)', () => {
@@ -71,6 +80,12 @@ describe('selectThreshold (compat helper)', () => {
     const mock = selectThreshold('dietary', null, 'mock');
     expect(mock.categoryUsed).toBe('dietary');
     expect(mock.threshold).toBeLessThan(live.threshold);
+  });
+
+  it('reports overridden thresholds', () => {
+    const r = selectThreshold('faq', null, 'live', { faq: 0.62 });
+    expect(r.threshold).toBe(0.62);
+    expect(r.categoryUsed).toBe('faq');
   });
 });
 
@@ -116,5 +131,16 @@ describe('applyThresholds', () => {
     const r = applyThresholds(candidates, null);
     expect(r.passed).toHaveLength(0);
     expect(r.topSimilarity).toBe(0.30);
+  });
+
+  it('applies overrides per candidate category', () => {
+    const candidates = [
+      { source_category: 'dietary', similarity: 0.60 },
+      { source_category: 'faq', similarity: 0.45 },
+    ];
+    const r = applyThresholds(candidates, null, 'live', { dietary: 0.65 });
+    expect(r.passed).toHaveLength(1);
+    expect(r.passed[0]?.source_category).toBe('faq');
+    expect(r.effectiveThreshold).toBe(0.40);
   });
 });

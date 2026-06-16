@@ -4,6 +4,25 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 16, 2026 — Knowledge retrieval threshold overrides (#264)
+
+Implemented per-restaurant Knowledge Base threshold tuning so restaurants can adjust retrieval strictness after preview/query-log evidence without changing platform defaults.
+
+What changed:
+
+- Added migration `0059_knowledge_threshold_overrides.sql` with eight nullable `restaurants.knowledge_threshold_*` columns. `NULL` keeps the default; dietary has a database-enforced `0.50` minimum.
+- Updated shared knowledge retrieval policy to merge optional overrides into the mode-aware defaults before per-candidate filtering.
+- Threaded overrides through both voice lookup (`vapi_lookup_knowledge`) and admin preview (`knowledge_preview`).
+- Added a collapsible advanced thresholds panel to Settings -> Knowledge Base with per-category numeric inputs and reset-to-default behavior.
+- Added `developer/knowledge-tuning.md` with tuning guidance and the dietary safety watchout.
+
+Validation plan:
+
+- Unit tests cover threshold override merging and admin input parsing.
+- Integration coverage sets Sui's Sushi dietary override to `0.65` and confirms the previously passing gluten-free lookup returns empty results.
+
+---
+
 ## June 15, 2026 — #265 knowledge query activity log
 
 Implemented the data-flow half of the RAG tuning loop: every voice and admin-preview knowledge lookup now writes a restaurant-scoped analytics row.

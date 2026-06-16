@@ -14,11 +14,9 @@
  * rest because hallucination there has higher real-world cost than
  * spurious escalation.
  *
- * Per-restaurant overrides are deferred to M12 — we have no real-call
- * data to justify per-tenant tuning yet. The integration test suite
- * locks in these values; if M11 voice testing shows a restaurant whose
- * corpus consistently misses, we add a `restaurants.knowledge_thresholds`
- * jsonb column then, with one row of justification.
+ * Per-restaurant overrides are nullable columns on restaurants. Null
+ * means "use the platform default"; set values only when real preview /
+ * query-log evidence shows a tenant needs tuning.
  */
 
 export type KnowledgeCategory =
@@ -32,6 +30,10 @@ export type KnowledgeCategory =
   | 'other';
 
 export type EmbeddingMode = 'live' | 'mock';
+
+export type KnowledgeThresholdOverrides = Partial<
+  Record<KnowledgeCategory, number | null | undefined>
+>;
 
 /**
  * Production thresholds against OpenAI text-embedding-3-small.
@@ -77,14 +79,34 @@ const THRESHOLDS_MOCK: Record<KnowledgeCategory, number> = {
 /** Default for unknown / fallback categories (live mode). */
 export const DEFAULT_THRESHOLD = 0.40;
 
+export function defaultThresholdsFor(mode: EmbeddingMode = 'live'): Record<KnowledgeCategory, number> {
+  return mode === 'mock' ? { ...THRESHOLDS_MOCK } : { ...THRESHOLDS_LIVE };
+}
+
+export function getThresholds(
+  mode: EmbeddingMode = 'live',
+  overrides?: KnowledgeThresholdOverrides | null,
+): Record<KnowledgeCategory, number> {
+  const thresholds = defaultThresholdsFor(mode);
+  if (!overrides) return thresholds;
+  for (const category of Object.keys(thresholds) as KnowledgeCategory[]) {
+    const override = overrides[category];
+    if (typeof override === 'number' && Number.isFinite(override)) {
+      thresholds[category] = override;
+    }
+  }
+  return thresholds;
+}
+
 /** Returns the cosine similarity threshold for a category in the given embedding mode. */
 export function thresholdFor(
   category: string | null | undefined,
   mode: EmbeddingMode = 'live',
+  overrides?: KnowledgeThresholdOverrides | null,
 ): number {
-  const map = mode === 'mock' ? THRESHOLDS_MOCK : THRESHOLDS_LIVE;
-  if (!category) return mode === 'mock' ? THRESHOLDS_MOCK.other : DEFAULT_THRESHOLD;
-  return map[category as KnowledgeCategory] ?? (mode === 'mock' ? THRESHOLDS_MOCK.other : DEFAULT_THRESHOLD);
+  const map = getThresholds(mode, overrides);
+  if (!category) return map.other;
+  return map[category as KnowledgeCategory] ?? map.other;
 }
 
 /**
@@ -109,6 +131,7 @@ export function applyThresholds<T extends { source_category: string; similarity:
   candidates: T[],
   categoryHint: string | null | undefined,
   mode: EmbeddingMode = 'live',
+  overrides?: KnowledgeThresholdOverrides | null,
 ): { passed: T[]; effectiveThreshold: number; topSimilarity: number; categoryUsed: string } {
   const filtered = categoryHint
     ? candidates.filter((c) => c.source_category === categoryHint)
@@ -117,12 +140,12 @@ export function applyThresholds<T extends { source_category: string; similarity:
   const topSimilarity = filtered[0]?.similarity ?? candidates[0]?.similarity ?? 0;
 
   const passed = filtered.filter(
-    (c) => c.similarity >= thresholdFor(c.source_category, mode),
+    (c) => c.similarity >= thresholdFor(c.source_category, mode, overrides),
   );
 
   const top = passed[0] ?? filtered[0];
   const categoryUsed = categoryHint ?? top?.source_category ?? 'other';
-  const effectiveThreshold = thresholdFor(categoryUsed, mode);
+  const effectiveThreshold = thresholdFor(categoryUsed, mode, overrides);
 
   return { passed, effectiveThreshold, topSimilarity, categoryUsed };
 }
@@ -135,9 +158,10 @@ export function selectThreshold(
   topCandidateCategory: string | null | undefined,
   categoryHint?: string | null,
   mode: EmbeddingMode = 'live',
+  overrides?: KnowledgeThresholdOverrides | null,
 ): { threshold: number; categoryUsed: string } {
   const cat = categoryHint ?? topCandidateCategory ?? 'other';
-  return { threshold: thresholdFor(cat, mode), categoryUsed: cat };
+  return { threshold: thresholdFor(cat, mode, overrides), categoryUsed: cat };
 }
 
 /** Maximum chunks returned to the agent on a successful match. */

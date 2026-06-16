@@ -21,6 +21,7 @@ Multi-tenant SaaS platform that gives restaurants an AI-powered phone ordering a
 | [developer/dialtone-tech-stack.md](developer/dialtone-tech-stack.md) | Stack choices and rationale |
 | [developer/dialtone-git-flow.md](developer/dialtone-git-flow.md) | Branch policy, deploy targeting, production release checklist |
 | [developer/branding.md](developer/branding.md) | Per-restaurant branding system (schema, RPC, render-time fallback rules) |
+| [developer/knowledge-tuning.md](developer/knowledge-tuning.md) | Knowledge Base retrieval threshold defaults, per-restaurant overrides, and dietary safety guidance |
 | [developer/doordash-drive-plan.md](developer/doordash-drive-plan.md) | Phase 3 carrier delivery integration plan (DoorDash → Uber Direct interface) |
 | [developer/dialtone-transaction-pricing.md](developer/dialtone-transaction-pricing.md) | DialTone pricing model + Tap to Pay reconciliation |
 | [developer/tap-to-pay-plan.md](developer/tap-to-pay-plan.md) | iOS Tap to Pay (Stripe Terminal) POS rollout plan + TTP-022 Connect webhook runbook |

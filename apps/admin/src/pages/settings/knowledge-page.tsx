@@ -30,12 +30,20 @@ import {
   KNOWLEDGE_CATEGORIES,
   type KnowledgeSourceValues,
 } from '../../lib/schemas';
+import {
+  KNOWLEDGE_THRESHOLD_CONFIGS,
+  parseThresholdInput,
+  thresholdInputValue,
+  thresholdPlaceholder,
+  type KnowledgeThresholdColumn,
+} from '../../lib/knowledge-thresholds';
 import { Button } from '../../components/ui/button';
 import { FieldError, Input, Label, Textarea } from '../../components/ui/input';
 import { Modal } from '../../components/ui/modal';
 import { Spinner } from '../../components/ui/spinner';
 
 type KnowledgeSource = Database['public']['Tables']['knowledge_sources']['Row'];
+type Restaurant = Database['public']['Tables']['restaurants']['Row'];
 
 /** Minimal menu-item shape for the menu_detail link selector (#294). */
 interface MenuItemOption {
@@ -71,7 +79,7 @@ interface SourceWithCount extends KnowledgeSource {
 }
 
 export function KnowledgePage() {
-  const { restaurant } = useAuth();
+  const { restaurant, refreshRestaurant } = useAuth();
   const [rows, setRows] = useState<SourceWithCount[]>([]);
   const [loading, setLoading] = useState(true);
   const [showInactive, setShowInactive] = useState(false);
@@ -293,6 +301,13 @@ export function KnowledgePage() {
         </div>
       )}
 
+      {restaurant && (
+        <ThresholdSettingsPanel
+          restaurant={restaurant}
+          onSaved={refreshRestaurant}
+        />
+      )}
+
       <PreviewPanel restaurantId={restaurant?.id ?? ''} menuItems={menuItems} />
 
       {(creating || editing) && restaurant && (
@@ -309,6 +324,144 @@ export function KnowledgePage() {
         />
       )}
     </div>
+  );
+}
+
+function ThresholdSettingsPanel({
+  restaurant,
+  onSaved,
+}: {
+  restaurant: Restaurant;
+  onSaved: () => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [values, setValues] = useState<Record<KnowledgeThresholdColumn, string>>(() =>
+    initialThresholdValues(restaurant),
+  );
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setValues(initialThresholdValues(restaurant));
+  }, [restaurant]);
+
+  const save = async () => {
+    setSaving(true);
+    setMessage(null);
+    setError(null);
+
+    const payload: Partial<Record<KnowledgeThresholdColumn, number | null>> = {};
+    for (const config of KNOWLEDGE_THRESHOLD_CONFIGS) {
+      const parsed = parseThresholdInput(values[config.column] ?? '', config);
+      if (parsed.error) {
+        setError(parsed.error);
+        setSaving(false);
+        return;
+      }
+      payload[config.column] = parsed.value;
+    }
+
+    const { error: saveErr } = await supabase
+      .from('restaurants')
+      .update(payload)
+      .eq('id', restaurant.id);
+    if (saveErr) {
+      setError(saveErr.message);
+      setSaving(false);
+      return;
+    }
+
+    await onSaved();
+    setMessage('Retrieval thresholds saved.');
+    setSaving(false);
+  };
+
+  return (
+    <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left"
+      >
+        <span>
+          <span className="block text-sm font-semibold text-stone-800 dark:text-stone-200">
+            Retrieval thresholds
+          </span>
+          <span className="block text-xs text-stone-600 dark:text-stone-400">
+            Advanced controls for how strict knowledge lookup should be by category
+          </span>
+        </span>
+        <span className="text-xs font-medium text-stone-500">{open ? 'Hide' : 'Show'}</span>
+      </button>
+
+      {open && (
+        <div className="space-y-4 border-t border-stone-200 dark:border-white/10 px-5 py-4">
+          <p className="text-xs text-stone-600 dark:text-stone-400">
+            Higher values return fewer, more exact matches. Lower values increase recall but can
+            surface weaker matches. Keep dietary strict; allergen answers should only pass when
+            the retrieved content is closely aligned.
+          </p>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            {KNOWLEDGE_THRESHOLD_CONFIGS.map((config) => (
+              <div
+                key={config.category}
+                className="rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-stone-950/60 p-3"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <Label htmlFor={`threshold-${config.category}`}>{config.label}</Label>
+                    <p className="text-xs text-stone-500">
+                      Default {thresholdPlaceholder(config)}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    type="button"
+                    onClick={() =>
+                      setValues((prev) => ({ ...prev, [config.column]: '' }))
+                    }
+                  >
+                    Reset
+                  </Button>
+                </div>
+                <Input
+                  id={`threshold-${config.category}`}
+                  type="number"
+                  min={config.min}
+                  max={config.max}
+                  step="0.05"
+                  value={values[config.column] ?? ''}
+                  placeholder={thresholdPlaceholder(config)}
+                  onChange={(e) =>
+                    setValues((prev) => ({ ...prev, [config.column]: e.target.value }))
+                  }
+                  className="mt-2"
+                />
+              </div>
+            ))}
+          </div>
+
+          {error && <FieldError message={error} />}
+          {message && <p className="text-xs text-emerald-700 dark:text-emerald-300">{message}</p>}
+          <div className="flex justify-end">
+            <Button onClick={() => void save()} loading={saving}>Save thresholds</Button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function initialThresholdValues(restaurant: Restaurant): Record<KnowledgeThresholdColumn, string> {
+  return KNOWLEDGE_THRESHOLD_CONFIGS.reduce<Record<KnowledgeThresholdColumn, string>>(
+    (acc, config) => {
+      acc[config.column] = thresholdInputValue(restaurant[config.column]);
+      return acc;
+    },
+    {} as Record<KnowledgeThresholdColumn, string>,
   );
 }
 

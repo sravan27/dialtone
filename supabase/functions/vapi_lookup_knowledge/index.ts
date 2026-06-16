@@ -33,6 +33,7 @@ import {
   MAX_RESULTS_TO_AGENT,
   RAW_FETCH_K,
   applyThresholds,
+  type KnowledgeThresholdOverrides,
 } from '../../../packages/shared/src/voice/knowledge.ts';
 import { embedText } from '../../../packages/shared/src/voice/embedding.ts';
 import { resolveMenuItemId } from '../../../packages/shared/src/voice/menu.ts';
@@ -66,6 +67,17 @@ interface KnowledgeRow {
   similarity: number;
 }
 
+interface ThresholdRow {
+  knowledge_threshold_faq: number | null;
+  knowledge_threshold_dietary: number | null;
+  knowledge_threshold_catering: number | null;
+  knowledge_threshold_parking: number | null;
+  knowledge_threshold_location: number | null;
+  knowledge_threshold_menu_detail: number | null;
+  knowledge_threshold_about: number | null;
+  knowledge_threshold_other: number | null;
+}
+
 Deno.serve(async (req) => {
   try {
     const parsed = RequestSchema.safeParse(await readJson(req));
@@ -76,6 +88,23 @@ Deno.serve(async (req) => {
 
     const state = await loadCallState(client, call_id);
     if (!state) return notFound(`No active call ${call_id}`);
+
+    const { data: thresholdRow, error: thresholdErr } = await client
+      .from('restaurants')
+      .select(`
+        knowledge_threshold_faq,
+        knowledge_threshold_dietary,
+        knowledge_threshold_catering,
+        knowledge_threshold_parking,
+        knowledge_threshold_location,
+        knowledge_threshold_menu_detail,
+        knowledge_threshold_about,
+        knowledge_threshold_other
+      `)
+      .eq('id', state.restaurant_id)
+      .single();
+    if (thresholdErr) throw thresholdErr;
+    const thresholdOverrides = toThresholdOverrides(thresholdRow);
 
     const { data: voiceCall, error: vcErr } = await client
       .from('voice_calls')
@@ -132,6 +161,7 @@ Deno.serve(async (req) => {
       rows,
       args.category_hint ?? null,
       effectiveMode,
+      thresholdOverrides,
     );
     const accepted = passed.slice(0, MAX_RESULTS_TO_AGENT);
     const threshold = effectiveThreshold;
@@ -199,6 +229,20 @@ Deno.serve(async (req) => {
     return serverError('lookup_knowledge_failed', e);
   }
 });
+
+function toThresholdOverrides(row: ThresholdRow | null): KnowledgeThresholdOverrides | null {
+  if (!row) return null;
+  return {
+    faq: row.knowledge_threshold_faq,
+    dietary: row.knowledge_threshold_dietary,
+    catering: row.knowledge_threshold_catering,
+    parking: row.knowledge_threshold_parking,
+    location: row.knowledge_threshold_location,
+    menu_detail: row.knowledge_threshold_menu_detail,
+    about: row.knowledge_threshold_about,
+    other: row.knowledge_threshold_other,
+  };
+}
 
 function topCandidateForLog(
   rows: KnowledgeRow[],

@@ -1473,6 +1473,14 @@ export type Database = {
           font: string | null
           id: string
           is_active: boolean
+          knowledge_threshold_about: number | null
+          knowledge_threshold_catering: number | null
+          knowledge_threshold_dietary: number | null
+          knowledge_threshold_faq: number | null
+          knowledge_threshold_location: number | null
+          knowledge_threshold_menu_detail: number | null
+          knowledge_threshold_other: number | null
+          knowledge_threshold_parking: number | null
           logo_url: string | null
           name: string
           phone_number: string | null
@@ -1506,6 +1514,14 @@ export type Database = {
           font?: string | null
           id?: string
           is_active?: boolean
+          knowledge_threshold_about?: number | null
+          knowledge_threshold_catering?: number | null
+          knowledge_threshold_dietary?: number | null
+          knowledge_threshold_faq?: number | null
+          knowledge_threshold_location?: number | null
+          knowledge_threshold_menu_detail?: number | null
+          knowledge_threshold_other?: number | null
+          knowledge_threshold_parking?: number | null
           logo_url?: string | null
           name: string
           phone_number?: string | null
@@ -1539,6 +1555,14 @@ export type Database = {
           font?: string | null
           id?: string
           is_active?: boolean
+          knowledge_threshold_about?: number | null
+          knowledge_threshold_catering?: number | null
+          knowledge_threshold_dietary?: number | null
+          knowledge_threshold_faq?: number | null
+          knowledge_threshold_location?: number | null
+          knowledge_threshold_menu_detail?: number | null
+          knowledge_threshold_other?: number | null
+          knowledge_threshold_parking?: number | null
           logo_url?: string | null
           name?: string
           phone_number?: string | null
