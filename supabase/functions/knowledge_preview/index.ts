@@ -21,9 +21,12 @@ import {
   MAX_RESULTS_TO_AGENT,
   RAW_FETCH_K,
   applyThresholds,
-  type KnowledgeThresholdOverrides,
+  pickLogCandidate,
+  roundTo,
+  toThresholdOverrides,
 } from '../../../packages/shared/src/voice/knowledge.ts';
 import { embedText } from '../../../packages/shared/src/voice/embedding.ts';
+import { scrubPii } from '../../../packages/shared/src/sentry.ts';
 import { requireEnv } from '../_shared/env.ts';
 import {
   badRequest,
@@ -51,17 +54,6 @@ interface KnowledgeRow {
   source_category: string;
   content: string;
   similarity: number;
-}
-
-interface ThresholdRow {
-  knowledge_threshold_faq: number | null;
-  knowledge_threshold_dietary: number | null;
-  knowledge_threshold_catering: number | null;
-  knowledge_threshold_parking: number | null;
-  knowledge_threshold_location: number | null;
-  knowledge_threshold_menu_detail: number | null;
-  knowledge_threshold_about: number | null;
-  knowledge_threshold_other: number | null;
 }
 
 Deno.serve(async (req) => {
@@ -119,8 +111,15 @@ Deno.serve(async (req) => {
       `)
       .eq('id', restaurant_id)
       .single();
-    if (thresholdErr) throw thresholdErr;
-    const thresholdOverrides = toThresholdOverrides(thresholdRow);
+    // Non-fatal: fall back to platform defaults rather than failing the
+    // preview if the override read errors (mirrors the voice path).
+    if (thresholdErr) {
+      console.error(
+        '[knowledge_preview] threshold override fetch failed (non-fatal, using platform defaults)',
+        thresholdErr,
+      );
+    }
+    const thresholdOverrides = thresholdErr ? null : toThresholdOverrides(thresholdRow);
 
     const { vector, mode } = await embedText(question);
     const embeddingStr = `[${vector.join(',')}]`;
@@ -142,7 +141,7 @@ Deno.serve(async (req) => {
     );
     const accepted = passed.slice(0, MAX_RESULTS_TO_AGENT);
     const threshold = effectiveThreshold;
-    const topCandidate = accepted[0] ?? topCandidateForLog(rows, category_hint ?? null);
+    const topCandidate = pickLogCandidate(accepted, rows, category_hint ?? null);
 
     try {
       const { error: queryLogErr } = await service
@@ -150,9 +149,9 @@ Deno.serve(async (req) => {
         .insert({
           restaurant_id,
           voice_call_id: null,
-          question,
+          question: scrubPii(question),
           category_hint: category_hint ?? null,
-          top_similarity: topCandidate ? round3(topCandidate.similarity) : null,
+          top_similarity: topCandidate ? roundTo(topCandidate.similarity, 3) : null,
           top_source_id: topCandidate?.source_id ?? null,
           top_category: topCandidate?.source_category ?? null,
           result_count: accepted.length,
@@ -169,9 +168,9 @@ Deno.serve(async (req) => {
         source_title: r.source_title,
         source_category: r.source_category,
         content: r.content,
-        similarity: round4(r.similarity),
+        similarity: roundTo(r.similarity, 4),
       })),
-      top_similarity: round4(topSimilarity),
+      top_similarity: roundTo(topSimilarity, 4),
       debug: {
         threshold,
         category_used: categoryUsed,
@@ -183,33 +182,3 @@ Deno.serve(async (req) => {
     return serverError('knowledge_preview_failed', e);
   }
 });
-
-function toThresholdOverrides(row: ThresholdRow | null): KnowledgeThresholdOverrides | null {
-  if (!row) return null;
-  return {
-    faq: row.knowledge_threshold_faq,
-    dietary: row.knowledge_threshold_dietary,
-    catering: row.knowledge_threshold_catering,
-    parking: row.knowledge_threshold_parking,
-    location: row.knowledge_threshold_location,
-    menu_detail: row.knowledge_threshold_menu_detail,
-    about: row.knowledge_threshold_about,
-    other: row.knowledge_threshold_other,
-  };
-}
-
-function topCandidateForLog(
-  rows: KnowledgeRow[],
-  categoryHint: string | null,
-): KnowledgeRow | null {
-  if (!categoryHint) return rows[0] ?? null;
-  return rows.find((r) => r.source_category === categoryHint) ?? null;
-}
-
-function round3(n: number): number {
-  return Math.round(n * 1000) / 1000;
-}
-
-function round4(n: number): number {
-  return Math.round(n * 10000) / 10000;
-}

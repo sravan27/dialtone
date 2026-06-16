@@ -21,7 +21,7 @@ export interface KnowledgeThresholdConfig {
 }
 
 export const KNOWLEDGE_THRESHOLD_CONFIGS: KnowledgeThresholdConfig[] = [
-  { category: 'dietary', column: 'knowledge_threshold_dietary', label: 'Dietary', defaultValue: 0.55, min: 0.50, max: 1 },
+  { category: 'dietary', column: 'knowledge_threshold_dietary', label: 'Dietary', defaultValue: 0.55, min: 0.55, max: 1 },
   { category: 'parking', column: 'knowledge_threshold_parking', label: 'Parking', defaultValue: 0.45, min: 0, max: 1 },
   { category: 'location', column: 'knowledge_threshold_location', label: 'Location', defaultValue: 0.45, min: 0, max: 1 },
   { category: 'catering', column: 'knowledge_threshold_catering', label: 'Catering', defaultValue: 0.45, min: 0, max: 1 },

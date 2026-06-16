@@ -3,8 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_THRESHOLD,
   applyThresholds,
+  pickLogCandidate,
+  roundTo,
   selectThreshold,
   thresholdFor,
+  toThresholdOverrides,
 } from '../../src/voice/knowledge';
 
 describe('thresholdFor (live mode, default)', () => {
@@ -142,5 +145,56 @@ describe('applyThresholds', () => {
     expect(r.passed).toHaveLength(1);
     expect(r.passed[0]?.source_category).toBe('faq');
     expect(r.effectiveThreshold).toBe(0.40);
+  });
+});
+
+describe('toThresholdOverrides', () => {
+  it('returns null for a null row', () => {
+    expect(toThresholdOverrides(null)).toBeNull();
+  });
+
+  it('maps DB columns to the override map (nulls passed through)', () => {
+    const overrides = toThresholdOverrides({
+      knowledge_threshold_faq: 0.5,
+      knowledge_threshold_dietary: null,
+      knowledge_threshold_catering: null,
+      knowledge_threshold_parking: null,
+      knowledge_threshold_location: null,
+      knowledge_threshold_menu_detail: null,
+      knowledge_threshold_about: null,
+      knowledge_threshold_other: null,
+    });
+    expect(thresholdFor('faq', 'live', overrides)).toBe(0.5);
+    expect(thresholdFor('dietary', 'live', overrides)).toBe(0.55);
+  });
+});
+
+describe('pickLogCandidate', () => {
+  const rows = [
+    { source_category: 'faq', n: 1 },
+    { source_category: 'dietary', n: 2 },
+  ];
+
+  it('prefers the top accepted result', () => {
+    expect(pickLogCandidate([{ source_category: 'about', n: 9 }], rows, null)?.n).toBe(9);
+  });
+
+  it('falls back to the best raw candidate when nothing was accepted', () => {
+    expect(pickLogCandidate([], rows, null)?.n).toBe(1);
+  });
+
+  it('honors a category hint on the fallback', () => {
+    expect(pickLogCandidate([], rows, 'dietary')?.n).toBe(2);
+  });
+
+  it('returns null when there is nothing to log', () => {
+    expect(pickLogCandidate([], [], 'faq')).toBeNull();
+  });
+});
+
+describe('roundTo', () => {
+  it('rounds to the requested decimals', () => {
+    expect(roundTo(0.123456, 3)).toBe(0.123);
+    expect(roundTo(0.123456, 4)).toBe(0.1235);
   });
 });

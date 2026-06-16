@@ -169,3 +169,57 @@ export const MAX_RESULTS_TO_AGENT = 3;
 
 /** Top-K fetched from the DB before threshold filtering. */
 export const RAW_FETCH_K = 5;
+
+/**
+ * Shape of the per-restaurant threshold override columns as selected from
+ * `restaurants`. Shared by `vapi_lookup_knowledge` + `knowledge_preview` so
+ * the column→override mapping lives in exactly one place.
+ */
+export interface KnowledgeThresholdRow {
+  knowledge_threshold_faq: number | null;
+  knowledge_threshold_dietary: number | null;
+  knowledge_threshold_catering: number | null;
+  knowledge_threshold_parking: number | null;
+  knowledge_threshold_location: number | null;
+  knowledge_threshold_menu_detail: number | null;
+  knowledge_threshold_about: number | null;
+  knowledge_threshold_other: number | null;
+}
+
+/** Maps a `restaurants` threshold row to the override map `getThresholds` accepts. */
+export function toThresholdOverrides(
+  row: KnowledgeThresholdRow | null,
+): KnowledgeThresholdOverrides | null {
+  if (!row) return null;
+  return {
+    faq: row.knowledge_threshold_faq,
+    dietary: row.knowledge_threshold_dietary,
+    catering: row.knowledge_threshold_catering,
+    parking: row.knowledge_threshold_parking,
+    location: row.knowledge_threshold_location,
+    menu_detail: row.knowledge_threshold_menu_detail,
+    about: row.knowledge_threshold_about,
+    other: row.knowledge_threshold_other,
+  };
+}
+
+/**
+ * Picks the candidate to record on the analytics log row: the top accepted
+ * result when there is one, else the best raw candidate (the "closest miss"
+ * signal that drives KB gap analysis), honoring a category hint.
+ */
+export function pickLogCandidate<T extends { source_category: string }>(
+  accepted: readonly T[],
+  rows: readonly T[],
+  categoryHint: string | null | undefined,
+): T | null {
+  if (accepted[0]) return accepted[0];
+  if (!categoryHint) return rows[0] ?? null;
+  return rows.find((r) => r.source_category === categoryHint) ?? null;
+}
+
+/** Rounds to a fixed number of decimals (similarity logging/debug). */
+export function roundTo(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}

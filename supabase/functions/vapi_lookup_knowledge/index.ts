@@ -33,10 +33,13 @@ import {
   MAX_RESULTS_TO_AGENT,
   RAW_FETCH_K,
   applyThresholds,
-  type KnowledgeThresholdOverrides,
+  pickLogCandidate,
+  roundTo,
+  toThresholdOverrides,
 } from '../../../packages/shared/src/voice/knowledge.ts';
 import { embedText } from '../../../packages/shared/src/voice/embedding.ts';
 import { resolveMenuItemId } from '../../../packages/shared/src/voice/menu.ts';
+import { scrubPii } from '../../../packages/shared/src/sentry.ts';
 import { loadCallState, saveCallState } from '../_shared/call-state.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import {
@@ -67,17 +70,6 @@ interface KnowledgeRow {
   similarity: number;
 }
 
-interface ThresholdRow {
-  knowledge_threshold_faq: number | null;
-  knowledge_threshold_dietary: number | null;
-  knowledge_threshold_catering: number | null;
-  knowledge_threshold_parking: number | null;
-  knowledge_threshold_location: number | null;
-  knowledge_threshold_menu_detail: number | null;
-  knowledge_threshold_about: number | null;
-  knowledge_threshold_other: number | null;
-}
-
 Deno.serve(async (req) => {
   try {
     const parsed = RequestSchema.safeParse(await readJson(req));
@@ -89,30 +81,41 @@ Deno.serve(async (req) => {
     const state = await loadCallState(client, call_id);
     if (!state) return notFound(`No active call ${call_id}`);
 
-    const { data: thresholdRow, error: thresholdErr } = await client
-      .from('restaurants')
-      .select(`
-        knowledge_threshold_faq,
-        knowledge_threshold_dietary,
-        knowledge_threshold_catering,
-        knowledge_threshold_parking,
-        knowledge_threshold_location,
-        knowledge_threshold_menu_detail,
-        knowledge_threshold_about,
-        knowledge_threshold_other
-      `)
-      .eq('id', state.restaurant_id)
-      .single();
-    if (thresholdErr) throw thresholdErr;
-    const thresholdOverrides = toThresholdOverrides(thresholdRow);
-
-    const { data: voiceCall, error: vcErr } = await client
-      .from('voice_calls')
-      .select('id, restaurant_id')
-      .eq('vapi_call_id', call_id)
-      .maybeSingle();
-    if (vcErr) throw vcErr;
-    if (!voiceCall) return notFound(`No voice_calls row for ${call_id}`);
+    // Fetch the per-restaurant threshold overrides and the voice_calls FK id
+    // in parallel — they're independent, and serializing them adds caller-
+    // perceived dead air on the voice path. restaurant_id already comes from
+    // the loaded call state, so the voice_calls read only needs `id` and is
+    // best-effort: a miss logs the analytics row with a null call id rather
+    // than failing the lookup the caller is waiting on.
+    const [thresholdRes, voiceCallRes] = await Promise.all([
+      client
+        .from('restaurants')
+        .select(`
+          knowledge_threshold_faq,
+          knowledge_threshold_dietary,
+          knowledge_threshold_catering,
+          knowledge_threshold_parking,
+          knowledge_threshold_location,
+          knowledge_threshold_menu_detail,
+          knowledge_threshold_about,
+          knowledge_threshold_other
+        `)
+        .eq('id', state.restaurant_id)
+        .single(),
+      client.from('voice_calls').select('id').eq('vapi_call_id', call_id).maybeSingle(),
+    ]);
+    // Non-fatal: overrides are an enhancement over the calibrated platform
+    // defaults, and most restaurants run defaults anyway. A transient read
+    // error must not 500 a live lookup the caller is waiting on — degrade to
+    // defaults and log. Genuine failures downstream (embed, kNN RPC) still throw.
+    if (thresholdRes.error) {
+      console.error(
+        '[vapi_lookup_knowledge] threshold override fetch failed (non-fatal, using platform defaults)',
+        thresholdRes.error,
+      );
+    }
+    const thresholdOverrides = thresholdRes.error ? null : toThresholdOverrides(thresholdRes.data);
+    const voiceCallId = voiceCallRes.data?.id ?? null;
 
     // #294 slice 2 — when the agent names a specific item, conservatively
     // resolve it to a menu_item_id to scope retrieval. Unresolvable /
@@ -165,16 +168,16 @@ Deno.serve(async (req) => {
     );
     const accepted = passed.slice(0, MAX_RESULTS_TO_AGENT);
     const threshold = effectiveThreshold;
-    const topCandidate = accepted[0] ?? topCandidateForLog(rows, args.category_hint ?? null);
+    const topCandidate = pickLogCandidate(accepted, rows, args.category_hint ?? null);
 
     const responseBody = {
       status: 'ok' as const,
       results: accepted.map((r) => ({
         source_title: r.source_title,
         content: r.content,
-        similarity: round4(r.similarity),
+        similarity: roundTo(r.similarity, 4),
       })),
-      top_similarity: round4(topSimilarity),
+      top_similarity: roundTo(topSimilarity, 4),
       debug: {
         threshold,
         category_used: categoryUsed,
@@ -198,7 +201,7 @@ Deno.serve(async (req) => {
       state.tool_log.push({
         tool: 'lookup_knowledge',
         at: new Date().toISOString(),
-        summary: `q="${args.question.slice(0, 60)}" hits=${accepted.length} top=${round4(topSimilarity)} cat=${categoryUsed}`,
+        summary: `q="${args.question.slice(0, 60)}" hits=${accepted.length} top=${roundTo(topSimilarity, 4)} cat=${categoryUsed}`,
       });
       await saveCallState(client, call_id, state);
     } catch (logErr) {
@@ -209,11 +212,11 @@ Deno.serve(async (req) => {
       const { error: queryLogErr } = await client
         .from('knowledge_queries')
         .insert({
-          restaurant_id: voiceCall.restaurant_id,
-          voice_call_id: voiceCall.id,
-          question: args.question,
+          restaurant_id: state.restaurant_id,
+          voice_call_id: voiceCallId,
+          question: scrubPii(args.question),
           category_hint: args.category_hint ?? null,
-          top_similarity: topCandidate ? round3(topCandidate.similarity) : null,
+          top_similarity: topCandidate ? roundTo(topCandidate.similarity, 3) : null,
           top_source_id: topCandidate?.source_id ?? null,
           top_category: topCandidate?.source_category ?? null,
           result_count: accepted.length,
@@ -229,33 +232,3 @@ Deno.serve(async (req) => {
     return serverError('lookup_knowledge_failed', e);
   }
 });
-
-function toThresholdOverrides(row: ThresholdRow | null): KnowledgeThresholdOverrides | null {
-  if (!row) return null;
-  return {
-    faq: row.knowledge_threshold_faq,
-    dietary: row.knowledge_threshold_dietary,
-    catering: row.knowledge_threshold_catering,
-    parking: row.knowledge_threshold_parking,
-    location: row.knowledge_threshold_location,
-    menu_detail: row.knowledge_threshold_menu_detail,
-    about: row.knowledge_threshold_about,
-    other: row.knowledge_threshold_other,
-  };
-}
-
-function topCandidateForLog(
-  rows: KnowledgeRow[],
-  categoryHint: string | null,
-): KnowledgeRow | null {
-  if (!categoryHint) return rows[0] ?? null;
-  return rows.find((r) => r.source_category === categoryHint) ?? null;
-}
-
-function round3(n: number): number {
-  return Math.round(n * 1000) / 1000;
-}
-
-function round4(n: number): number {
-  return Math.round(n * 10000) / 10000;
-}

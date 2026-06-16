@@ -4,6 +4,25 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 16, 2026 — post-review cleanup for the #264/#265 knowledge PRs (#493)
+
+Code-review follow-ups on the two merged knowledge PRs (#491 query log, #492 threshold overrides).
+
+What changed:
+
+- **Dietary safety floor raised 0.50 → 0.55** (migration `0060_knowledge_dietary_floor_055.sql`): `0059` set the override floor below the calibrated-safe platform default (0.55), letting an operator make dietary *looser* than the M10 guardrail. New migration drops/re-adds the dietary CHECK at `0.55`; UI `min` and `developer/knowledge-tuning.md` updated to match. A dietary override can now only *tighten*, never weaken.
+- **Dead air on the voice path:** `vapi_lookup_knowledge` was doing three serial DB round-trips before the kNN search (loadCallState → restaurants thresholds → voice_calls id). The two independent follow-ups are now a single `Promise.all`, and the redundant `voice_calls.restaurant_id` re-fetch is gone (use `state.restaurant_id`). The `id` fetch is now best-effort (logs the analytics row with a null call id rather than 500-ing the lookup the caller is waiting on).
+- **Dedup:** moved `toThresholdOverrides` + `KnowledgeThresholdRow`, `pickLogCandidate` (was `topCandidateForLog`), and `roundTo` (was `round3`/`round4`) into `packages/shared/src/voice/knowledge.ts`; both Edge Functions import them. Added unit tests for the three helpers.
+- **PII:** caller question text is run through the existing `scrubPii()` (E.164 redaction) before insert into `knowledge_queries` on both the voice and preview paths.
+- **Integration test** uses dietary override `0.65` — decoupled from the `0.55` safety floor and above the dietary cosine in both mock and live modes, so it demonstrates a real override-driven change in every mode.
+- **Review finding 6 — threshold fetch is now non-fatal:** a transient override-read error degrades to the calibrated platform defaults and logs, rather than 500-ing a live lookup the caller is waiting on. Genuine downstream failures (embed, kNN RPC) still throw. Applied on both the voice and preview paths.
+
+Migrations: `0058`/`0059` (from #491/#492) plus this `0060` must be applied via `migrate.yml` — staging was still at `0057`, so the deployed #491/#492 code was broken on staging until applied. Discount epic (#488) migration shifts to `0061`.
+
+Validation: `pnpm ci:fast` green (806 unit tests). `pnpm test:integration` to be run against the local stack (touches the live knowledge functions).
+
+---
+
 ## June 16, 2026 — Knowledge retrieval threshold overrides (#264)
 
 Implemented per-restaurant Knowledge Base threshold tuning so restaurants can adjust retrieval strictness after preview/query-log evidence without changing platform defaults.

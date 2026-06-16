@@ -396,6 +396,11 @@ describe('vapi_lookup_knowledge', () => {
 
   it('honors a per-restaurant dietary threshold override', async () => {
     try {
+      // Override value (0.65) is decoupled from the 0.55 safety floor: it
+      // just needs to be a valid override that provably changes behavior.
+      // 0.65 sits above the dietary cosine in BOTH mock (~0.30) and live
+      // (~0.55) modes, so raising it reliably empties the previously-passing
+      // gluten-free lookup — a real demonstration in every mode.
       await serviceClient
         .from('restaurants')
         .update({ knowledge_threshold_dietary: 0.65 })

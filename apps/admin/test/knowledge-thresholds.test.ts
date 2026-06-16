@@ -31,9 +31,11 @@ describe('knowledge threshold settings helpers', () => {
   });
 
   it('enforces the dietary safety floor', () => {
-    const parsed = parseThresholdInput('0.45', dietary);
-    expect(parsed.value).toBeNull();
-    expect(parsed.error).toContain('between 0.50 and 1.00');
+    // Floor is the platform default (0.55): overrides may only tighten
+    // dietary, never loosen it below the M10 guardrail.
+    expect(parseThresholdInput('0.45', dietary).value).toBeNull();
+    expect(parseThresholdInput('0.50', dietary).error).toContain('between 0.55 and 1.00');
+    expect(parseThresholdInput('0.55', dietary)).toEqual({ value: 0.55, error: null });
   });
 
   it('rejects non-numeric values', () => {

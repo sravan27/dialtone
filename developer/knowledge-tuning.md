@@ -34,13 +34,13 @@ Migration `0059_knowledge_threshold_overrides.sql` adds nullable override column
 
 `NULL` means "use the platform default." Set a value only when the admin Q&A preview or production query evidence shows a specific restaurant needs tuning.
 
-The admin UI exposes these in Settings -> Knowledge Base -> Retrieval thresholds. Each category accepts a value from `0.00` to `1.00` in `0.05` increments, except dietary, which has a minimum of `0.50`. Reset to default writes `NULL`.
+The admin UI exposes these in Settings -> Knowledge Base -> Retrieval thresholds. Each category accepts a value from `0.00` to `1.00` in `0.05` increments, except dietary, whose minimum is the platform default `0.55` — a dietary override can only make retrieval stricter, never looser than the safety baseline. Reset to default writes `NULL`.
 
 ## Safety Guidance
 
 Lower thresholds increase recall but also make unrelated chunks more likely to be spoken with confidence. Raising thresholds increases precision but can make the agent say it does not have an answer when the KB actually contains one.
 
-Dietary answers carry a higher safety risk than ordinary FAQ answers. Do not lower dietary below about `0.50`; the database constraint enforces that floor. When tuning dietary, prefer adding clearer source text and testing in preview before lowering the threshold.
+Dietary answers carry a higher safety risk than ordinary FAQ answers. Dietary cannot be set below `0.55` (the platform default); the database constraint enforces that floor, so overrides can only tighten dietary, never weaken it. When a dietary question is missing, prefer adding clearer source text and testing in preview over loosening other categories.
 
 ## Retrieval Path
 
