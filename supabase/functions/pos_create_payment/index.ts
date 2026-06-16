@@ -131,7 +131,7 @@ Deno.serve(async (req) => {
     // 3. Has food_subtotal_cents (required for fee computation)
     const { data: orderRow, error: orderErr } = await service
       .from('orders')
-      .select('id, restaurant_id, status, stripe_payment_intent_id, stripe_checkout_session_id, subtotal_cents, total_cents, terminal_reader_id')
+      .select('id, restaurant_id, status, stripe_payment_intent_id, stripe_checkout_session_id, subtotal_cents, discount_cents, total_cents, terminal_reader_id')
       .eq('id', order_id)
       .single();
     if (orderErr || !orderRow) {
@@ -149,7 +149,7 @@ Deno.serve(async (req) => {
 
     // Use food_subtotal_cents if available; otherwise fall back to subtotal_cents.
     // (Note: #304 will add food_subtotal_cents; until then we use subtotal_cents)
-    const foodSubtotalCents = orderRow.subtotal_cents;
+    const foodSubtotalCents = Math.max(0, orderRow.subtotal_cents - (orderRow.discount_cents ?? 0));
     if (!foodSubtotalCents || foodSubtotalCents <= 0) {
       return serverError('Order has no subtotal; cannot compute fee');
     }

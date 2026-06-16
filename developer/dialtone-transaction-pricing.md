@@ -5,7 +5,7 @@
 > page lives in the sibling `dialtone_menu` repo; keep this doc in sync
 > with that page whenever rates or tiers change.
 
-**Last revised:** May 22, 2026
+**Last revised:** June 16, 2026
 
 ---
 
@@ -44,11 +44,11 @@ DialTone monetizes the agent's work. A restaurant's own walk-up business carries
 ```ts
 const dialtoneFeeCents =
   order.source === 'voice'
-    ? Math.round(order.food_subtotal_cents * restaurant.transaction_fee_bps / 10000)
+    ? Math.round(order.post_discount_food_subtotal_cents * restaurant.transaction_fee_bps / 10000)
     : 0;
 ```
 
-- **Base:** food subtotal (pre-tax, pre-tip, pre-delivery-fee). Persisted as `orders.food_subtotal_cents` so the fee is deterministically recomputable.
+- **Base:** post-discount food subtotal (pre-tax, pre-tip, pre-delivery-fee). The discount is order-level: `orders.subtotal_cents - orders.discount_cents`. When `orders.food_subtotal_cents` lands in #304, the fee base remains post-discount food subtotal, not original menu subtotal.
 - **Rate:** `restaurants.transaction_fee_bps` integer basis points. Tier defaults: pilot 400, starter 300, pro 200, enterprise custom.
 - **Rounding:** `Math.round()` — mirrors the `tax_rate_bps` convention in [dialtone-schema-notes.md](dialtone-schema-notes.md) and the Stripe integer-cents rule in [AGENTS.md](../AGENTS.md).
 - **Computation site:** the Edge Function building the Stripe charge (`create_payment_session` for SMS-link Checkout, `pos_create_payment` for Tap to Pay). Never client-side, and the LLM never does the arithmetic.
@@ -93,6 +93,7 @@ Tap to Pay is a **Pro / Enterprise feature**. The opt-in toggle (`restaurants.ta
 When a Tap to Pay charge is created via `pos_create_payment`, the scoping rule is:
 
 - `source='terminal'` (all cases: fresh walk-in or voice-order paid in-person) → **flat 1.5% (150 bps) DialTone `application_fee_amount`**
+- The 1.5% base is the post-discount food subtotal. Until `orders.food_subtotal_cents` lands, `pos_create_payment` computes that as `orders.subtotal_cents - orders.discount_cents`.
 
 **Rationale:** Monthly subscription raised to fund constant transaction rate. Restaurants prefer predictable month + flat per-order fee. The flat 1.5% applies equally whether a staff member enters the order fresh (walk-in) or accepts a voice-order customer paying in-person. This eliminates tier variation and simplifies operations.
 

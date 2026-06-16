@@ -7,12 +7,13 @@
  * throughout.
  */
 
+import { computeOrderTotals, type DiscountInput } from '../payment/discounts.ts';
 import type { Cart, CartItem, CartModifier, Fulfillment, MenuItem } from './types.ts';
 import { centsToSpokenDollars, joinSpoken } from './numbers.ts';
 import type { ValidatedSelection } from './modifiers.ts';
 
 export function emptyCart(): Cart {
-  return { items: [] };
+  return { items: [], discount_type: 'none', discount_bps: 0, discount_note: null };
 }
 
 export function computeLineTotalCents(
@@ -89,6 +90,11 @@ export function taxCents(subtotal: number, taxRateBps: number): number {
 
 export interface TotalsBreakdown {
   subtotal_cents: number;
+  discount_type: 'none' | 'senior' | 'veterans' | 'custom';
+  discount_bps: number;
+  discount_cents: number;
+  discount_note: string | null;
+  discounted_subtotal_cents: number;
   tax_cents: number;
   delivery_fee_cents: number;
   total_cents: number;
@@ -99,15 +105,26 @@ export function computeTotals(
   fulfillment: Fulfillment,
   taxRateBps: number,
   deliveryFeeCents: number,
+  discount: DiscountInput | null = cart,
 ): TotalsBreakdown {
   const subtotal = subtotalCents(cart);
-  const tax = taxCents(subtotal, taxRateBps);
   const delivery = fulfillment === 'delivery' ? deliveryFeeCents : 0;
-  return {
+  const totals = computeOrderTotals({
     subtotal_cents: subtotal,
-    tax_cents: tax,
     delivery_fee_cents: delivery,
-    total_cents: subtotal + tax + delivery,
+    tax_rate_bps: taxRateBps,
+    discount,
+  });
+  return {
+    subtotal_cents: totals.subtotal_cents,
+    discount_type: totals.discount_type,
+    discount_bps: totals.discount_bps,
+    discount_cents: totals.discount_cents,
+    discount_note: totals.discount_note,
+    discounted_subtotal_cents: totals.discounted_subtotal_cents,
+    tax_cents: totals.tax_cents,
+    delivery_fee_cents: totals.delivery_fee_cents,
+    total_cents: totals.total_cents,
   };
 }
 

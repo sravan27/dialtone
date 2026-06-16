@@ -80,7 +80,20 @@ export function fromJson(raw: Json | null): CallState | null {
     restaurant_id: obj['restaurant_id'],
     location_id: obj['location_id'],
     caller_phone: obj['caller_phone'],
-    cart: { items: Array.isArray(cart.items) ? cart.items : [] },
+    cart: {
+      items: Array.isArray(cart.items) ? cart.items : [],
+      discount_type:
+        cart.discount_type === 'senior' ||
+        cart.discount_type === 'veterans' ||
+        cart.discount_type === 'custom'
+          ? cart.discount_type
+          : 'none',
+      discount_bps: typeof cart.discount_bps === 'number' ? cart.discount_bps : 0,
+      discount_note:
+        typeof cart.discount_note === 'string' && cart.discount_note.trim() !== ''
+          ? cart.discount_note
+          : null,
+    },
     tool_log: Array.isArray(obj['tool_log'])
       ? (obj['tool_log'] as CallState['tool_log'])
       : [],

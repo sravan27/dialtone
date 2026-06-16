@@ -33,7 +33,7 @@ import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 
 import type { Database } from '../../../packages/shared/src/supabase/types.ts';
-import { paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
+import { computeOrderTotals, paymentLinkSms } from '../../../packages/shared/src/payment/index.ts';
 import { customerBaseUrlForSlug, requireEnv } from '../_shared/env.ts';
 import {
   badRequest,
@@ -89,6 +89,7 @@ const DeliveryAddressSchema = z.object({
 // Loose E.164 check — leading "+", 8-15 digits. Permissive on purpose;
 // Telnyx will reject a truly malformed number when SMS goes out.
 const E164 = /^\+\d{8,15}$/;
+const DiscountTypeSchema = z.enum(['none', 'senior', 'veterans', 'custom']);
 
 const RequestSchema = z.object({
   restaurant_id: z.string().min(1),
@@ -111,6 +112,9 @@ const RequestSchema = z.object({
   // `_shared/serve-window.ts` validator.
   target_serve_time: z.string().datetime({ offset: true }).optional(),
   table_number: z.string().min(1).max(40).optional(),
+  discount_type: DiscountTypeSchema.optional().default('none'),
+  discount_bps: z.number().int().min(0).max(10000).optional().default(0),
+  discount_note: z.string().max(500).nullable().optional(),
 });
 
 type RequestBody = z.infer<typeof RequestSchema>;
@@ -254,9 +258,29 @@ Deno.serve(async (req) => {
     }
 
     const subtotal = body.items.reduce((acc, i) => acc + i.line_total_cents, 0);
-    const tax = Math.round((subtotal * location.tax_rate_bps) / 10000);
     const deliveryFee = body.fulfillment === 'delivery' ? location.delivery_fee_cents : 0;
-    const total = subtotal + tax + deliveryFee;
+    let totals;
+    try {
+      totals = computeOrderTotals({
+        subtotal_cents: subtotal,
+        tax_rate_bps: location.tax_rate_bps,
+        delivery_fee_cents: deliveryFee,
+        discount: {
+          discount_type: body.discount_type,
+          discount_bps: body.discount_bps,
+          discount_note: body.discount_note,
+        },
+      });
+    } catch (e) {
+      return jsonResponse(
+        {
+          status: 'validation_error',
+          error: 'invalid_discount',
+          message: e instanceof Error ? e.message : 'Invalid discount.',
+        },
+        422,
+      );
+    }
 
     const rpcArgs = {
       p_restaurant_id: body.restaurant_id,
@@ -265,10 +289,14 @@ Deno.serve(async (req) => {
       p_customer_phone: body.customer_phone,
       p_customer_name: body.customer_name ?? '',
       p_fulfillment: body.fulfillment,
-      p_subtotal_cents: subtotal,
-      p_tax_cents: tax,
-      p_delivery_fee_cents: deliveryFee,
-      p_total_cents: total,
+      p_subtotal_cents: totals.subtotal_cents,
+      p_tax_cents: totals.tax_cents,
+      p_delivery_fee_cents: totals.delivery_fee_cents,
+      p_total_cents: totals.total_cents,
+      p_discount_type: totals.discount_type,
+      p_discount_bps: totals.discount_bps,
+      p_discount_cents: totals.discount_cents,
+      p_discount_note: totals.discount_note,
       p_delivery_address: body.delivery_address ?? {},
       p_items: body.items.map((i, idx) => ({
         menu_item_id: i.menu_item_id,
@@ -300,10 +328,15 @@ Deno.serve(async (req) => {
         payment_method: 'cash',
         order_id: orderId,
         totals: {
-          subtotal_cents: subtotal,
-          tax_cents: tax,
-          delivery_fee_cents: deliveryFee,
-          total_cents: total,
+          subtotal_cents: totals.subtotal_cents,
+          discount_type: totals.discount_type,
+          discount_bps: totals.discount_bps,
+          discount_cents: totals.discount_cents,
+          discount_note: totals.discount_note,
+          discounted_subtotal_cents: totals.discounted_subtotal_cents,
+          tax_cents: totals.tax_cents,
+          delivery_fee_cents: totals.delivery_fee_cents,
+          total_cents: totals.total_cents,
         },
       });
     }
@@ -397,14 +430,18 @@ Deno.serve(async (req) => {
       payment_short_code: orderRow.payment_short_code,
       sms_outcome,
       totals: {
-        subtotal_cents: subtotal,
-        tax_cents: tax,
-        delivery_fee_cents: deliveryFee,
-        total_cents: total,
+        subtotal_cents: totals.subtotal_cents,
+        discount_type: totals.discount_type,
+        discount_bps: totals.discount_bps,
+        discount_cents: totals.discount_cents,
+        discount_note: totals.discount_note,
+        discounted_subtotal_cents: totals.discounted_subtotal_cents,
+        tax_cents: totals.tax_cents,
+        delivery_fee_cents: totals.delivery_fee_cents,
+        total_cents: totals.total_cents,
       },
     });
   } catch (e) {
     return serverError('admin_create_manual_order_failed', e);
   }
 });
-

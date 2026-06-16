@@ -48,6 +48,13 @@ export interface EmbeddedCheckoutSessionInput {
    * means "no platform fee" and keeps manual/web orders unchanged.
    */
   application_fee_cents?: number;
+  /**
+   * Order-level food discount. Stripe receives full-price food rows and
+   * a one-time amount-off coupon, so tax/tips stay explicit line items
+   * and the final charge matches orders.total_cents.
+   */
+  discount_cents?: number;
+  discount_coupon_id?: string;
   return_url: string;
 }
 
@@ -73,6 +80,7 @@ export interface StripeEmbeddedCheckoutSessionRequest {
   mode: 'payment';
   ui_mode: 'embedded_page';
   line_items: StripeLineItem[];
+  discounts?: Array<{ coupon: string }>;
   return_url: string;
   metadata: Record<string, string>;
   payment_intent_data: {

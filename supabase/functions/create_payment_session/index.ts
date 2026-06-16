@@ -44,7 +44,7 @@ import {
   serverError,
 } from '../_shared/http.ts';
 import { reconcileOrderPayment } from '../_shared/payment-reconcile.ts';
-import { createEmbeddedCheckoutSession } from '../_shared/stripe.ts';
+import { createAmountOffCoupon, createEmbeddedCheckoutSession } from '../_shared/stripe.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 
 /**
@@ -115,7 +115,7 @@ Deno.serve(async (req) => {
     const { data: order, error: orderErr } = await client
       .from('orders')
       .select(
-        'id, restaurant_id, customer_phone, fulfillment, status, subtotal_cents, tax_cents, delivery_fee_cents, payment_short_code, stripe_checkout_session_id',
+        'id, restaurant_id, customer_phone, fulfillment, status, subtotal_cents, discount_cents, tax_cents, delivery_fee_cents, payment_short_code, stripe_checkout_session_id',
       )
       .eq('id', order_id)
       .maybeSingle();
@@ -172,7 +172,8 @@ Deno.serve(async (req) => {
       order.tax_cents +
       order.delivery_fee_cents +
       tip_cents +
-      carrier_tip_cents;
+      carrier_tip_cents -
+      (order.discount_cents ?? 0);
 
     // Patch the order row before creating the Stripe session so the
     // session line items + DB total stay consistent. If Stripe's call
@@ -241,6 +242,20 @@ Deno.serve(async (req) => {
 
     // Stripe substitutes {CHECKOUT_SESSION_ID} server-side at redirect
     // time so we don't need to pass session_id through the URL ourselves.
+    const coupon =
+      (order.discount_cents ?? 0) > 0
+        ? await createAmountOffCoupon({
+            orderId: order_id,
+            restaurantId: order.restaurant_id,
+            amountCents: order.discount_cents ?? 0,
+          })
+        : null;
+    if (coupon && coupon.amountOff !== order.discount_cents) {
+      throw new Error(
+        `Stripe coupon amount ${coupon.amountOff} did not match order discount ${order.discount_cents}`,
+      );
+    }
+
     const checkout = await createEmbeddedCheckoutSession({
       restaurant_id: order.restaurant_id,
       restaurant_name: restaurant?.display_name ?? restaurant?.name ?? 'your order',
@@ -251,8 +266,20 @@ Deno.serve(async (req) => {
       delivery_fee_cents: order.delivery_fee_cents,
       tip_cents,
       carrier_tip_cents: carrier_tip_cents > 0 ? carrier_tip_cents : undefined,
+      discount_cents: (order.discount_cents ?? 0) > 0 ? order.discount_cents : undefined,
+      discount_coupon_id: coupon?.couponId,
       return_url: `${publicBaseUrl}/orders/${order_id}/paid?session_id={CHECKOUT_SESSION_ID}`,
     });
+    if (checkout.request_total_cents !== totalCents) {
+      throw new Error(
+        `Stripe checkout request total ${checkout.request_total_cents} did not match order total ${totalCents}`,
+      );
+    }
+    if (checkout.mode === 'live' && typeof checkout.session.amount_total === 'number' && checkout.session.amount_total !== totalCents) {
+      throw new Error(
+        `Stripe checkout session amount_total ${checkout.session.amount_total} did not match order total ${totalCents}`,
+      );
+    }
 
     // Persist session id + url so stripe_webhook can correlate the
     // checkout.session.completed event back to the order. Still guarded

@@ -6,6 +6,8 @@
 
 export type Fulfillment = 'pickup' | 'dine_in' | 'delivery';
 
+export type DiscountType = 'none' | 'senior' | 'veterans' | 'custom';
+
 export type ToneName = 'warm_casual' | 'polished' | 'fast_efficient';
 
 export interface MenuModifierOption {
@@ -112,6 +114,9 @@ export interface CartItem {
 
 export interface Cart {
   items: CartItem[];
+  discount_type?: DiscountType;
+  discount_bps?: number;
+  discount_note?: string | null;
 }
 
 export interface DeliveryAddress {

@@ -16,6 +16,7 @@
 
 import {
   buildEmbeddedCheckoutSessionRequest,
+  checkoutInputTotalCents,
   stripeFormBody,
   type CheckoutSessionResponse,
   type EmbeddedCheckoutSessionInput,
@@ -27,11 +28,78 @@ const STRIPE_API_BASE = 'https://api.stripe.com/v1';
 export interface CreateCheckoutOutcome {
   session: CheckoutSessionResponse;
   mode: 'live' | 'mock';
+  request_total_cents: number;
 }
 
 export interface StripeConnectOptions {
   /** Connected restaurant account for Stripe Connect direct charges. */
   connectedAccountId?: string;
+}
+
+export interface CreateAmountOffCouponInput {
+  orderId: string;
+  restaurantId: string;
+  amountCents: number;
+}
+
+export interface CreateAmountOffCouponOutcome {
+  couponId: string;
+  amountOff: number;
+  mode: 'live' | 'mock';
+}
+
+export async function createAmountOffCoupon(
+  input: CreateAmountOffCouponInput,
+  options: StripeConnectOptions = {},
+): Promise<CreateAmountOffCouponOutcome> {
+  if (!Number.isInteger(input.amountCents) || input.amountCents <= 0) {
+    throw new Error('Stripe coupon amountCents must be a positive integer');
+  }
+
+  const secret = optionalEnv('STRIPE_SECRET_KEY');
+  const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+
+  if (!secret) {
+    if (mockMode === 'never') {
+      throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    return {
+      mode: 'mock',
+      couponId: `coupon_mock_${input.orderId}`,
+      amountOff: input.amountCents,
+    };
+  }
+
+  const body = new URLSearchParams({
+    amount_off: String(input.amountCents),
+    currency: 'usd',
+    duration: 'once',
+    max_redemptions: '1',
+    name: `Order ${input.orderId} discount`,
+    'metadata[order_id]': input.orderId,
+    'metadata[restaurant_id]': input.restaurantId,
+  }).toString();
+
+  const headers = stripeHeaders(secret, options.connectedAccountId);
+  headers['Idempotency-Key'] = `discount_${input.orderId}`;
+
+  const res = await fetch(`${STRIPE_API_BASE}/coupons`, {
+    method: 'POST',
+    headers,
+    body,
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Stripe coupons create failed ${res.status}: ${text.slice(0, 500)}`);
+  }
+
+  const raw = (await res.json()) as Record<string, unknown>;
+  return {
+    mode: 'live',
+    couponId: String(raw['id'] ?? ''),
+    amountOff: typeof raw['amount_off'] === 'number' ? raw['amount_off'] : input.amountCents,
+  };
 }
 
 export interface TerminalConnectionToken {
@@ -457,6 +525,7 @@ export async function createEmbeddedCheckoutSession(
 ): Promise<CreateCheckoutOutcome> {
   const secret = optionalEnv('STRIPE_SECRET_KEY');
   const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
+  const requestTotalCents = checkoutInputTotalCents(input);
 
   if (!secret) {
     if (mockMode === 'never') {
@@ -470,8 +539,9 @@ export async function createEmbeddedCheckoutSession(
         client_secret: `cs_mock_${input.order_id}_secret_mock`,
         payment_intent: `pi_mock_${input.order_id}`,
         status: 'open',
-        amount_total: null,
+        amount_total: requestTotalCents,
       },
+      request_total_cents: requestTotalCents,
     };
   }
 
@@ -488,7 +558,7 @@ export async function createEmbeddedCheckoutSession(
   }
 
   const session = (await res.json()) as CheckoutSessionResponse;
-  return { mode: 'live', session };
+  return { mode: 'live', session, request_total_cents: requestTotalCents };
 }
 
 export interface RetrievedCheckoutSession {

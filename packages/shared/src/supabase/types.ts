@@ -1047,6 +1047,10 @@ export type Database = {
           delivery_postal_code: string | null
           delivery_state: string | null
           dine_in_arrive_at: string | null
+          discount_bps: number
+          discount_cents: number
+          discount_note: string | null
+          discount_type: Database["public"]["Enums"]["discount_type"]
           fulfillment: Database["public"]["Enums"]["fulfillment_type"]
           id: string
           location_id: string
@@ -1093,6 +1097,10 @@ export type Database = {
           delivery_postal_code?: string | null
           delivery_state?: string | null
           dine_in_arrive_at?: string | null
+          discount_bps?: number
+          discount_cents?: number
+          discount_note?: string | null
+          discount_type?: Database["public"]["Enums"]["discount_type"]
           fulfillment: Database["public"]["Enums"]["fulfillment_type"]
           id?: string
           location_id: string
@@ -1139,6 +1147,10 @@ export type Database = {
           delivery_postal_code?: string | null
           delivery_state?: string | null
           dine_in_arrive_at?: string | null
+          discount_bps?: number
+          discount_cents?: number
+          discount_note?: string | null
+          discount_type?: Database["public"]["Enums"]["discount_type"]
           fulfillment?: Database["public"]["Enums"]["fulfillment_type"]
           id?: string
           location_id?: string
@@ -1499,6 +1511,9 @@ export type Database = {
           voice_agent_greeting: string | null
           voice_agent_name: string | null
           voice_agent_tone: string
+          voice_discount_enabled: boolean
+          voice_discount_senior_bps: number | null
+          voice_discount_veterans_bps: number | null
           voice_id: string | null
           website_url: string | null
         }
@@ -1540,6 +1555,9 @@ export type Database = {
           voice_agent_greeting?: string | null
           voice_agent_name?: string | null
           voice_agent_tone?: string
+          voice_discount_enabled?: boolean
+          voice_discount_senior_bps?: number | null
+          voice_discount_veterans_bps?: number | null
           voice_id?: string | null
           website_url?: string | null
         }
@@ -1581,6 +1599,9 @@ export type Database = {
           voice_agent_greeting?: string | null
           voice_agent_name?: string | null
           voice_agent_tone?: string
+          voice_discount_enabled?: boolean
+          voice_discount_senior_bps?: number | null
+          voice_discount_veterans_bps?: number | null
           voice_id?: string | null
           website_url?: string | null
         }
@@ -1814,6 +1835,10 @@ export type Database = {
           p_customer_phone: string
           p_delivery_address: Json
           p_delivery_fee_cents: number
+          p_discount_bps?: number
+          p_discount_cents?: number
+          p_discount_note?: string
+          p_discount_type?: Database["public"]["Enums"]["discount_type"]
           p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
           p_items: Json
           p_location_id: string
@@ -1833,6 +1858,10 @@ export type Database = {
           p_customer_phone: string
           p_delivery_address: Json
           p_delivery_fee_cents: number
+          p_discount_bps?: number
+          p_discount_cents?: number
+          p_discount_note?: string
+          p_discount_type?: Database["public"]["Enums"]["discount_type"]
           p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
           p_items: Json
           p_location_id: string
@@ -1850,6 +1879,10 @@ export type Database = {
           p_customer_name: string
           p_delivery_address: Json
           p_delivery_fee_cents: number
+          p_discount_bps?: number
+          p_discount_cents?: number
+          p_discount_note?: string
+          p_discount_type?: Database["public"]["Enums"]["discount_type"]
           p_fulfillment: Database["public"]["Enums"]["fulfillment_type"]
           p_items: Json
           p_subtotal_cents: number
@@ -1965,6 +1998,7 @@ export type Database = {
     }
     Enums: {
       carrier_provider: "doordash" | "uber_direct" | "self_delivery"
+      discount_type: "none" | "senior" | "veterans" | "custom"
       fulfillment_type: "pickup" | "delivery" | "dine_in"
       kds_station: "kitchen" | "beverage"
       knowledge_index_status: "pending" | "indexing" | "ready" | "error"
@@ -2137,6 +2171,7 @@ export const Constants = {
   public: {
     Enums: {
       carrier_provider: ["doordash", "uber_direct", "self_delivery"],
+      discount_type: ["none", "senior", "veterans", "custom"],
       fulfillment_type: ["pickup", "delivery", "dine_in"],
       kds_station: ["kitchen", "beverage"],
       knowledge_index_status: ["pending", "indexing", "ready", "error"],

@@ -4,6 +4,41 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 16, 2026 — order-level discount server layer (#488)
+
+Implemented the server money layer for the discount epic, leaving the manual UI (#489) and voice tool (#490) for their own branches.
+
+What changed:
+
+- Added migration `0061_order_level_discounts.sql`:
+  - New `discount_type` enum (`none`, `senior`, `veterans`, `custom`).
+  - New persisted order fields: `orders.discount_type`, `discount_bps`, `discount_cents`, `discount_note`.
+  - New voice config fields on `restaurants`: `voice_discount_enabled`, `voice_discount_senior_bps`, `voice_discount_veterans_bps`.
+  - Explicitly dropped the old `finalize_voice_order`, `finalize_cash_order`, and `create_pending_card_order` signatures before recreating them with defaulted discount params to avoid PostgREST ambiguity.
+- Added shared integer discount math in `packages/shared/src/payment/discounts.ts`; callers derive `discount_cents` server-side from `subtotal_cents * discount_bps`, tax the post-discount food base, and ignore caller totals.
+- Updated `admin_create_manual_order` to accept discount type/bps/note, require a note for custom discounts, compute discount cents itself, and persist through the RPCs. Cash audit rows now use the discounted total.
+- Threaded cart-level discount fields through voice call state and `vapi_finalize_order`, but did not add the `apply_discount` tool yet (#490).
+- Updated `create_payment_session` so Stripe Checkout keeps full-price food line items and applies a one-time `amount_off` coupon for `orders.discount_cents`. Mock mode now reports the constructed checkout total; live mode asserts Stripe's `amount_total` when present.
+- Updated `pos_create_payment` to calculate the flat 1.5% Tap-to-Pay fee on post-discount food subtotal (`subtotal_cents - discount_cents`).
+- Public payment/receipt RPCs now expose discount fields for the upcoming display work.
+
+Watchouts:
+
+- This is an order-level discount, not menu-item special pricing. Item snapshots remain full-price/current menu lines; the discount lives on `orders`.
+- SMS copy remains total-only; no "discount applied" wording was added.
+- Stripe uses a coupon rather than line-item proration, so tips/tax/delivery stay itemized and the customer charge equals `orders.total_cents`.
+- The pricing doc now says DialTone fee base is post-discount food subtotal.
+
+Validation:
+
+- `pnpm db:reset` passed through migration `0061`.
+- Regenerated `packages/shared/src/supabase/types.ts`.
+- `pnpm vitest run packages/shared/test/payment/discounts.test.ts packages/shared/test/payment/stripe-checkout.test.ts packages/shared/test/voice/cart.test.ts` passed (52/52).
+- `pnpm test:integration packages/shared/test/db/payment.test.ts` passed (96/96, 1 skipped) after starting local Edge Functions.
+- `pnpm ci:fast` passed (813/813 unit tests).
+
+---
+
 ## June 16, 2026 — post-review cleanup for the #264/#265 knowledge PRs (#493)
 
 Code-review follow-ups on the two merged knowledge PRs (#491 query log, #492 threshold overrides).

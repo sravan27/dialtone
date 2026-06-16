@@ -144,6 +144,112 @@ describe('admin_create_manual_order — cash path', () => {
     expect(events![0].amount_cents).toBe(1101);
   });
 
+  it('applies a senior discount before tax and audits the discounted cash total', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{
+      status: string;
+      order_id: string;
+      totals: {
+        subtotal_cents: number;
+        discount_type: string;
+        discount_bps: number;
+        discount_cents: number;
+        discounted_subtotal_cents: number;
+        tax_cents: number;
+        total_cents: number;
+      };
+    }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550061',
+        customer_name: 'Senior Guest',
+        discount_type: 'senior',
+        discount_bps: 1000,
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    createdOrderIds.push(json.order_id);
+    expect(json.totals).toMatchObject({
+      subtotal_cents: 999,
+      discount_type: 'senior',
+      discount_bps: 1000,
+      discount_cents: 100,
+      discounted_subtotal_cents: 899,
+      tax_cents: 92,
+      total_cents: 991,
+    });
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('discount_type, discount_bps, discount_cents, discount_note, subtotal_cents, tax_cents, total_cents')
+      .eq('id', json.order_id)
+      .single();
+    expect(order).toMatchObject({
+      discount_type: 'senior',
+      discount_bps: 1000,
+      discount_cents: 100,
+      discount_note: null,
+      subtotal_cents: 999,
+      tax_cents: 92,
+      total_cents: 991,
+    });
+
+    const { data: events } = await serviceClient
+      .from('payment_events')
+      .select('kind, amount_cents')
+      .eq('order_id', json.order_id);
+    expect(events).toHaveLength(1);
+    expect(events![0]).toMatchObject({ kind: 'cash_at_counter', amount_cents: 991 });
+  });
+
+  it('rejects custom discounts without a comment before writing an order', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+
+    const { status, json } = await callFn<{ status: string; error: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155550062',
+        discount_type: 'custom',
+        discount_bps: 1500,
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+
+    expect(status).toBe(422);
+    expect(json.status).toBe('validation_error');
+    expect(json.error).toBe('invalid_discount');
+  });
+
   it('creates a walk-up cash order with no phone (#458)', async () => {
     const accessToken = await accessTokenFor('staff@suissushi.test');
 
@@ -538,7 +644,9 @@ describe('create_payment_session', () => {
   // Set up a real pending_payment order via the admin manual-card path.
   // create_payment_session is the next step a customer would take after
   // tapping the SMS link, so this mirrors the production sequence.
-  async function createPendingOrder(): Promise<string> {
+  async function createPendingOrder(
+    overrides: Record<string, unknown> = {},
+  ): Promise<string> {
     const accessToken = await accessTokenFor('staff@suissushi.test');
     const { json } = await callFn<{ status: string; order_id: string }>(
       'admin_create_manual_order',
@@ -558,6 +666,7 @@ describe('create_payment_session', () => {
             line_total_cents: 999,
           },
         ],
+        ...overrides,
       },
       `Bearer ${accessToken}`,
     );
@@ -595,6 +704,41 @@ describe('create_payment_session', () => {
     expect(order?.stripe_checkout_session_id).toBe(`cs_mock_${orderId}`);
     // Embedded mode: no hosted URL.
     expect(order?.stripe_payment_url).toBeNull();
+  });
+
+  it('creates a checkout session whose mock amount_total matches discounted order total', async () => {
+    const orderId = await createPendingOrder({
+      discount_type: 'veterans',
+      discount_bps: 1000,
+    });
+
+    const { status, json } = await callFn<{
+      status: string;
+      total_cents: number;
+      tip_cents: number;
+      stripe_mode: 'live' | 'mock';
+    }>('create_payment_session', { order_id: orderId, tip_cents: 200 });
+
+    expect(status).toBe(200);
+    expect(json.status).toBe('ok');
+    expect(json.tip_cents).toBe(200);
+    expect(json.total_cents).toBe(1191); // 999 - 100 + tax 92 + tip 200
+    expect(json.stripe_mode).toBe('mock');
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('discount_type, discount_bps, discount_cents, tax_cents, tip_cents, total_cents, stripe_checkout_session_id')
+      .eq('id', orderId)
+      .single();
+    expect(order).toMatchObject({
+      discount_type: 'veterans',
+      discount_bps: 1000,
+      discount_cents: 100,
+      tax_cents: 92,
+      tip_cents: 200,
+      total_cents: 1191,
+      stripe_checkout_session_id: `cs_mock_${orderId}`,
+    });
   });
 
   it('omits the tip column update when tip_cents is 0', async () => {
@@ -886,7 +1030,9 @@ describe('stripe_webhook', () => {
     }
   });
 
-  async function createPendingCardOrder(): Promise<string> {
+  async function createPendingCardOrder(
+    overrides: Record<string, unknown> = {},
+  ): Promise<string> {
     const accessToken = await accessTokenFor('staff@suissushi.test');
     const { json } = await callFn<{ status: string; order_id: string }>(
       'admin_create_manual_order',
@@ -905,6 +1051,7 @@ describe('stripe_webhook', () => {
             line_total_cents: 999,
           },
         ],
+        ...overrides,
       },
       `Bearer ${accessToken}`,
     );
@@ -966,6 +1113,65 @@ describe('stripe_webhook', () => {
       .select('id', { count: 'exact', head: true })
       .eq('stripe_event_id', eventId);
     expect(count).toBe(1);
+  });
+
+  it('preserves discounted totals through checkout.session.completed', async () => {
+    const orderId = await createPendingCardOrder({
+      discount_type: 'custom',
+      discount_bps: 1250,
+      discount_note: 'Neighbor comp',
+    });
+    const eventId = uniqueId('evt-completed-discount');
+    createdEventIds.push(eventId);
+
+    const { data: before } = await serviceClient
+      .from('orders')
+      .select('discount_type, discount_bps, discount_cents, discount_note, tax_cents, total_cents')
+      .eq('id', orderId)
+      .single();
+    expect(before).toMatchObject({
+      discount_type: 'custom',
+      discount_bps: 1250,
+      discount_cents: 125,
+      discount_note: 'Neighbor comp',
+      tax_cents: 90,
+      total_cents: 964,
+    });
+
+    const { status, json } = await callFn<{ status: string; handled: boolean }>(
+      'stripe_webhook',
+      {
+        id: eventId,
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: `cs_test_${orderId}`,
+            amount_total: 964,
+            payment_intent: `pi_test_${orderId}`,
+            metadata: { order_id: orderId, restaurant_id: SUIS_SUSHI_ID },
+          },
+        },
+        created: Math.floor(Date.now() / 1000),
+        livemode: false,
+      },
+    );
+
+    expect(status).toBe(200);
+    expect(json.handled).toBe(true);
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select('status, discount_type, discount_bps, discount_cents, discount_note, total_cents')
+      .eq('id', orderId)
+      .single();
+    expect(order).toMatchObject({
+      status: 'paid',
+      discount_type: 'custom',
+      discount_bps: 1250,
+      discount_cents: 125,
+      discount_note: 'Neighbor comp',
+      total_cents: 964,
+    });
   });
 
   it('marks order failed on payment_intent.payment_failed', async () => {
@@ -2420,6 +2626,51 @@ describe('get_paid_order_totals', () => {
     // from null on pre-Phase-3 records). Page-side gate on > 0 means
     // no "Driver tip" line renders here.
     expect(totals['carrier_tip_cents']).toBe(0);
+  });
+
+  it('returns discount fields for a paid discounted order', async () => {
+    const accessToken = await accessTokenFor('staff@suissushi.test');
+    const { json: created } = await callFn<{ status: string; order_id: string }>(
+      'admin_create_manual_order',
+      {
+        restaurant_id: SUIS_SUSHI_ID,
+        location_id: SUIS_SUSHI_LOCATION_ID,
+        payment_method: 'cash',
+        fulfillment: 'pickup',
+        customer_phone: '+14155557003',
+        discount_type: 'custom',
+        discount_bps: 500,
+        discount_note: 'Manager recovery',
+        items: [
+          {
+            menu_item_id: CALIFORNIA_ROLL_ID,
+            name: 'California Roll',
+            base_price_cents: 999,
+            quantity: 1,
+            line_total_cents: 999,
+          },
+        ],
+      },
+      `Bearer ${accessToken}`,
+    );
+    createdOrderIds.push(created.order_id);
+
+    const { data, error } = await anonClient.rpc('get_paid_order_totals', {
+      p_order_id: created.order_id,
+    });
+    expect(error).toBeNull();
+    const totals = data as Record<string, unknown>;
+    expect(totals).toMatchObject({
+      order_id: created.order_id,
+      subtotal_cents: 999,
+      discount_type: 'custom',
+      discount_bps: 500,
+      discount_cents: 50,
+      discount_note: 'Manager recovery',
+      discounted_subtotal_cents: 949,
+      tax_cents: 97,
+      total_cents: 1046,
+    });
   });
 
   // #358 — driver-tip case. Without this, the receipt page renders a

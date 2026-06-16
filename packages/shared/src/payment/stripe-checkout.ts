@@ -43,6 +43,15 @@ export function buildEmbeddedCheckoutSessionRequest(
       'buildEmbeddedCheckoutSessionRequest: application_fee_cents must be a non-negative integer when supplied',
     );
   }
+  const discountCents = input.discount_cents ?? 0;
+  if (!Number.isInteger(discountCents) || discountCents < 0) {
+    throw new Error(
+      'buildEmbeddedCheckoutSessionRequest: discount_cents must be a non-negative integer when supplied',
+    );
+  }
+  if (discountCents > 0 && !input.discount_coupon_id) {
+    throw new Error('buildEmbeddedCheckoutSessionRequest: discount_coupon_id is required when discount_cents > 0');
+  }
 
   const line_items = input.items.map((item) => ({
     price_data: {
@@ -127,7 +136,25 @@ export function buildEmbeddedCheckoutSessionRequest(
   if (applicationFeeCents > 0) {
     request.payment_intent_data.application_fee_amount = applicationFeeCents;
   }
+  if (discountCents > 0) {
+    request.discounts = [{ coupon: input.discount_coupon_id! }];
+  }
   return request;
+}
+
+export function checkoutInputTotalCents(input: EmbeddedCheckoutSessionInput): number {
+  const lineItemsTotal = input.items.reduce(
+    (sum, item) => sum + item.unit_amount_cents * item.quantity,
+    0,
+  );
+  return (
+    lineItemsTotal +
+    input.tax_cents +
+    input.delivery_fee_cents +
+    input.tip_cents +
+    (input.carrier_tip_cents ?? 0) -
+    (input.discount_cents ?? 0)
+  );
 }
 
 /**

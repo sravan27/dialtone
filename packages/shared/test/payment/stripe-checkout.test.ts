@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildEmbeddedCheckoutSessionRequest,
+  checkoutInputTotalCents,
   flattenForStripe,
   stripeFormBody,
 } from '../../src/payment/stripe-checkout';
@@ -183,6 +184,35 @@ describe('buildEmbeddedCheckoutSessionRequest', () => {
 
     const omittedFee = buildEmbeddedCheckoutSessionRequest(embeddedInput());
     expect(omittedFee.payment_intent_data.application_fee_amount).toBeUndefined();
+  });
+
+  it('adds a single coupon discount when discount_cents is positive', () => {
+    const req = buildEmbeddedCheckoutSessionRequest(
+      embeddedInput({ discount_cents: 250, discount_coupon_id: 'coupon_123' }),
+    );
+    expect(req.discounts).toEqual([{ coupon: 'coupon_123' }]);
+  });
+
+  it('requires a coupon id when discount_cents is positive', () => {
+    expect(() =>
+      buildEmbeddedCheckoutSessionRequest(embeddedInput({ discount_cents: 250 })),
+    ).toThrow(/discount_coupon_id/);
+  });
+
+  it('computes checkout totals as line items minus coupon amount_off', () => {
+    expect(
+      checkoutInputTotalCents(
+        embeddedInput({
+          items: [{ name: 'Roll', quantity: 2, unit_amount_cents: 999 }],
+          tax_cents: 155,
+          delivery_fee_cents: 399,
+          tip_cents: 200,
+          carrier_tip_cents: 150,
+          discount_cents: 250,
+          discount_coupon_id: 'coupon_123',
+        }),
+      ),
+    ).toBe(1998 + 155 + 399 + 200 + 150 - 250);
   });
 
   it('rejects negative or non-integer application_fee_cents', () => {
