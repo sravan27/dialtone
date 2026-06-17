@@ -4,6 +4,33 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 17, 2026 — entitlements foundation (#455 phase 1)
+
+Started the platform super-user / tier-entitlements epic with the low-risk foundation slice only. This does not add platform-admin cross-tenant RLS access.
+
+What changed:
+
+- Added migration `0063_entitlements_foundation.sql`:
+  - `restaurant_tier` enum (`pilot`, `starter`, `pro`, `enterprise`).
+  - `restaurants.tier` and `restaurants.trial_ends_at`.
+  - `restaurant_entitlement_overrides` for sparse per-restaurant exceptions, readable by tenant staff but writable only through future service-role platform-admin functions.
+  - `platform_admins` plus `is_platform_admin()`, with no tenant RLS bypass.
+  - Existing-restaurant backfill that preserves Pro-level surfaces when reservation rules, KB sources, delivery, or beverage console are already enabled.
+- Seed restaurants now set `tier='pro'` explicitly because seeds are inserted after migrations during `db reset`.
+- Added `packages/shared/src/entitlements.ts` as the tier matrix source of truth, with `isEntitled()` and `isFeatureActive()` helpers.
+- Regenerated Supabase types and updated schema notes / production onboarding runbook for the new tier foundation.
+
+Validation:
+
+- `pnpm vitest run packages/shared/test/entitlements.test.ts` passed (7/7).
+- `pnpm check` passed.
+- `pnpm ci:fast` passed (831/831 unit tests).
+- `pnpm db:reset` applied `0063` and seed, but the local Supabase CLI twice returned a post-seed restart 502; `pnpm supabase stop` + `pnpm supabase start` restored Auth. After restart:
+  - `pnpm test:integration packages/shared/test/db/entitlements.test.ts` passed (3/3).
+  - `pnpm test:integration packages/shared/test/db/rls.test.ts` passed (12/12).
+
+---
+
 ## June 17, 2026 — multi-restaurant switcher (#429)
 
 Started the Tier 1 super/demo-account path without RLS changes.

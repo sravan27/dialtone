@@ -133,7 +133,7 @@ INSERT INTO auth.identities (
 -- =====================================================================
 -- RESTAURANTS
 -- =====================================================================
-INSERT INTO restaurants (id, name, slug, timezone, phone_number, voice_agent_tone, is_active)
+INSERT INTO restaurants (id, name, slug, timezone, phone_number, tier, voice_agent_tone, is_active)
 VALUES
   (
     '11111111-1111-1111-1111-111111111111',
@@ -141,6 +141,7 @@ VALUES
     'suis-sushi',
     'America/Chicago',
     '+16296001047',
+    'pro',
     'warm_casual',
     true
   ),
@@ -150,6 +151,7 @@ VALUES
     'rival-ramen',
     'America/Chicago',
     '+15551110200',
+    'pro',
     'warm_casual',
     true
   );

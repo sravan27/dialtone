@@ -41,6 +41,8 @@ create type order_status as enum (
 
 create type staff_role as enum ('owner', 'manager', 'staff');
 
+create type restaurant_tier as enum ('pilot', 'starter', 'pro', 'enterprise');
+
 create type sms_direction as enum ('outbound', 'inbound');
 
 create type sms_purpose as enum (
@@ -94,6 +96,8 @@ create table restaurants (
   phone_number            text,                             -- Twilio number for voice agent
   stripe_account_id       text unique,                      -- Stripe Connect account
   stripe_onboarding_complete boolean not null default false,
+  tier                    restaurant_tier not null default 'pilot',
+  trial_ends_at           timestamptz,
   -- Voice agent config (rendered into the Vapi system prompt per call)
   voice_agent_tone        text not null default 'warm_casual'
     check (voice_agent_tone in ('warm_casual', 'polished', 'fast_efficient')),
@@ -106,6 +110,54 @@ create table restaurants (
 );
 create trigger restaurants_set_updated_at
   before update on restaurants
+  for each row execute function set_updated_at();
+
+
+-- ---------------------------------------------------------------------
+-- platform_admins — platform super-user identities
+-- ---------------------------------------------------------------------
+create table platform_admins (
+  user_id     uuid primary key references auth.users(id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  created_by  uuid references auth.users(id) on delete set null
+);
+
+create or replace function is_platform_admin()
+returns boolean
+language sql
+security definer
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1
+      from public.platform_admins pa
+     where pa.user_id = auth.uid()
+  );
+$$;
+
+revoke all on function is_platform_admin() from public, anon, authenticated;
+grant execute on function is_platform_admin() to authenticated, service_role;
+
+
+-- ---------------------------------------------------------------------
+-- restaurant_entitlement_overrides — sparse tier exceptions
+-- ---------------------------------------------------------------------
+create table restaurant_entitlement_overrides (
+  restaurant_id  uuid not null references restaurants(id) on delete cascade,
+  feature_key    text not null,
+  enabled        boolean not null,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  updated_by     uuid references auth.users(id) on delete set null,
+  primary key (restaurant_id, feature_key),
+  constraint restaurant_entitlement_feature_key_chk
+    check (feature_key = lower(feature_key) and feature_key ~ '^[a-z][a-z0-9_]*$')
+);
+create index restaurant_entitlement_overrides_restaurant_idx
+  on restaurant_entitlement_overrides(restaurant_id);
+create trigger restaurant_entitlement_overrides_set_updated_at
+  before update on restaurant_entitlement_overrides
   for each row execute function set_updated_at();
 
 
@@ -757,6 +809,8 @@ $$;
 -- RLS — enable on every table
 -- =====================================================================
 alter table restaurants          enable row level security;
+alter table platform_admins      enable row level security;
+alter table restaurant_entitlement_overrides enable row level security;
 alter table locations            enable row level security;
 alter table staff                enable row level security;
 alter table operating_hours      enable row level security;
@@ -802,6 +856,16 @@ create policy restaurants_update on restaurants
   );
 
 -- Generic tenant-scoped policy generator pattern, applied per table:
+
+-- platform_admins: no client table policies. Callers check only via
+-- is_platform_admin(); service_role manages membership.
+
+-- restaurant_entitlement_overrides: tenant staff can read current
+-- entitlement exceptions for their own restaurant, but writes are
+-- platform-owned and go through service-role functions.
+create policy restaurant_entitlement_overrides_select on restaurant_entitlement_overrides
+  for select to authenticated
+  using (restaurant_id in (select user_restaurant_ids()));
 
 -- locations
 create policy locations_all on locations

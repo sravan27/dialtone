@@ -2,7 +2,7 @@
 
 Companion document to `dialtone-schema.sql`. Explains the design decisions, how the pieces fit together, and what to watch out for when building against it.
 
-**Last updated:** April 17, 2026
+**Last updated:** June 17, 2026
 **Schema version:** v1
 
 ---
@@ -48,6 +48,17 @@ Two things to notice:
 - It's `STABLE` — Postgres caches the result within a statement, so a query with 100 RLS-protected rows doesn't run this 100 times.
 
 This is the single most important helper in the schema. Every policy depends on it.
+
+### Platform tiers and entitlements
+
+`restaurants.tier` is the platform-owned tier signal (`pilot` / `starter` / `pro` / `enterprise`). Feature access is resolved in two layers:
+
+1. **Entitlement:** tier default, optionally overridden by `restaurant_entitlement_overrides`.
+2. **Operational toggle:** the existing restaurant/location/rules flag controlled by the operator, such as `beverage_console_enabled`, `delivery_enabled`, `reservations_enabled`, or the effective knowledge-base readiness gate.
+
+Both must be true for a gated feature to run. The shared resolver in `packages/shared/src/entitlements.ts` is the application source of truth for the tier matrix; database overrides are intentionally sparse exceptions, not a duplicate matrix.
+
+`platform_admins` records platform super-user identities and backs `is_platform_admin()`, but it does **not** bypass tenant RLS in the foundation migration. Cross-tenant platform-admin access is a separate security-sensitive phase.
 
 ---
 

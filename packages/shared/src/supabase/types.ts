@@ -1282,6 +1282,24 @@ export type Database = {
         }
         Relationships: []
       }
+      platform_admins: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
       reservation_rules: {
         Row: {
           created_at: string
@@ -1443,6 +1461,41 @@ export type Database = {
           },
         ]
       }
+      restaurant_entitlement_overrides: {
+        Row: {
+          created_at: string
+          enabled: boolean
+          feature_key: string
+          restaurant_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          enabled: boolean
+          feature_key: string
+          restaurant_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          enabled?: boolean
+          feature_key?: string
+          restaurant_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "restaurant_entitlement_overrides_restaurant_id_fkey"
+            columns: ["restaurant_id"]
+            isOneToOne: false
+            referencedRelation: "restaurants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       restaurant_order_counters: {
         Row: {
           created_at: string
@@ -1505,7 +1558,9 @@ export type Database = {
           stripe_onboarding_complete: boolean
           tagline: string | null
           tap_to_pay_enabled: boolean
+          tier: Database["public"]["Enums"]["restaurant_tier"]
           timezone: string
+          trial_ends_at: string | null
           updated_at: string
           voice_agent_closed_greeting: string | null
           voice_agent_greeting: string | null
@@ -1549,7 +1604,9 @@ export type Database = {
           stripe_onboarding_complete?: boolean
           tagline?: string | null
           tap_to_pay_enabled?: boolean
+          tier?: Database["public"]["Enums"]["restaurant_tier"]
           timezone?: string
+          trial_ends_at?: string | null
           updated_at?: string
           voice_agent_closed_greeting?: string | null
           voice_agent_greeting?: string | null
@@ -1593,7 +1650,9 @@ export type Database = {
           stripe_onboarding_complete?: boolean
           tagline?: string | null
           tap_to_pay_enabled?: boolean
+          tier?: Database["public"]["Enums"]["restaurant_tier"]
           timezone?: string
+          trial_ends_at?: string | null
           updated_at?: string
           voice_agent_closed_greeting?: string | null
           voice_agent_greeting?: string | null
@@ -1940,6 +1999,7 @@ export type Database = {
           tagline: string
         }[]
       }
+      is_platform_admin: { Args: never; Returns: boolean }
       knowledge_lookup: {
         Args: {
           p_category?: string
@@ -2025,6 +2085,7 @@ export type Database = {
         | "completed"
         | "no_show"
         | "cancelled"
+      restaurant_tier: "pilot" | "starter" | "pro" | "enterprise"
       sms_direction: "outbound" | "inbound"
       sms_purpose:
         | "payment_link"
@@ -2205,6 +2266,7 @@ export const Constants = {
         "no_show",
         "cancelled",
       ],
+      restaurant_tier: ["pilot", "starter", "pro", "enterprise"],
       sms_direction: ["outbound", "inbound"],
       sms_purpose: [
         "payment_link",

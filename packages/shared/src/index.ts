@@ -6,3 +6,4 @@ export * as payment from './payment';
 export * as branding from './branding';
 export * as policy from './policy';
 export * as carrier from './carrier';
+export * as entitlements from './entitlements';

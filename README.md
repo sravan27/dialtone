@@ -73,7 +73,7 @@ See [AGENTS.md](AGENTS.md) for the full tooling + conventions reference (Supabas
 | `pnpm ci:full` | Fast lane + coverage gate (mirrors GitHub Actions fast + full lanes; CI additionally runs `test:integration` against Supabase) |
 | `pnpm lint` | ESLint across the workspace (zero-warning policy) |
 
-Tests live in `packages/*/test/` and `apps/*/test/` (~824 unit tests currently green). Unit coverage is enforced at 85% on all implemented modules. Integration tests (`packages/shared/test/db/`) exercise schema migrations, RLS, seed validation, the full voice-pipeline ordering scenario suite, the reservation lifecycle (booking + reminder cron + cancel), the carrier delivery pipeline (quote, accept, webhook, admin retry), the knowledge-base RAG retrieval path, order-level discounts (cash + card/Stripe + voice apply), and Stripe Connect / Tap-to-Pay flows against the live local Supabase stack. See [developer/testing-action-plan.md](developer/testing-action-plan.md) for the milestone-by-milestone testing strategy.
+Tests live in `packages/*/test/` and `apps/*/test/` (~831 unit tests currently green). Unit coverage is enforced at 85% on all implemented modules. Integration tests (`packages/shared/test/db/`) exercise schema migrations, RLS, seed validation, the full voice-pipeline ordering scenario suite, the reservation lifecycle (booking + reminder cron + cancel), the carrier delivery pipeline (quote, accept, webhook, admin retry), the knowledge-base RAG retrieval path, order-level discounts (cash + card/Stripe + voice apply), and Stripe Connect / Tap-to-Pay flows against the live local Supabase stack. See [developer/testing-action-plan.md](developer/testing-action-plan.md) for the milestone-by-milestone testing strategy.
 
 ## Deploy
 

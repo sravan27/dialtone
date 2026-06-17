@@ -14,9 +14,9 @@
 
 ## What is NOT a launch blocker
 
-Confirmed against the current schema (migration `0050`):
+Confirmed against the current schema (migration `0063`):
 
-- **No `plan_tier` / `transaction_fee_bps` columns** — the platform pricing schema (#303) isn't applied. Tap to Pay (#285) and the tiered/voice/terminal fees are **post-launch**. A voice + SMS-link launch does not need them.
+- **No `transaction_fee_bps` column / automated billing enforcement** — the entitlement foundation has `restaurants.tier`, but the Tap-to-Pay pricing schema (#303) still reads that tier later and does not exist here. A voice + SMS-link launch does not need fee automation.
 - **Stripe Connect application fees** are likewise deferred — the first launch can run charges on the configured account without `application_fee_amount`.
 
 Launch scope = **voice ordering + SMS payment link + admin + kitchen + reservations.**
@@ -45,7 +45,7 @@ Only a platform admin can do this — there's no "create restaurant" UI yet, and
 
 ```sql
 select version from supabase_migrations.schema_migrations order by version desc limit 1;
--- expect 0050 (or later). If behind, run migrate.yml for production FIRST.
+-- expect 0063 (or later). If behind, run migrate.yml for production FIRST.
 ```
 
 ### 1b. Create the restaurant + primary location + hours
@@ -58,6 +58,7 @@ begin;
 with new_restaurant as (
   insert into restaurants (
     name, slug, timezone, phone_number,
+    tier, trial_ends_at,
     display_name, primary_color, secondary_color, font, tagline, website_url,
     voice_agent_tone, voice_agent_name, voice_agent_greeting, voice_id,
     sms_from_number, stripe_account_id, stripe_onboarding_complete,
@@ -67,6 +68,7 @@ with new_restaurant as (
     'als-place',                   -- slug: → als-place.pay.dialtone.menu (citext, unique)
     'America/Chicago',             -- timezone: IANA
     '+1XXXXXXXXXX',                -- phone_number: MUST equal the Vapi inbound number (E.164)
+    'pro', null,                   -- tier/trial: live launch preserves all Pro-entitled surfaces
     'Al''s Place',                 -- display_name: customer-facing
     '#XXXXXX', '#XXXXXX',          -- primary/secondary color (nullable; null = defaults)
     'Inter', 'Tagline here',       -- font, tagline (nullable)
