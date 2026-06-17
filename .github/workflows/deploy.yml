@@ -44,6 +44,7 @@ on:
         options:
           - all
           - admin
+          - superadmin
           - kitchen
           - beverage
           - functions
@@ -247,6 +248,51 @@ jobs:
 
       - name: Deploy kitchen to Cloudflare Workers
         working-directory: apps/kitchen
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm wrangler deploy --config wrangler.toml --env ${{ needs.guard.outputs.env }}
+
+  # -------------------------------------------------------------------------
+  # Deploy superadmin (superadmin.dialtone.menu | superadmin-staging...)
+  # -------------------------------------------------------------------------
+  deploy-superadmin:
+    name: Deploy superadmin (${{ needs.guard.outputs.env }})
+    runs-on: ubuntu-latest
+    needs: guard
+    if: >
+      github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.target == 'all' || github.event.inputs.target == 'superadmin') ||
+      github.event_name == 'workflow_run'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.3
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build superadmin (env-specific Supabase credentials)
+        working-directory: apps/superadmin
+        env:
+          VITE_SUPABASE_URL: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_URL || secrets.STAGING_VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ needs.guard.outputs.env == 'production' && secrets.PROD_VITE_SUPABASE_ANON_KEY || secrets.STAGING_VITE_SUPABASE_ANON_KEY }}
+          VITE_DIALTONE_ENV: ${{ needs.guard.outputs.env }}
+        run: pnpm build
+
+      - name: Deploy superadmin to Cloudflare Workers
+        working-directory: apps/superadmin
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

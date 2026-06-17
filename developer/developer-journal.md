@@ -4,6 +4,32 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 17, 2026 — superadmin entitlements backend + UI (#455 phases 2-3)
+
+Continued the platform super-user / tier-entitlements epic after the foundation migration.
+
+What changed:
+
+- Added a local seed platform admin (`platform@dialtone.test`) with no `staff` row, matching the #455 identity model.
+- Added browser-callable platform Edge Functions:
+  - `platform_list_restaurants` — platform-admin-gated restaurant/tier/override read across tenants.
+  - `platform_set_tier` — updates `restaurants.tier` and `trial_ends_at`.
+  - `platform_set_override` — upserts or resets sparse `restaurant_entitlement_overrides`.
+- Added `apps/superadmin`, a separate Vite/React app for `superadmin.dialtone.menu` with restaurant list, tier/trial controls, entitlement matrix, and per-feature override controls.
+- Added Cloudflare Worker config + deploy workflow target for `superadmin` / `superadmin-staging`.
+- Kept #430's global tenant-table RLS escape hatch out of scope; cross-tenant platform actions go through service-role Edge Functions after `platform_admins` membership checks.
+
+Validation:
+
+- `pnpm --filter @dialtone/superadmin build` passed.
+- `pnpm test:integration packages/shared/test/db/entitlements.test.ts` passed (4/4).
+- `pnpm ci:fast` passed (831/831 unit tests).
+- `pnpm test:integration` passed (347/347 active integration tests; 12 skipped).
+
+Ops note: staging/prod need a `platform_admins` row for the real platform account and Cloudflare custom domains/routes bound for `superadmin-staging.dialtone.menu` / `superadmin.dialtone.menu`.
+
+---
+
 ## June 17, 2026 — entitlements foundation (#455 phase 1)
 
 Started the platform super-user / tier-entitlements epic with the low-risk foundation slice only. This does not add platform-admin cross-tenant RLS access.

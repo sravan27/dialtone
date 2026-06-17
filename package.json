@@ -20,6 +20,7 @@
   "scripts": {
     "dev:admin": "pnpm --filter @dialtone/admin dev",
     "dev:kitchen": "pnpm --filter @dialtone/kitchen dev",
+    "dev:superadmin": "pnpm --filter @dialtone/superadmin dev",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -33,8 +34,9 @@
     "fn:deploy": "supabase functions deploy",
     "deploy:admin": "pnpm --filter @dialtone/admin build && wrangler deploy --config apps/admin/wrangler.toml --env production",
     "deploy:kitchen": "pnpm --filter @dialtone/kitchen build && wrangler deploy --config apps/kitchen/wrangler.toml --env production",
+    "deploy:superadmin": "pnpm --filter @dialtone/superadmin build && wrangler deploy --config apps/superadmin/wrangler.toml --env production",
     "deploy:fns": "supabase functions deploy",
-    "deploy:all": "pnpm deploy:admin && pnpm deploy:kitchen && pnpm deploy:fns",
+    "deploy:all": "pnpm deploy:admin && pnpm deploy:kitchen && pnpm deploy:superadmin && pnpm deploy:fns",
     "release:prod": "bash scripts/release-to-prod.sh",
     "check-keys": "node scripts/check-keys.mjs",
     "check-keys:live": "node scripts/check-keys.mjs --live"

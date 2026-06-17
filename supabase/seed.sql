@@ -87,6 +87,19 @@ INSERT INTO auth.users (
     '{}'::jsonb,
     false, '', '', '', '',
     now(), now()
+  ),
+  -- Platform admin: no staff row; access goes through platform_admins only.
+  (
+    'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
+    '00000000-0000-0000-0000-000000000000',
+    'authenticated', 'authenticated',
+    'platform@dialtone.test',
+    extensions.crypt('DevPassword1!', extensions.gen_salt('bf')),
+    now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    '{}'::jsonb,
+    false, '', '', '', '',
+    now(), now()
   );
 
 -- Auth identities required for email sign-in
@@ -126,6 +139,13 @@ INSERT INTO auth.identities (
     'dddddddd-dddd-dddd-dddd-dddddddddddd',
     'owner@rivalramen.test',
     '{"sub":"dddddddd-dddd-dddd-dddd-dddddddddddd","email":"owner@rivalramen.test"}'::jsonb,
+    'email', now(), now(), now()
+  ),
+  (
+    gen_random_uuid(),
+    'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
+    'platform@dialtone.test',
+    '{"sub":"eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee","email":"platform@dialtone.test"}'::jsonb,
     'email', now(), now(), now()
   );
 
@@ -215,6 +235,9 @@ INSERT INTO staff (user_id, restaurant_id, role, is_active) VALUES
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', '11111111-1111-1111-1111-111111111111', 'manager', true),
   ('cccccccc-cccc-cccc-cccc-cccccccccccc', '11111111-1111-1111-1111-111111111111', 'staff',   true),
   ('dddddddd-dddd-dddd-dddd-dddddddddddd', '22222222-2222-2222-2222-222222222222', 'owner',   true);
+
+INSERT INTO platform_admins (user_id, created_by) VALUES
+  ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', null);
 
 
 -- =====================================================================

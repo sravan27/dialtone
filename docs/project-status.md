@@ -1,7 +1,7 @@
 # DialTone - Project Status
 
 **Project Start:** April 17, 2026
-**Last Update:** June 4, 2026
+**Last Update:** June 17, 2026
 **Current Status:** **M11 complete (7/7 acceptance items).** Failure-mode rehearsals (#255) executed and tracker closed (May 31, 2026). Follow-up bugs split to #387, #388, #389, #390, #391; FR-3 repeatability hardening tracked separately in #392 (`DIALTONE_FAULT_INJECT` gate). **Off-roadmap Phase 3 DoorDash Drive carrier delivery shipped end-to-end** between M10 and now — voice + admin paths, customer SMS, admin cancellation with $5-fee warning, admin retry for stuck post-charge dispatches, full integration test coverage. Migrations through `0038_table_autoassign_duration`.
 **Milestones Complete:** 11 of 13 (M12 next)
 **Test Suite:** 605 unit tests + 244 integration tests green (`pnpm ci:fast` passes; `pnpm ci:full` full-lane passes against live Supabase + functions stack)
@@ -37,6 +37,8 @@ Operational/governance reset context is tracked in [docs/project-status2.md](pro
 **M12 Staff + polish + settings — next up.** M11 is closed: Vapi live-call testing, real-Stripe + real-Telnyx smoke, reservation reminder cron live-fire, load + concurrency (#257), security verification (#258), cross-browser/device QA (#256), and failure-mode rehearsals (#255, closed May 31). The M11 bug-list now feeds M12 (#387, #388, #389, #390, #391), with FR-3 fault-injection repeatability tracked separately in #392. M12 is now issue-complete — sequencing + PR grouping is in [developer/m12-action-plan.md](../developer/m12-action-plan.md); the three former coverage gaps were filed as #408 (order drill-down), #409 (loading/empty/error states), and #410 (tax + delivery settings). Note `sms_status_updates` already shipped (#262), so it is not part of the remaining M12 build.
 
 ## Recently Completed
+
+- **Platform entitlements foundation + superadmin surface** (#455, June 17, 2026). Migration `0063_entitlements_foundation` adds `restaurants.tier`, `trial_ends_at`, `restaurant_entitlement_overrides`, `platform_admins`, and `is_platform_admin()` without adding a global tenant-table RLS escape hatch. Shared `packages/shared/src/entitlements.ts` owns the tier-to-feature matrix. Follow-up slice added platform-admin-gated Edge Functions (`platform_list_restaurants`, `platform_set_tier`, `platform_set_override`) and the separate `apps/superadmin` Worker app for restaurant tier/trial management and sparse entitlement overrides. Local seed includes `platform@dialtone.test` with no `staff` row to exercise the platform-only identity model.
 
 - **M11 failure-mode rehearsals closed** (#255, closed May 31, 2026). Executed FR-1 (Telnyx outage), FR-2 (Stripe outage), FR-4 (Realtime disconnect), and FR-5 (OpenAI reindex failure) on staging with rehearsal logs in `developer/m11-failure-mode-rehearsals.md`. Follow-up bugs split to #387, #388, #389, #390, #391. FR-3 (Edge Function 5xx mid-call) remained a controlled fault-injection gap and is tracked as M12 hardening in #392.
 
