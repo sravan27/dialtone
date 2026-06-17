@@ -38,7 +38,9 @@ export function SignInPage() {
       .select('role')
       .eq('user_id', data.user.id)
       .eq('is_active', true)
-      .single();
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
 
     const role = (staffRow?.role ?? 'staff') as StaffRole;
     navigate(canManageMenu(role) ? '/menu' : '/orders', { replace: true });

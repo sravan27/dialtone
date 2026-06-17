@@ -4,6 +4,30 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 17, 2026 — multi-restaurant switcher (#429)
+
+Started the Tier 1 super/demo-account path without RLS changes.
+
+What changed:
+
+- Admin auth now loads every active `staff` membership for the signed-in user, selects an active restaurant from per-user `localStorage`, and exposes `restaurantMemberships` plus `setActiveRestaurant()` while preserving the existing `restaurant` / `location` / `staffRole` context API.
+- Admin chrome shows a restaurant switcher only for multi-restaurant users; single-restaurant users keep the existing UX.
+- Kitchen auth now loads all active restaurant memberships, persists the selected restaurant per user, and shows the same conditional switcher in the board header.
+- Kitchen clears board state on restaurant switch, then the existing restaurant-scoped fetch and realtime subscription reattach to the new `restaurant_id`.
+- Admin sign-in no longer uses `.single()` for the role redirect, so multi-restaurant users do not fail login-time role resolution.
+
+Validation:
+
+- `pnpm --filter @dialtone/admin typecheck` passed.
+- `pnpm --filter @dialtone/kitchen typecheck` passed.
+- `pnpm --filter @dialtone/admin build` passed.
+- `pnpm --filter @dialtone/kitchen build` passed.
+- `pnpm lint` passed.
+- `pnpm test` passed (824/824).
+- `pnpm test:integration packages/shared/test/db/rls.test.ts` passed (12/12).
+
+---
+
 ## June 17, 2026 — discount KB prompt guard (#490 follow-up)
 
 Tightened the phone-agent discount prompt rule so senior/veterans discount availability questions are handled by the phone-discount setting before the knowledge base.

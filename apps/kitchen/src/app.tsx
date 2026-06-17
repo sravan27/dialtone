@@ -86,6 +86,7 @@ import {
 
 const ALERT_SOUND_KEY = 'dialtone.kitchen.alertSound';
 const ALERT_VOLUME_KEY = 'dialtone.kitchen.alertVolume';
+const ACTIVE_RESTAURANT_STORAGE_PREFIX = 'dialtone.kitchen.activeRestaurantId';
 
 function readStoredAlertSound(): AlertSoundId {
   if (typeof window === 'undefined') return coerceAlertSound(null);
@@ -150,10 +151,40 @@ type OrderItemModifier = Pick<
 type OrderItem = OrderItemRow & { order_item_modifiers: OrderItemModifier[] };
 type StaffRole = Database['public']['Enums']['staff_role'];
 
+type KitchenRestaurantAccess = {
+  id: string;
+  role: StaffRole;
+  branding: RestaurantBranding;
+  beverageConsoleEnabled: boolean;
+  demoCutoff: string | null;
+};
+
 type KitchenUser = {
   email: string | null;
   id: string;
 };
+
+function storageKeyForUser(userId: string): string {
+  return `${ACTIVE_RESTAURANT_STORAGE_PREFIX}.${userId}`;
+}
+
+function readStoredRestaurantId(userId: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(storageKeyForUser(userId));
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredRestaurantId(userId: string, restaurantId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(storageKeyForUser(userId), restaurantId);
+  } catch {
+    // localStorage can be disabled; keep the in-session selection.
+  }
+}
 
 const COLUMNS: Array<{
   accentDot: string;
@@ -188,6 +219,7 @@ const COLUMNS: Array<{
 export function App() {
   const [accessError, setAccessError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [restaurantAccess, setRestaurantAccess] = useState<KitchenRestaurantAccess[]>([]);
   const [restaurantId, setRestaurantId] = useState<string | null>(null);
   const [restaurantBranding, setRestaurantBranding] = useState<RestaurantBranding | null>(null);
   const [beverageConsoleEnabled, setBeverageConsoleEnabled] = useState(false);
@@ -198,6 +230,7 @@ export function App() {
 
   const clearAuthState = useCallback(() => {
     setAccessError(null);
+    setRestaurantAccess([]);
     setRestaurantId(null);
     setRestaurantBranding(null);
     setBeverageConsoleEnabled(false);
@@ -207,17 +240,32 @@ export function App() {
     Sentry.setTag('restaurant_id', undefined);
   }, []);
 
+  const activateRestaurantAccess = useCallback((
+    access: KitchenRestaurantAccess,
+    userId?: string,
+  ) => {
+    setStaffRole(access.role);
+    setRestaurantId(access.id);
+    setRestaurantBranding(access.branding);
+    setBeverageConsoleEnabled(access.beverageConsoleEnabled);
+    setDemoCutoff(access.demoCutoff);
+    setAccessError(null);
+    Sentry.setTag('restaurant_id', access.id);
+    if (userId) writeStoredRestaurantId(userId, access.id);
+  }, []);
+
   const loadStaffAccess = useCallback(async (userId: string) => {
-    const { data: staffRow, error: staffError } = await supabase
+    const { data: staffRows, error: staffError } = await supabase
       .from('staff')
       .select('restaurant_id, role')
       .eq('user_id', userId)
       .eq('is_active', true)
-      .maybeSingle();
+      .order('created_at', { ascending: true });
 
     if (staffError) {
       console.error('Failed to load kitchen staff access', staffError);
       setAccessError(`Could not load ${STATION_LABEL_LOWER} access. Refresh and try again.`);
+      setRestaurantAccess([]);
       setRestaurantId(null);
       setRestaurantBranding(null);
       setBeverageConsoleEnabled(false);
@@ -226,8 +274,9 @@ export function App() {
       return;
     }
 
-    if (!staffRow) {
+    if (!staffRows || staffRows.length === 0) {
       setAccessError(`This account does not have active ${STATION_LABEL_LOWER} access.`);
+      setRestaurantAccess([]);
       setRestaurantId(null);
       setRestaurantBranding(null);
       setBeverageConsoleEnabled(false);
@@ -236,31 +285,63 @@ export function App() {
       return;
     }
 
-    setStaffRole(staffRow.role);
-    setRestaurantId(staffRow.restaurant_id);
-    setAccessError(null);
-    // Tag Sentry events with the tenant (opaque UUID, PII-safe) for triage.
-    Sentry.setTag('restaurant_id', staffRow.restaurant_id);
+    const restaurantIds = staffRows.map((row) => row.restaurant_id);
 
-    const { data: restaurantRow, error: restaurantError } = await supabase
+    const { data: restaurantRows, error: restaurantError } = await supabase
       .from('restaurants')
       .select(
-        'name, display_name, logo_url, primary_color, secondary_color, font, tagline, demo_orders_hidden_before, beverage_console_enabled',
+        'id, name, display_name, logo_url, primary_color, secondary_color, font, tagline, demo_orders_hidden_before, beverage_console_enabled',
       )
-      .eq('id', staffRow.restaurant_id)
-      .maybeSingle();
+      .in('id', restaurantIds);
 
     if (restaurantError) {
       console.error('Failed to load kitchen restaurant', restaurantError);
+      setRestaurantAccess([]);
+      setRestaurantId(null);
       setRestaurantBranding(FALLBACK_BRANDING);
       setBeverageConsoleEnabled(false);
       return;
     }
 
-    setRestaurantBranding(restaurantRow ?? FALLBACK_BRANDING);
-    setBeverageConsoleEnabled(restaurantRow?.beverage_console_enabled ?? false);
-    setDemoCutoff(restaurantRow?.demo_orders_hidden_before ?? null);
-  }, []);
+    const restaurantsById = new Map((restaurantRows ?? []).map((row) => [row.id, row]));
+    const accessRows: KitchenRestaurantAccess[] = staffRows
+      .map((staffRow) => {
+        const restaurantRow = restaurantsById.get(staffRow.restaurant_id);
+        if (!restaurantRow) return null;
+        return {
+          id: restaurantRow.id,
+          role: staffRow.role,
+          branding: {
+            name: restaurantRow.name,
+            display_name: restaurantRow.display_name,
+            logo_url: restaurantRow.logo_url,
+            primary_color: restaurantRow.primary_color,
+            secondary_color: restaurantRow.secondary_color,
+            font: restaurantRow.font,
+            tagline: restaurantRow.tagline,
+          },
+          beverageConsoleEnabled: restaurantRow.beverage_console_enabled ?? false,
+          demoCutoff: restaurantRow.demo_orders_hidden_before ?? null,
+        };
+      })
+      .filter((access): access is KitchenRestaurantAccess => access !== null);
+
+    if (accessRows.length === 0) {
+      setAccessError(`This account does not have active ${STATION_LABEL_LOWER} access.`);
+      setRestaurantAccess([]);
+      setRestaurantId(null);
+      setRestaurantBranding(null);
+      setBeverageConsoleEnabled(false);
+      setStaffRole(null);
+      Sentry.setTag('restaurant_id', undefined);
+      return;
+    }
+
+    setRestaurantAccess(accessRows);
+    const storedRestaurantId = readStoredRestaurantId(userId);
+    const selected = accessRows.find((access) => access.id === storedRestaurantId) ?? accessRows[0];
+    activateRestaurantAccess(selected, userId);
+  }, [activateRestaurantAccess]);
 
   useEffect(() => {
     // Bootstrap from getSession() so a restored session that fails to
@@ -297,6 +378,12 @@ export function App() {
     await supabase.auth.signOut();
   }, []);
 
+  const switchRestaurant = useCallback((nextRestaurantId: string) => {
+    const access = restaurantAccess.find((candidate) => candidate.id === nextRestaurantId);
+    if (!access) return;
+    activateRestaurantAccess(access, user?.id);
+  }, [activateRestaurantAccess, restaurantAccess, user?.id]);
+
   if (authLoading) {
     return <FullScreenMessage title={`Loading ${STATION_LABEL_LOWER}`} tone="neutral"><Spinner /></FullScreenMessage>;
   }
@@ -328,6 +415,8 @@ export function App() {
       branding={restaurantBranding ?? FALLBACK_BRANDING}
       beverageConsoleEnabled={beverageConsoleEnabled}
       demoCutoff={demoCutoff}
+      restaurantAccess={restaurantAccess}
+      onSwitchRestaurant={switchRestaurant}
       onSignOut={signOut}
     />
   );
@@ -335,13 +424,17 @@ export function App() {
 
 function KitchenBoard({
   onSignOut,
+  onSwitchRestaurant,
   restaurantId,
+  restaurantAccess,
   branding,
   beverageConsoleEnabled,
   demoCutoff,
 }: {
   onSignOut: () => Promise<void>;
+  onSwitchRestaurant: (restaurantId: string) => void;
   restaurantId: string;
+  restaurantAccess: KitchenRestaurantAccess[];
   branding: RestaurantBranding;
   beverageConsoleEnabled: boolean;
   demoCutoff: string | null;
@@ -413,6 +506,7 @@ function KitchenBoard({
   const fontHref = googleFontHref(branding.font);
   const displayName = branding.display_name || branding.name;
   const logoUrl = safeLogoUrl(branding.logo_url);
+  const showRestaurantSwitcher = restaurantAccess.length > 1;
 
   // Inject Google Font link tag into <head> when the restaurant's font is set.
   // Cleanup on unmount or when the href changes (e.g. restaurant switch).
@@ -530,6 +624,16 @@ function KitchenBoard({
     await fetchItemsForOrders(nextOrders.map((order) => order.id));
     setLoading(false);
   }, [fetchItemsForOrders, restaurantId, demoCutoff]);
+
+  useEffect(() => {
+    setBoardError(null);
+    setSmsFailures([]);
+    setResendingIds([]);
+    setItemsByOrder({});
+    setMutatingIds([]);
+    setOrders([]);
+    setUnseenPaidOrderIds([]);
+  }, [restaurantId]);
 
   useEffect(() => {
     void loadBoard();
@@ -969,6 +1073,23 @@ function KitchenBoard({
             >
               {displayName}
             </span>
+            {showRestaurantSwitcher && (
+              <>
+                <label htmlFor="kitchen-restaurant-switcher" className="sr-only">Restaurant</label>
+                <select
+                  id="kitchen-restaurant-switcher"
+                  value={restaurantId}
+                  onChange={(event) => onSwitchRestaurant(event.target.value)}
+                  className="min-h-9 rounded border border-line bg-rail px-2 text-sm font-medium text-fg transition hover:border-[var(--brand-primary-tint-30)] hover:text-[var(--brand-primary)]"
+                >
+                  {restaurantAccess.map((access) => (
+                    <option key={access.id} value={access.id}>
+                      {access.branding.display_name || access.branding.name}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
@@ -1752,4 +1873,3 @@ function getActionLabel(column: KitchenColumnKey) {
   // station-neutral "Complete" reads correctly on both kitchen and bar.
   return '✓ Complete';
 }
-

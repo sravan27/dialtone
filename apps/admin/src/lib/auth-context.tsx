@@ -15,17 +15,51 @@ import type { StaffRole } from './role';
 type Restaurant = Database['public']['Tables']['restaurants']['Row'];
 type Location = Database['public']['Tables']['locations']['Row'];
 
+interface RestaurantMembership {
+  restaurant: Restaurant;
+  location: Location | null;
+  staffRole: StaffRole;
+}
+
+const ACTIVE_RESTAURANT_STORAGE_PREFIX = 'dialtone.admin.activeRestaurantId';
+
+function storageKeyForUser(userId: string): string {
+  return `${ACTIVE_RESTAURANT_STORAGE_PREFIX}.${userId}`;
+}
+
+function readStoredRestaurantId(userId: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(storageKeyForUser(userId));
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredRestaurantId(userId: string, restaurantId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(storageKeyForUser(userId), restaurantId);
+  } catch {
+    // localStorage can be disabled; the in-memory selection still works.
+  }
+}
+
 interface AuthState {
   /** Supabase Auth user. Null when unauthenticated or loading. */
   user: User | null;
   /** Supabase Auth session. */
   session: Session | null;
-  /** The restaurant this staff member belongs to. */
+  /** All active restaurant memberships for this staff user. */
+  restaurantMemberships: RestaurantMembership[];
+  /** The active restaurant selected from restaurantMemberships. */
   restaurant: Restaurant | null;
   /** The primary location of the restaurant. */
   location: Location | null;
   /** The authenticated user's role within the restaurant. */
   staffRole: StaffRole | null;
+  /** Selects the active restaurant and persists it for this browser/user. */
+  setActiveRestaurant: (restaurantId: string) => void;
   /** True while the initial session check is in-flight. */
   loading: boolean;
   /** Signs out the current user and clears all state. */
@@ -48,50 +82,100 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
+  const [restaurantMemberships, setRestaurantMemberships] = useState<RestaurantMembership[]>([]);
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
   const [location, setLocation] = useState<Location | null>(null);
   const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
   const [loading, setLoading] = useState(true);
 
-  /** Fetches the staff row + restaurant + primary location for a given user. */
+  const clearRestaurantContext = useCallback(() => {
+    setRestaurantMemberships([]);
+    setRestaurant(null);
+    setLocation(null);
+    setStaffRole(null);
+    Sentry.setTag('restaurant_id', undefined);
+  }, []);
+
+  const activateMembership = useCallback((membership: RestaurantMembership, userId?: string) => {
+    setRestaurant(membership.restaurant);
+    setLocation(membership.location);
+    setStaffRole(membership.staffRole);
+    // Tag Sentry events with the tenant so we can filter triage to one
+    // restaurant. PII-safe — restaurant_id is an opaque UUID.
+    Sentry.setTag('restaurant_id', membership.restaurant.id);
+    if (userId) writeStoredRestaurantId(userId, membership.restaurant.id);
+  }, []);
+
+  /** Fetches all active staff restaurants + primary locations for a given user. */
   const loadRestaurantContext = useCallback(async (userId: string) => {
-    const { data: staffRow } = await supabase
+    const { data: staffRows, error: staffError } = await supabase
       .from('staff')
       .select('role, restaurant_id')
       .eq('user_id', userId)
       .eq('is_active', true)
-      .single();
+      .order('created_at', { ascending: true });
 
-    if (!staffRow) {
-      setRestaurant(null);
-      setLocation(null);
-      setStaffRole(null);
-      Sentry.setTag('restaurant_id', undefined);
+    if (staffError) {
+      console.error('Failed to load staff restaurants', staffError);
+      clearRestaurantContext();
       return;
     }
 
-    setStaffRole(staffRow.role as StaffRole);
-    // Tag Sentry events with the tenant so we can filter triage to one
-    // restaurant. PII-safe — restaurant_id is an opaque UUID.
-    Sentry.setTag('restaurant_id', staffRow.restaurant_id);
+    if (!staffRows || staffRows.length === 0) {
+      clearRestaurantContext();
+      return;
+    }
 
-    const { data: restaurantRow } = await supabase
+    const restaurantIds = staffRows.map((row) => row.restaurant_id);
+    const { data: restaurantRows, error: restaurantError } = await supabase
       .from('restaurants')
       .select('*')
-      .eq('id', staffRow.restaurant_id)
-      .single();
+      .in('id', restaurantIds);
 
-    if (restaurantRow) setRestaurant(restaurantRow);
+    if (restaurantError) {
+      console.error('Failed to load restaurants', restaurantError);
+      clearRestaurantContext();
+      return;
+    }
 
-    const { data: locationRow } = await supabase
+    const { data: locationRows, error: locationError } = await supabase
       .from('locations')
       .select('*')
-      .eq('restaurant_id', staffRow.restaurant_id)
-      .eq('is_primary', true)
-      .single();
+      .in('restaurant_id', restaurantIds)
+      .eq('is_primary', true);
 
-    if (locationRow) setLocation(locationRow);
-  }, []);
+    if (locationError) {
+      console.error('Failed to load primary locations', locationError);
+    }
+
+    const restaurantsById = new Map((restaurantRows ?? []).map((row) => [row.id, row]));
+    const locationsByRestaurantId = new Map(
+      (locationRows ?? []).map((row) => [row.restaurant_id, row]),
+    );
+    const memberships: RestaurantMembership[] = staffRows
+      .map((row) => {
+        const restaurantRow = restaurantsById.get(row.restaurant_id);
+        if (!restaurantRow) return null;
+        return {
+          restaurant: restaurantRow,
+          location: locationsByRestaurantId.get(row.restaurant_id) ?? null,
+          staffRole: row.role as StaffRole,
+        };
+      })
+      .filter((membership): membership is RestaurantMembership => membership !== null);
+
+    if (memberships.length === 0) {
+      clearRestaurantContext();
+      return;
+    }
+
+    setRestaurantMemberships(memberships);
+    const storedRestaurantId = readStoredRestaurantId(userId);
+    const selected =
+      memberships.find((membership) => membership.restaurant.id === storedRestaurantId) ??
+      memberships[0];
+    activateMembership(selected, userId);
+  }, [activateMembership, clearRestaurantContext]);
 
   useEffect(() => {
     // Keep state in sync with auth events. We can't rely solely on
@@ -106,10 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (s?.user) {
         await loadRestaurantContext(s.user.id);
       } else {
-        setRestaurant(null);
-        setLocation(null);
-        setStaffRole(null);
-        Sentry.setTag('restaurant_id', undefined);
+        clearRestaurantContext();
       }
       setLoading(false);
     };
@@ -129,11 +210,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 
     return () => subscription.unsubscribe();
-  }, [loadRestaurantContext]);
+  }, [clearRestaurantContext, loadRestaurantContext]);
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
   }, []);
+
+  const setActiveRestaurant = useCallback((restaurantId: string) => {
+    const membership = restaurantMemberships.find((candidate) => candidate.restaurant.id === restaurantId);
+    if (!membership) return;
+    activateMembership(membership, user?.id);
+  }, [activateMembership, restaurantMemberships, user?.id]);
 
   const refreshRestaurant = useCallback(async () => {
     if (!restaurant) return;
@@ -142,12 +229,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .select('*')
       .eq('id', restaurant.id)
       .single();
-    if (data) setRestaurant(data);
+    if (data) {
+      setRestaurant(data);
+      setRestaurantMemberships((current) =>
+        current.map((membership) =>
+          membership.restaurant.id === data.id
+            ? { ...membership, restaurant: data }
+            : membership,
+        ),
+      );
+    }
   }, [restaurant]);
 
   return (
     <AuthContext.Provider
-      value={{ user, session, restaurant, location, staffRole, loading, signOut, refreshRestaurant }}
+      value={{
+        user,
+        session,
+        restaurantMemberships,
+        restaurant,
+        location,
+        staffRole,
+        setActiveRestaurant,
+        loading,
+        signOut,
+        refreshRestaurant,
+      }}
     >
       {children}
     </AuthContext.Provider>

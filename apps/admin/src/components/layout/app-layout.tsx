@@ -66,7 +66,14 @@ interface NavSection {
  * doesn't have to tap twice).
  */
 export function AppLayout() {
-  const { restaurant, staffRole, signOut, loading } = useAuth();
+  const {
+    restaurant,
+    restaurantMemberships,
+    setActiveRestaurant,
+    staffRole,
+    signOut,
+    loading,
+  } = useAuth();
   const { theme, toggle: toggleTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -80,6 +87,7 @@ export function AppLayout() {
   const fontFamily = safeFontFamily(restaurant?.font);
   const googleHref = googleFontHref(restaurant?.font);
   const logoSrc = safeLogoUrl(restaurant?.logo_url);
+  const showRestaurantSwitcher = restaurantMemberships.length > 1 && restaurant !== null;
 
   // Apply restaurant font to document body
   useEffect(() => {
@@ -226,6 +234,23 @@ export function AppLayout() {
         <p className="min-w-0 truncate text-sm font-semibold text-stone-900 dark:text-stone-100">
           {displayName}
         </p>
+        {showRestaurantSwitcher && (
+          <>
+            <label htmlFor="admin-mobile-restaurant-switcher" className="sr-only">Restaurant</label>
+            <select
+              id="admin-mobile-restaurant-switcher"
+              value={restaurant.id}
+              onChange={(event) => setActiveRestaurant(event.target.value)}
+              className="ml-auto min-w-0 max-w-[42vw] rounded-md border border-stone-300 bg-white px-2 py-1.5 text-xs font-medium text-stone-900 shadow-sm dark:border-white/15 dark:bg-stone-950 dark:text-stone-100"
+            >
+              {restaurantMemberships.map((membership) => (
+                <option key={membership.restaurant.id} value={membership.restaurant.id}>
+                  {membership.restaurant.display_name ?? membership.restaurant.name}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
       </header>
 
       {/* Backdrop (mobile only, only when drawer open) */}
@@ -281,6 +306,23 @@ export function AppLayout() {
               <p className="mt-0.5 truncate text-[11px] italic text-stone-500 dark:text-stone-400">
                 {tagline}
               </p>
+            )}
+            {showRestaurantSwitcher && (
+              <div className="mt-3">
+                <label htmlFor="admin-restaurant-switcher" className="sr-only">Restaurant</label>
+                <select
+                  id="admin-restaurant-switcher"
+                  value={restaurant.id}
+                  onChange={(event) => setActiveRestaurant(event.target.value)}
+                  className="w-full rounded-md border border-stone-300 bg-white px-2.5 py-2 text-sm font-medium text-stone-900 shadow-sm transition focus:border-[var(--brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary-tint-20)] dark:border-white/15 dark:bg-stone-950 dark:text-stone-100"
+                >
+                  {restaurantMemberships.map((membership) => (
+                    <option key={membership.restaurant.id} value={membership.restaurant.id}>
+                      {membership.restaurant.display_name ?? membership.restaurant.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
           </div>
           {/* Mobile-only close button inside the drawer for accessibility */}
