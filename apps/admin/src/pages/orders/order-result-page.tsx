@@ -10,6 +10,7 @@ import {
   safeFontFamily,
   safeLogoUrl,
 } from '../../lib/branding';
+import { discountLineLabel, type ManualDiscountType } from '../../lib/discounts';
 
 /**
  * Customer-facing landing pages after Stripe Checkout completes.
@@ -45,6 +46,11 @@ interface OrderTotals {
   order_number: number;
   status: string;
   subtotal_cents: number;
+  discount_type: ManualDiscountType;
+  discount_bps: number;
+  discount_cents: number;
+  discount_note: string | null;
+  discounted_subtotal_cents: number;
   tax_cents: number;
   delivery_fee_cents: number;
   tip_cents: number;
@@ -291,6 +297,12 @@ export function OrderResultPage({ kind }: OrderResultPageProps) {
               }}
             >
               <TotalsLine label="Subtotal" amount={totals.subtotal_cents} />
+              {totals.discount_cents > 0 && (
+                <TotalsLine
+                  label={discountLineLabel(totals.discount_type, totals.discount_bps)}
+                  amount={-totals.discount_cents}
+                />
+              )}
               {totals.tax_cents > 0 && (
                 <TotalsLine label="Tax" amount={totals.tax_cents} />
               )}

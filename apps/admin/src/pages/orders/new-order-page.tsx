@@ -6,6 +6,12 @@ import { type Database, voice } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
 import { formatCents } from '../../lib/format';
+import {
+  MANUAL_DISCOUNT_PRESETS,
+  computeManualOrderPreviewTotals,
+  discountLineLabel,
+  discountPercentToBps,
+} from '../../lib/discounts';
 import { localDateTimeToRestaurantIso } from '../../lib/datetime';
 import { formatServingHoursWindow } from '../../lib/serving-hours';
 import {
@@ -73,6 +79,7 @@ export function NewOrderPage() {
     reason?: string;
   } | null>(null);
   const [taxRateBps, setTaxRateBps] = useState(0);
+  const [discountPercentMode, setDiscountPercentMode] = useState<'preset' | 'other'>('preset');
   // #148 — names of cart lines auto-removed when staff switch fulfillment
   // to a path the item isn't eligible for. Shown as a one-line notice.
   const [removedNotice, setRemovedNotice] = useState<string | null>(null);
@@ -85,11 +92,21 @@ export function NewOrderPage() {
     formState: { errors, isSubmitting },
   } = useForm<ManualOrderInputValues>({
     resolver: zodResolver(ManualOrderSchema),
-    defaultValues: { fulfillment: 'pickup', payment_method: 'cash', items: [] },
+    defaultValues: {
+      fulfillment: 'pickup',
+      payment_method: 'cash',
+      discount_type: 'none',
+      discount_percent: 10,
+      discount_note: '',
+      items: [],
+    },
   });
 
   const paymentMethod = watch('payment_method');
   const fulfillmentValue = watch('fulfillment');
+  const discountType = watch('discount_type') ?? 'none';
+  const discountPercent = watch('discount_percent') ?? 0;
+  const discountNote = watch('discount_note') ?? '';
 
   const loadMenu = useCallback(async () => {
     if (!restaurant || !location) return;
@@ -281,8 +298,15 @@ export function NewOrderPage() {
   );
 
   const subtotal = lineItems.reduce((sum, l) => sum + l.line_total_cents, 0);
-  const taxPreview = Math.round((subtotal * taxRateBps) / 10000);
-  const totalPreview = subtotal + taxPreview;
+  const previewTotals = computeManualOrderPreviewTotals({
+    subtotal_cents: subtotal,
+    tax_rate_bps: taxRateBps,
+    discount: {
+      discount_type: discountType,
+      discount_percent: discountPercent,
+      discount_note: discountNote,
+    },
+  });
 
   const onSubmit = async (values: ManualOrderInputValues) => {
     if (!restaurant || !location || lineItems.length === 0) return;
@@ -323,6 +347,12 @@ export function NewOrderPage() {
             )
           : undefined,
         table_number: values.table_number?.trim() || undefined,
+        discount_type: values.discount_type,
+        discount_bps:
+          values.discount_type && values.discount_type !== 'none'
+            ? discountPercentToBps(values.discount_percent)
+            : 0,
+        discount_note: values.discount_note?.trim() || undefined,
         // #318 — bundle the flat delivery_* form fields into the
         // delivery_address object shape admin_create_manual_order
         // expects (matches DeliveryAddressSchema in its Edge Function).
@@ -716,15 +746,117 @@ export function NewOrderPage() {
                       <span>Subtotal</span>
                       <span>{formatCents(subtotal)}</span>
                     </div>
+                    <div className="space-y-2 py-2">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr]">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="discount-type">Discount</Label>
+                          <select
+                            id="discount-type"
+                            className="h-10 w-full rounded-md border border-stone-300 bg-white px-3 text-sm text-stone-900 shadow-sm outline-none transition-colors focus:border-stone-500 focus:ring-2 focus:ring-stone-300 dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100 dark:focus:border-stone-500 dark:focus:ring-stone-700"
+                            {...register('discount_type')}
+                            onChange={(event) => {
+                              const value = event.target.value as ManualOrderInputValues['discount_type'];
+                              setValue('discount_type', value, { shouldValidate: true });
+                              if (value === 'none') {
+                                setValue('discount_percent', 10, { shouldValidate: true });
+                                setValue('discount_note', '', { shouldValidate: true });
+                                setDiscountPercentMode('preset');
+                              }
+                            }}
+                          >
+                            <option value="none">None</option>
+                            <option value="senior">Senior</option>
+                            <option value="veterans">Veterans</option>
+                            <option value="custom">Custom</option>
+                          </select>
+                        </div>
+                        {discountType !== 'none' && (
+                          <div className="space-y-1.5">
+                            <Label htmlFor="discount-percent">Percent</Label>
+                            {discountPercentMode === 'preset' ? (
+                              <select
+                                id="discount-percent"
+                                className="h-10 w-full rounded-md border border-stone-300 bg-white px-3 text-sm text-stone-900 shadow-sm outline-none transition-colors focus:border-stone-500 focus:ring-2 focus:ring-stone-300 dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100 dark:focus:border-stone-500 dark:focus:ring-stone-700"
+                                value={
+                                  MANUAL_DISCOUNT_PRESETS.includes(discountPercent as 5 | 10 | 15 | 20 | 25)
+                                    ? String(discountPercent)
+                                    : 'other'
+                                }
+                                onChange={(event) => {
+                                  if (event.target.value === 'other') {
+                                    setDiscountPercentMode('other');
+                                    setValue('discount_percent', discountPercent || 10, {
+                                      shouldValidate: true,
+                                    });
+                                    return;
+                                  }
+                                  setValue('discount_percent', Number(event.target.value), {
+                                    shouldValidate: true,
+                                  });
+                                }}
+                              >
+                                {MANUAL_DISCOUNT_PRESETS.map((percent) => (
+                                  <option key={percent} value={percent}>{percent}%</option>
+                                ))}
+                                <option value="other">Other %</option>
+                              </select>
+                            ) : (
+                              <div className="flex gap-2">
+                                <Input
+                                  id="discount-percent"
+                                  type="number"
+                                  min={1}
+                                  max={100}
+                                  step={0.01}
+                                  {...register('discount_percent', { valueAsNumber: true })}
+                                />
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setDiscountPercentMode('preset');
+                                    setValue('discount_percent', 10, { shouldValidate: true });
+                                  }}
+                                >
+                                  Presets
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      {discountType !== 'none' && (
+                        <>
+                          <FieldError message={errors.discount_percent?.message} />
+                          <div className="space-y-1.5">
+                            <Label htmlFor="discount-note">
+                              Comment {discountType === 'custom' ? '' : '(optional)'}
+                            </Label>
+                            <Input
+                              id="discount-note"
+                              maxLength={500}
+                              {...register('discount_note')}
+                            />
+                            <FieldError message={errors.discount_note?.message} />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                    {previewTotals.discount_cents > 0 && (
+                      <div className="flex justify-between text-sm text-stone-600 dark:text-stone-400">
+                        <span>{discountLineLabel(previewTotals.discount_type, previewTotals.discount_bps)}</span>
+                        <span>-{formatCents(previewTotals.discount_cents)}</span>
+                      </div>
+                    )}
                     {taxRateBps > 0 && (
                       <div className="flex justify-between text-sm text-stone-600 dark:text-stone-400">
                         <span>Tax ({(taxRateBps / 100).toFixed(2)}%)</span>
-                        <span>{formatCents(taxPreview)}</span>
+                        <span>{formatCents(previewTotals.tax_cents)}</span>
                       </div>
                     )}
                     <div className="flex justify-between pt-1 font-medium text-stone-900 dark:text-stone-100">
                       <span>Total</span>
-                      <span>{formatCents(totalPreview)}</span>
+                      <span>{formatCents(previewTotals.total_cents)}</span>
                     </div>
                     <p className="mt-2 text-xs text-stone-500">
                       {paymentMethod === 'cash'

@@ -277,6 +277,15 @@ export const ManualOrderSchema = z.object({
   // input. Keep base validation permissive here and enforce
   // fulfillment-specific requirements in superRefine.
   table_number: z.string().max(40).optional(),
+  discount_type: z.enum(['none', 'senior', 'veterans', 'custom']).optional().default('none'),
+  discount_percent: z
+    .number()
+    .finite()
+    .min(0, 'Discount percent cannot be negative')
+    .max(100, 'Discount percent cannot exceed 100')
+    .optional()
+    .default(0),
+  discount_note: z.string().max(500).optional(),
   items: z.array(ManualOrderItemSchema).min(1, 'Add at least one item'),
 }).superRefine((data, ctx) => {
   // #318 — when delivery is selected, the four core address fields
@@ -305,6 +314,24 @@ export const ManualOrderSchema = z.object({
       code: 'custom',
       path: ['table_number'],
       message: 'Table number is required for dine-in orders.',
+    });
+  }
+
+  if (data.discount_type && data.discount_type !== 'none') {
+    if (!data.discount_percent || data.discount_percent <= 0 || data.discount_percent > 100) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['discount_percent'],
+        message: 'Choose a discount percent from 1 to 100.',
+      });
+    }
+  }
+
+  if (data.discount_type === 'custom' && (!data.discount_note || data.discount_note.trim() === '')) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['discount_note'],
+      message: 'Comment is required for custom discounts.',
     });
   }
 });

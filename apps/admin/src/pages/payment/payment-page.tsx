@@ -21,6 +21,7 @@ import {
   tipCentsForPreset,
   type TipPresetKey,
 } from '../../lib/tip';
+import { discountLineLabel, type ManualDiscountType } from '../../lib/discounts';
 import { TipPicker } from '../../components/tip-picker';
 
 // Stripe.js singleton — loadStripe is documented to be called at module
@@ -83,9 +84,14 @@ interface OrderForPayment {
     | 'completed'
     | 'cancelled'
     | 'failed';
-  fulfillment: 'pickup' | 'delivery';
+  fulfillment: 'pickup' | 'dine_in' | 'delivery';
   customer_name: string | null;
   subtotal_cents: number;
+  discount_type: ManualDiscountType;
+  discount_bps: number;
+  discount_cents: number;
+  discount_note: string | null;
+  discounted_subtotal_cents: number;
   tax_cents: number;
   delivery_fee_cents: number;
   tip_cents: number;
@@ -445,7 +451,8 @@ export function PaymentPage() {
   };
 
   const taxAndFees = order.tax_cents + order.delivery_fee_cents;
-  const totalWithTip = order.subtotal_cents + taxAndFees + tipCents + carrierTipCents;
+  const totalWithTip =
+    order.subtotal_cents - order.discount_cents + taxAndFees + tipCents + carrierTipCents;
 
   return (
     <PageShell
@@ -535,6 +542,12 @@ export function PaymentPage() {
       {/* Totals breakdown */}
       <div style={{ borderTop: '1px solid #EEE7DC', paddingTop: '1rem', fontSize: '0.9rem', color: '#374151' }}>
         <Row label="Subtotal" value={formatCentsAsDollars(order.subtotal_cents)} />
+        {order.discount_cents > 0 && (
+          <Row
+            label={discountLineLabel(order.discount_type, order.discount_bps)}
+            value={`-${formatCentsAsDollars(order.discount_cents)}`}
+          />
+        )}
         {order.tax_cents > 0 && (
           <Row label="Tax" value={formatCentsAsDollars(order.tax_cents)} />
         )}

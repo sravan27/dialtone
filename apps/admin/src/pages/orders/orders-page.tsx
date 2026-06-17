@@ -6,6 +6,7 @@ import { useAuth } from '../../lib/auth-context';
 import { isVisibleUnderCutoff } from '../../lib/demo-cutoff';
 import { canCancelOrder } from '../../lib/role';
 import { formatCents, formatPhoneE164 } from '../../lib/format';
+import { discountLineLabel } from '../../lib/discounts';
 import { Button } from '../../components/ui/button';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/async-state';
 import { OrderStatusBadge } from '../../components/ui/badge';
@@ -865,6 +866,12 @@ function OrderDetailPanel({
           <span>Subtotal</span>
           <span className="tabular-nums">{formatCents(order.subtotal_cents)}</span>
         </div>
+        {order.discount_cents > 0 && (
+          <div className="flex justify-between text-xs text-stone-600 dark:text-stone-400">
+            <span>{discountLineLabel(order.discount_type, order.discount_bps)}</span>
+            <span className="tabular-nums">-{formatCents(order.discount_cents)}</span>
+          </div>
+        )}
         {order.tax_cents > 0 && (
           <div className="flex justify-between text-xs text-stone-600 dark:text-stone-400">
             <span>Tax</span>

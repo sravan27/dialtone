@@ -724,6 +724,52 @@ describe('ManualOrderSchema', () => {
       });
       expect(result.success).toBe(true);
     });
+
+    it('accepts a named discount with an independent percent', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'pickup',
+        payment_method: 'cash',
+        discount_type: 'senior',
+        discount_percent: 15,
+        items: [baseItem],
+      });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.discount_type).toBe('senior');
+        expect(result.data.discount_percent).toBe(15);
+      }
+    });
+
+    it('requires a discount percent when a discount type is selected', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'pickup',
+        payment_method: 'cash',
+        discount_type: 'veterans',
+        discount_percent: 0,
+        items: [baseItem],
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues.map((i) => i.path.join('.'))).toContain('discount_percent');
+      }
+    });
+
+    it('requires a comment for custom discounts', () => {
+      const result = ManualOrderSchema.safeParse({
+        customer_phone: '+14155551234',
+        fulfillment: 'pickup',
+        payment_method: 'cash',
+        discount_type: 'custom',
+        discount_percent: 20,
+        items: [baseItem],
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues.map((i) => i.path.join('.'))).toContain('discount_note');
+      }
+    });
   });
 });
 

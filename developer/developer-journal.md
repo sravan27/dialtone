@@ -4,6 +4,32 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 16, 2026 — manual discount UI and display layer (#489)
+
+Implemented the staff-facing discount selector and read-only discount rows on top of the #488 server money layer.
+
+What changed:
+
+- Added admin discount helpers in `apps/admin/src/lib/discounts.ts` that reuse the shared #488 money math for preview totals.
+- Updated the manual order form:
+  - Discount Type dropdown: None / Senior / Veterans / Custom.
+  - Percent presets: 5 / 10 / 15 / 20 / 25 plus Other % free entry.
+  - Comment field shown for discounts; required for Custom only.
+  - Live preview inserts the discount row between Subtotal and Tax and recomputes tax on the post-discount food base.
+  - Submit payload sends `discount_type`, server-derived `discount_bps`, and trimmed `discount_note`; never sends discount cents.
+- Added discount rows to:
+  - `/p/<short_code>` payment page, with tip presets still computed from pre-discount `subtotal_cents`.
+  - `/orders/:id/paid` receipt page.
+  - Admin order detail totals panel.
+- Extended `ManualOrderSchema` client validation for percent range and custom-note requirements.
+
+Validation:
+
+- `pnpm vitest run apps/admin/test/discounts.test.ts apps/admin/test/schemas.test.ts apps/admin/test/tip.test.ts` passed.
+- `pnpm ci:fast` passed (819/819 unit tests).
+
+---
+
 ## June 16, 2026 — order-level discount server layer (#488)
 
 Implemented the server money layer for the discount epic, leaving the manual UI (#489) and voice tool (#490) for their own branches.
