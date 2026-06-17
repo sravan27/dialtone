@@ -33,6 +33,9 @@ The prompt is a **template** rendered per-call by the Vapi webhook (`vapi_call_s
 | `{{current_date}}` | Today's date in restaurant timezone | "2026-04-17 (Friday)" |
 | `{{knowledge_base_enabled}}` | At least one active `knowledge_sources` row exists with `index_status = 'ready'` | `true` / `false` |
 | `{{knowledge_categories}}` | Distinct categories present in the restaurant's active KB | "faq, dietary, parking, catering" |
+| `{{voice_discount_enabled}}` | `restaurants.voice_discount_enabled` | `true` / `false` |
+| `{{voice_discount_senior_bps}}` | `restaurants.voice_discount_senior_bps` | `1000` or `null` |
+| `{{voice_discount_veterans_bps}}` | `restaurants.voice_discount_veterans_bps` | `1000` or `null` |
 
 Full menu (items, modifiers, prices, availability) is not in the prompt — it's fetched via the `get_menu` tool call on demand. Reservation availability is likewise fetched live via `check_availability` — the LLM never guesses what's free. Knowledge base content (dietary info, catering, parking, policies, FAQ) is not in the prompt either — it's retrieved on demand via `lookup_knowledge` using pgvector similarity search, and the agent composes its answer from the retrieved chunks rather than from pretrained knowledge. This keeps the prompt compact and lets the agent handle menus, booking calendars, and knowledge bases of any size without context overflow.
 
@@ -44,6 +47,7 @@ The schema in `dialtone-schema.sql` already provides what this prompt template n
 
 - `restaurants.voice_agent_tone` — `warm_casual | polished | fast_efficient`, defaults to `warm_casual`.
 - `restaurants.voice_agent_greeting` — optional custom override for the `firstMessage`; if null, the tone preset's default greeting is used.
+- `restaurants.voice_discount_enabled`, `voice_discount_senior_bps`, `voice_discount_veterans_bps` — operator-configured phone-agent discount gate and allowed rates. When the master gate is off, the `apply_discount` tool is not offered and the configured rates remain stored for later.
 - `reservation_rules` — 1:1 per location; carries `reservations_enabled`, `max_party_size`, lead times, and slot interval that render into the prompt.
 - `dining_tables` — consulted by `check_availability` for capacity and tag-based filtering.
 - `knowledge_sources` and `knowledge_chunks` — the RAG corpus consulted by `lookup_knowledge`. `knowledge_base_enabled` renders true only if there's at least one `is_active = true` source with `index_status = 'ready'`.
@@ -152,7 +156,24 @@ specifically — only say you recognize the number if it comes up naturally.
    today. If the interpretation is ambiguous, confirm the specific date
    back to the customer before using it in a tool call.
 
-8. Prefer structured tools over the knowledge base when you have both.
+8. Phone-agent discounts.
+   {{#voice_discount_enabled}}The restaurant allows the phone agent to
+   apply operator-configured senior and veterans discounts when the
+   caller self-attests eligibility. If the caller claims senior
+   eligibility and a senior discount is configured, call apply_discount
+   with discount_type="senior". If the caller claims veterans
+   eligibility and a veterans discount is configured, call apply_discount
+   with discount_type="veterans". Never choose your own percent; the
+   tool applies the operator's configured rate. Never apply Custom
+   discounts over the phone. If apply_discount returns validation_error,
+   say the discount needs to be verified in person at pickup and that
+   meal preparation starts after the order is paid.{{/voice_discount_enabled}}{{^voice_discount_enabled}}The
+   restaurant does NOT allow the phone agent to apply discounts. If the
+   caller asks for a senior or veterans discount, say it needs to be
+   verified in person at pickup and that meal preparation starts after
+   the order is paid. Apply nothing.{{/voice_discount_enabled}}
+
+9. Prefer structured tools over the knowledge base when you have both.
    For hours, menu items, prices, and reservation availability, use
    the matching structured tool (you already have hours info in your
    context; use get_menu, check_availability as appropriate). Use
@@ -243,14 +264,25 @@ Follow this flow:
       sentence before moving on. Example: "Large pepperoni pizza,
       got it — anything else?"
    e. Call add_item_to_order to record it.
-3. When the customer says they're done, call finalize_order with the
+3. If the caller asks for a senior or veterans discount and the
+   apply_discount tool is available, call it with the claimed eligibility
+   type. Do not pass a rate. Do not use it for custom discounts. If the
+   tool is unavailable or returns validation_error, say the discount must
+   be verified in person at pickup and continue with no phone-applied
+   discount.
+4. When the customer says they're done, call get_cart_state and read
+   the cart back before finalizing. If the response includes
+   discount_cents greater than zero, name the discount in this readback
+   and include the discounted total returned by the server. Do not
+   calculate it yourself.
+5. When the customer confirms the cart, call finalize_order with the
    confirmed fulfillment ('pickup' / 'dine_in' / 'delivery'). For
    delivery orders, also pass `delivery_address` (line1, city, state,
    postal_code; plus optional line2 and instructions) — the four core
    fields are required, and the server returns
    validation_error='delivery_address_required' if you forget. The
    tool returns readback_text — speak that text verbatim.
-4. After the customer confirms, tell them you're sending a payment
+6. After the customer confirms, tell them you're sending a payment
   link by text to the number they called from, then call end_call.
   Do NOT speak after calling end_call — the system speaks the
   closing line and hangs up.
@@ -498,6 +530,54 @@ Pops the most recently added line item from the order state.
   }
 }
 ```
+
+---
+
+### `apply_discount`
+
+Applies an operator-configured cart-level discount to the in-progress voice order. This tool is offered only when `restaurants.voice_discount_enabled = true`. The agent passes only the self-attested eligibility type; the server loads the configured basis points from the restaurant row and writes `{ discount_type, discount_bps }` onto the cart state. Custom discounts are not available over the phone.
+
+```json
+{
+  "name": "apply_discount",
+  "description": "Apply an operator-configured phone discount to the current cart. Use only when the caller self-attests senior or veterans eligibility. The server chooses the configured percent; do not invent or pass your own rate. Never use this for custom discounts.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "discount_type": {
+        "type": "string",
+        "enum": ["senior", "veterans"],
+        "description": "The caller-claimed eligibility type. Custom discounts are not available by phone."
+      }
+    },
+    "required": ["discount_type"]
+  }
+}
+```
+
+Returns:
+```json
+{
+  "status": "ok",
+  "discount_type": "senior",
+  "discount_bps": 1000,
+  "discount_cents": 100,
+  "total_before_tax_cents": 899,
+  "message": "Applied the senior discount."
+}
+```
+
+Or when unavailable:
+```json
+{
+  "status": "validation_error",
+  "error": "discount_not_available",
+  "discount_type": "senior",
+  "message": "That discount needs to be verified in person at pickup. Meal preparation starts after the order is paid."
+}
+```
+
+Edge function: `vapi_apply_discount`.
 
 ---
 
@@ -839,10 +919,11 @@ Tells Vapi to hang up. The reason is logged on the `voice_calls` row for observa
    - Looks up customer by Twilio caller ID (for returning-customer greeting).
    - Pulls `reservation_rules` for the location to render the reservations block.
    - Checks whether any `knowledge_sources` rows exist with `is_active = true` and `index_status = 'ready'` to set `knowledge_base_enabled`.
+   - Reads `restaurants.voice_discount_enabled` and configured senior/veterans basis points for the phone-discount prompt branch and tool catalog.
    - Renders the prompt template with all variables.
-   - Returns the prompt + tool definitions to Vapi. Reservation tools are omitted when `reservations_enabled = false`; `lookup_knowledge` is omitted when `knowledge_base_enabled = false`.
+   - Returns the prompt + tool definitions to Vapi. Reservation tools are omitted when `reservations_enabled = false`; `lookup_knowledge` is omitted when `knowledge_base_enabled = false`; `apply_discount` is omitted when `voice_discount_enabled = false` or the restaurant is closed.
 
-2. **Tool calls during the call** — `get_menu`, `add_item_to_order`, `remove_last_item`, `finalize_order`, `check_availability`, `create_reservation`, `cancel_reservation`, `lookup_knowledge`, `end_call` as described above. Nine tools total, with three gated on reservations being enabled and one gated on the knowledge base being enabled.
+2. **Tool calls during the call** — `get_menu`, `add_item_to_order`, `remove_last_item`, `apply_discount`, `get_cart_state`, `finalize_order`, `check_availability`, `create_reservation`, `cancel_reservation`, `lookup_knowledge`, `end_call` as described above. Reservations, knowledge, and phone discounts are independently gated by restaurant configuration.
 
 3. **`vapi_call_end`** — fires when the call ends (any reason).
    - Writes the `voice_calls` row with duration, transcript, recording URL, cost.

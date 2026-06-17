@@ -1847,7 +1847,6 @@ export type Database = {
           p_subtotal_cents: number
           p_tax_cents: number
           p_tip_cents?: number
-          p_total_cents: number
         }
         Returns: string
       }
@@ -1870,7 +1869,6 @@ export type Database = {
           p_subtotal_cents: number
           p_tax_cents: number
           p_tip_cents?: number
-          p_total_cents: number
         }
         Returns: string
       }
@@ -1888,7 +1886,6 @@ export type Database = {
           p_subtotal_cents: number
           p_tax_cents: number
           p_tip_cents?: number
-          p_total_cents: number
           p_vapi_call_id: string
         }
         Returns: string

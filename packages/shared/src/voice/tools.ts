@@ -275,6 +275,23 @@ const requestCallback: ToolSchema = {
   },
 };
 
+const applyDiscount: ToolSchema = {
+  name: 'apply_discount',
+  description:
+    "Apply an operator-configured phone discount to the current cart. Use only when the caller self-attests senior or veterans eligibility. The server chooses the configured percent; do not invent or pass your own rate. Never use this for custom discounts.",
+  parameters: {
+    type: 'object',
+    properties: {
+      discount_type: {
+        type: 'string',
+        enum: ['senior', 'veterans'],
+        description: 'The caller-claimed eligibility type. Custom discounts are not available by phone.',
+      },
+    },
+    required: ['discount_type'],
+  },
+};
+
 // ---- M9: Reservation tools ----
 
 const checkAvailability: ToolSchema = {
@@ -385,6 +402,7 @@ const lookupKnowledge: ToolSchema = {
 export interface ToolAvailabilityFlags {
   reservations_enabled: boolean;
   knowledge_base_enabled: boolean;
+  voice_discount_enabled?: boolean;
   /**
    * #183 — when `true`, ALL order-taking tools (get_menu,
    * add_item_to_order, remove_last_item, get_cart_state,
@@ -423,6 +441,7 @@ export function selectTools(flags: ToolAvailabilityFlags): ToolSchema[] {
       addItemToOrder,
       removeLastItem,
       setOrderNotes,
+      ...(flags.voice_discount_enabled ? [applyDiscount] : []),
       getCartState,
       finalizeOrder,
       updatePickupTime,
@@ -449,6 +468,7 @@ export const ORDERING_TOOLS: readonly ToolSchema[] = [
   addItemToOrder,
   removeLastItem,
   setOrderNotes,
+  applyDiscount,
   getCartState,
   finalizeOrder,
   updatePickupTime,

@@ -472,6 +472,15 @@ VALUES
     'pending'
   ),
   (
+    'd1000000-0000-0000-0000-000000000007',
+    '11111111-1111-1111-1111-111111111111',
+    'Discount policy',
+    'faq',
+    'Sui''s Sushi offers senior and veterans discounts for eligible guests. Phone orders may use only the operator-configured phone discount when that setting is enabled. If the phone agent cannot apply the discount, eligibility is verified in person at pickup before the team adjusts the order.',
+    true,
+    'pending'
+  ),
+  (
     'd1000000-0000-0000-0000-000000000006',
     '11111111-1111-1111-1111-111111111111',
     'Hours and walk-ins',
@@ -504,6 +513,15 @@ VALUES
     'Parking — Rival Ramen Wicker Park',
     'parking',
     'Rival Ramen has a dedicated rear parking lot accessible from the alley off Wood Street. The lot has eight spaces, available first-come first-served. Street parking on North Avenue is metered until 9pm. Public transit: Damen Blue Line is two blocks south.',
+    true,
+    'pending'
+  ),
+  (
+    'd2000000-0000-0000-0000-000000000002',
+    '22222222-2222-2222-2222-222222222222',
+    'Discount policy',
+    'faq',
+    'Rival Ramen offers senior and veterans discounts for eligible guests. The phone agent can apply only the configured phone discount when the restaurant has enabled that setting. Otherwise, discount eligibility is verified in person at pickup.',
     true,
     'pending'
   );

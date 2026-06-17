@@ -34,6 +34,9 @@ function baseContext(overrides: Partial<PromptContext> = {}): PromptContext {
     current_date: '2026-04-19 (Sunday)',
     knowledge_base_enabled: false,
     knowledge_categories: '',
+    voice_discount_enabled: false,
+    voice_discount_senior_bps: null,
+    voice_discount_veterans_bps: null,
     agent_name: null,
     next_opening_label: null,
     voice_agent_closed_greeting: null,
@@ -108,6 +111,24 @@ describe('renderPrompt — branching sections', () => {
     expect(on).toContain('call lookup_knowledge first');
     const off = renderPrompt(baseContext({ knowledge_base_enabled: false }));
     expect(off).toContain('does not have a knowledge base configured');
+  });
+
+  it('branches phone-discount instructions on voice_discount_enabled', () => {
+    const on = renderPrompt(
+      baseContext({
+        voice_discount_enabled: true,
+        voice_discount_senior_bps: 1000,
+        voice_discount_veterans_bps: 1000,
+      }),
+    );
+    expect(on).toContain('call apply_discount with discount_type="senior"');
+    expect(on).toContain('call apply_discount with discount_type="veterans"');
+    expect(on).toContain('Never apply Custom discounts over the phone');
+
+    const off = renderPrompt(baseContext({ voice_discount_enabled: false }));
+    expect(off).toContain('does NOT allow the phone agent to apply discounts');
+    expect(off).toContain('verified in person at pickup');
+    expect(off).toContain('Apply nothing');
   });
 
   it('warns the agent against pre-filtering get_menu by category on item lookups (#224)', () => {
@@ -768,6 +789,23 @@ describe('selectTools', () => {
     ]);
   });
 
+  it('exposes apply_discount only when voice discounts are enabled', () => {
+    const off = selectTools({
+      reservations_enabled: false,
+      knowledge_base_enabled: false,
+      voice_discount_enabled: false,
+    }).map((t) => t.name);
+    expect(off).not.toContain('apply_discount');
+
+    const on = selectTools({
+      reservations_enabled: false,
+      knowledge_base_enabled: false,
+      voice_discount_enabled: true,
+    }).map((t) => t.name);
+    expect(on).toContain('apply_discount');
+    expect(on.indexOf('apply_discount')).toBe(on.indexOf('get_cart_state') - 1);
+  });
+
   it('places set_order_notes adjacent to add/remove, not in the finalize chain (#154)', () => {
     const names = selectTools({ reservations_enabled: false, knowledge_base_enabled: false }).map(
       (t) => t.name,
@@ -784,8 +822,10 @@ describe('selectTools', () => {
       reservations_enabled: false,
       knowledge_base_enabled: false,
       closed: true,
+      voice_discount_enabled: true,
     }).map((t) => t.name);
     expect(names).not.toContain('set_order_notes');
+    expect(names).not.toContain('apply_discount');
   });
 
   it('places get_cart_state immediately before finalize_order', () => {

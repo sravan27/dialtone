@@ -31,7 +31,6 @@ describe('advance_station_lines — per-station completion (#441)', () => {
       p_subtotal_cents: 1000 * items.length,
       p_tax_cents: 0,
       p_delivery_fee_cents: 0,
-      p_total_cents: 1000 * items.length,
       p_delivery_address: {},
       p_items: items.map((i, idx) => ({
         menu_item_id: i.menu_item_id,

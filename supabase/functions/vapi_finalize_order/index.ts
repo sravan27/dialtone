@@ -245,7 +245,6 @@ Deno.serve(async (req) => {
       p_subtotal_cents: totals.subtotal_cents,
       p_tax_cents: totals.tax_cents,
       p_delivery_fee_cents: totals.delivery_fee_cents,
-      p_total_cents: totals.total_cents,
       p_discount_type: totals.discount_type,
       p_discount_bps: totals.discount_bps,
       p_discount_cents: totals.discount_cents,

@@ -260,6 +260,48 @@ describe('vapi_call_start', () => {
     expect(json.status).toBe('not_found');
   });
 
+  it('exposes apply_discount only when the restaurant enables phone discounts', async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({
+        voice_discount_enabled: true,
+        voice_discount_senior_bps: 1000,
+        voice_discount_veterans_bps: null,
+      })
+      .eq('id', SUIS_SUSHI_ID);
+
+    const discountCallId = uniqueCallId('start-discount-tools');
+    try {
+      const { status, json } = await callFn<{
+        assistant: { model: { tools: Array<{ function: { name: string } }> } };
+      }>('vapi_call_start', {
+        message: {
+          type: 'assistant-request',
+          call: {
+            id: discountCallId,
+            customer: { number: '+15555550008' },
+            phoneNumber: { number: SUIS_DESTINATION },
+          },
+        },
+      });
+
+      expect(status).toBe(200);
+      const toolNames = json.assistant.model.tools.map((t) => t.function.name);
+      expect(toolNames).toContain('apply_discount');
+      expect(toolNames.indexOf('apply_discount')).toBe(toolNames.indexOf('get_cart_state') - 1);
+    } finally {
+      await cleanupCall(discountCallId);
+      await serviceClient
+        .from('restaurants')
+        .update({
+          voice_discount_enabled: false,
+          voice_discount_senior_bps: null,
+          voice_discount_veterans_bps: null,
+        })
+        .eq('id', SUIS_SUSHI_ID);
+    }
+  });
+
   describe('closed-restaurant gate (#183)', () => {
     // Closed-state tests temporarily flip Sui's operating hours so the
     // call lands on the closed branch deterministically. Restored in
@@ -995,7 +1037,17 @@ describe('vapi_add_item + vapi_remove_last_item', () => {
 
 describe('vapi_finalize_order', () => {
   const callId = uniqueCallId('finalize');
-  afterEach(async () => cleanupCall(callId));
+  afterEach(async () => {
+    await cleanupCall(callId);
+    await serviceClient
+      .from('restaurants')
+      .update({
+        voice_discount_enabled: false,
+        voice_discount_senior_bps: null,
+        voice_discount_veterans_bps: null,
+      })
+      .eq('id', SUIS_SUSHI_ID);
+  });
 
   async function addCaliforniaRoll(quantity: number): Promise<void> {
     const { data: options } = await serviceClient
@@ -1089,6 +1141,142 @@ describe('vapi_finalize_order', () => {
       .eq('vapi_call_id', callId)
       .single();
     expect(call?.order_id).toBe(json.order_id);
+  });
+
+  it('applies an operator-configured voice discount through cart state and finalize totals', async () => {
+    await serviceClient
+      .from('restaurants')
+      .update({
+        voice_discount_enabled: true,
+        voice_discount_senior_bps: 1000,
+        voice_discount_veterans_bps: null,
+      })
+      .eq('id', SUIS_SUSHI_ID);
+
+    await startCall(callId);
+    await addCaliforniaRoll(1);
+
+    const { json: applyJson } = await callFn<{
+      status: string;
+      discount_type: string;
+      discount_bps: number;
+      discount_cents: number;
+      total_before_tax_cents: number;
+    }>('vapi_apply_discount', {
+      call_id: callId,
+      arguments: { discount_type: 'senior' },
+    });
+    expect(applyJson).toMatchObject({
+      status: 'ok',
+      discount_type: 'senior',
+      discount_bps: 1000,
+      discount_cents: 100,
+      total_before_tax_cents: 899,
+    });
+
+    const { json: cartJson } = await callFn<{
+      status: string;
+      subtotal_cents: number;
+      discount_type: string;
+      discount_bps: number;
+      discount_cents: number;
+      discounted_subtotal_cents: number;
+      tax_cents: number;
+      total_cents: number;
+    }>('vapi_get_cart_state', { call_id: callId });
+    expect(cartJson).toMatchObject({
+      status: 'ok',
+      subtotal_cents: 999,
+      discount_type: 'senior',
+      discount_bps: 1000,
+      discount_cents: 100,
+      discounted_subtotal_cents: 899,
+      tax_cents: 92,
+      total_cents: 991,
+    });
+
+    const { json: finJson } = await callFn<{
+      status: string;
+      order_id: string;
+      readback_text: string;
+      totals: {
+        subtotal_cents: number;
+        discount_type: string;
+        discount_bps: number;
+        discount_cents: number;
+        discounted_subtotal_cents: number;
+        tax_cents: number;
+        total_cents: number;
+      };
+    }>('vapi_finalize_order', {
+      call_id: callId,
+      arguments: { fulfillment: 'pickup', customer_name: 'Discount Caller' },
+    });
+
+    expect(finJson.status).toBe('ok');
+    expect(finJson.readback_text).toContain('10% senior discount');
+    expect(finJson.totals).toMatchObject({
+      subtotal_cents: 999,
+      discount_type: 'senior',
+      discount_bps: 1000,
+      discount_cents: 100,
+      discounted_subtotal_cents: 899,
+      tax_cents: 92,
+      total_cents: 991,
+    });
+
+    const { data: order } = await serviceClient
+      .from('orders')
+      .select(
+        'discount_type, discount_bps, discount_cents, discount_note, subtotal_cents, tax_cents, total_cents',
+      )
+      .eq('id', finJson.order_id)
+      .single();
+    expect(order).toMatchObject({
+      discount_type: 'senior',
+      discount_bps: 1000,
+      discount_cents: 100,
+      discount_note: null,
+      subtotal_cents: 999,
+      tax_cents: 92,
+      total_cents: 991,
+    });
+  });
+
+  it('declines voice discounts when the restaurant has not enabled the phone-agent path', async () => {
+    await startCall(callId);
+    await addCaliforniaRoll(1);
+
+    const { json } = await callFn<{
+      status: string;
+      error: string;
+      discount_type: string;
+      message: string;
+    }>('vapi_apply_discount', {
+      call_id: callId,
+      arguments: { discount_type: 'senior' },
+    });
+
+    expect(json).toMatchObject({
+      status: 'validation_error',
+      error: 'discount_not_available',
+      discount_type: 'senior',
+    });
+    expect(json.message).toContain('verified in person at pickup');
+    expect(json.message).toContain('Meal preparation starts after the order is paid');
+
+    const { json: cartJson } = await callFn<{
+      discount_type: string;
+      discount_bps: number;
+      discount_cents: number;
+      total_cents: number;
+    }>('vapi_get_cart_state', { call_id: callId });
+    expect(cartJson).toMatchObject({
+      discount_type: 'none',
+      discount_bps: 0,
+      discount_cents: 0,
+      total_cents: 1101,
+    });
   });
 
   it('rejects finalize on an empty cart', async () => {

@@ -32,6 +32,9 @@ export interface RestaurantLookup {
   voice_agent_closed_greeting: string | null;
   voice_agent_name: string | null;
   voice_id: string | null;
+  voice_discount_enabled: boolean;
+  voice_discount_senior_bps: number | null;
+  voice_discount_veterans_bps: number | null;
   announce_specials_in_greeting: boolean;
   location_id: string;
   location_summary: string;
@@ -52,7 +55,7 @@ export async function lookupRestaurantByDestination(
   const { data: restaurants, error: rErr } = await client
     .from('restaurants')
     .select(
-      'id, name, display_name, timezone, voice_agent_tone, voice_agent_greeting, voice_agent_closed_greeting, voice_agent_name, voice_id, phone_number, announce_specials_in_greeting',
+      'id, name, display_name, timezone, voice_agent_tone, voice_agent_greeting, voice_agent_closed_greeting, voice_agent_name, voice_id, voice_discount_enabled, voice_discount_senior_bps, voice_discount_veterans_bps, phone_number, announce_specials_in_greeting',
     )
     .in('phone_number', lookupCandidates)
     .eq('is_active', true);
@@ -100,6 +103,9 @@ export async function lookupRestaurantByDestination(
     voice_agent_closed_greeting: restaurant.voice_agent_closed_greeting,
     voice_agent_name: restaurant.voice_agent_name,
     voice_id: restaurant.voice_id,
+    voice_discount_enabled: restaurant.voice_discount_enabled ?? false,
+    voice_discount_senior_bps: restaurant.voice_discount_senior_bps,
+    voice_discount_veterans_bps: restaurant.voice_discount_veterans_bps,
     announce_specials_in_greeting: restaurant.announce_specials_in_greeting ?? false,
     location_id: location.id,
     location_summary: [location.address_line1, location.city, location.state]
@@ -280,6 +286,9 @@ export async function buildPromptContext(
     current_date: current_date_str,
     knowledge_base_enabled: (kbRes.count ?? 0) > 0,
     knowledge_categories: '',
+    voice_discount_enabled: restaurant.voice_discount_enabled,
+    voice_discount_senior_bps: restaurant.voice_discount_senior_bps,
+    voice_discount_veterans_bps: restaurant.voice_discount_veterans_bps,
     agent_name: restaurant.voice_agent_name,
     next_opening_label,
     voice_agent_closed_greeting: restaurant.voice_agent_closed_greeting,

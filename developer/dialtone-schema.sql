@@ -685,11 +685,15 @@ create or replace function finalize_voice_order(
   p_subtotal_cents      integer,
   p_tax_cents           integer,
   p_delivery_fee_cents  integer,
-  p_total_cents         integer,
   p_delivery_address    jsonb,
-  p_items               jsonb
+  p_items               jsonb,
+  p_discount_type       discount_type default 'none',
+  p_discount_bps        integer default 0,
+  p_discount_cents      integer default 0,
+  p_discount_note       text default null,
+  p_tip_cents           integer default 0
 ) returns uuid language plpgsql security definer set search_path = public as $$
--- ... (full body in supabase/migrations/0005_finalize_voice_order_fn.sql)
+-- ... (current body in supabase/migrations/0062_remove_finalize_total_param.sql)
 -- Inserts orders at status='pending_payment', payment_method='card',
 -- source='voice'. Links the newly-created order back to the
 -- voice_calls row via voice_calls.order_id.
@@ -705,12 +709,16 @@ create or replace function finalize_cash_order(
   p_subtotal_cents        integer,
   p_tax_cents             integer,
   p_delivery_fee_cents    integer,
-  p_total_cents           integer,
   p_delivery_address      jsonb,
   p_items                 jsonb,
-  p_notes                 text
+  p_notes                 text,
+  p_discount_type         discount_type default 'none',
+  p_discount_bps          integer default 0,
+  p_discount_cents        integer default 0,
+  p_discount_note         text default null,
+  p_tip_cents             integer default 0
 ) returns uuid language plpgsql security definer set search_path = public as $$
--- ... (full body in supabase/migrations/0006_m7_payments.sql)
+-- ... (current body in supabase/migrations/0062_remove_finalize_total_param.sql)
 -- Inserts orders at status='paid', payment_method='cash',
 -- source='manual'. Writes a payment_events row with
 -- kind='cash_at_counter' for audit.
@@ -726,12 +734,16 @@ create or replace function create_pending_card_order(
   p_subtotal_cents        integer,
   p_tax_cents             integer,
   p_delivery_fee_cents    integer,
-  p_total_cents           integer,
   p_delivery_address      jsonb,
   p_items                 jsonb,
-  p_notes                 text
+  p_notes                 text,
+  p_discount_type         discount_type default 'none',
+  p_discount_bps          integer default 0,
+  p_discount_cents        integer default 0,
+  p_discount_note         text default null,
+  p_tip_cents             integer default 0
 ) returns uuid language plpgsql security definer set search_path = public as $$
--- ... (full body in supabase/migrations/0006_m7_payments.sql)
+-- ... (current body in supabase/migrations/0062_remove_finalize_total_param.sql)
 -- Inserts orders at status='pending_payment', payment_method='card',
 -- source='manual'. The admin_create_card_order Edge Function calls
 -- this, then creates the Stripe Checkout Session and patches

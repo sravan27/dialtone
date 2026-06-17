@@ -155,6 +155,9 @@ export interface PromptContext {
   current_date: string;
   knowledge_base_enabled: boolean;
   knowledge_categories: string;
+  voice_discount_enabled: boolean;
+  voice_discount_senior_bps: number | null;
+  voice_discount_veterans_bps: number | null;
   /**
    * Optional name the agent introduces itself as. When set, the prompt
    * tells the LLM to use this name verbatim if the caller asks. The

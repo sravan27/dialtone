@@ -70,13 +70,13 @@ export function buildCartItem(
 }
 
 export function appendItem(cart: Cart, item: CartItem): Cart {
-  return { items: [...cart.items, item] };
+  return { ...cart, items: [...cart.items, item] };
 }
 
 export function popLastItem(cart: Cart): { cart: Cart; removed: CartItem | null } {
   if (cart.items.length === 0) return { cart, removed: null };
   const removed = cart.items[cart.items.length - 1]!;
-  return { cart: { items: cart.items.slice(0, -1) }, removed };
+  return { cart: { ...cart, items: cart.items.slice(0, -1) }, removed };
 }
 
 export function subtotalCents(cart: Cart): number {
@@ -148,10 +148,26 @@ export function readbackText(
 ): string {
   const itemsSpoken = joinSpoken(cart.items.map(spokenCartItem));
   const spokenTotal = centsToSpokenDollars(totals.total_cents);
+  const discountClause =
+    totals.discount_cents > 0
+      ? ` with the ${discountPercentLabel(totals.discount_bps)} ${discountKindLabel(totals.discount_type)} discount`
+      : '';
   const fulfillmentClause = pickupAtSpoken
     ? `for ${fulfillment} at ${pickupAtSpoken}`
     : `for ${fulfillment}`;
-  return `Alright, ${itemsSpoken} ${fulfillmentClause}, total comes to ${spokenTotal}. Sound good?`;
+  return `Alright, ${itemsSpoken} ${fulfillmentClause}${discountClause}, total comes to ${spokenTotal}. Sound good?`;
+}
+
+function discountKindLabel(type: TotalsBreakdown['discount_type']): string {
+  if (type === 'senior') return 'senior';
+  if (type === 'veterans') return 'veterans';
+  return 'discount';
+}
+
+function discountPercentLabel(bps: number): string {
+  const percent = bps / 100;
+  if (Number.isInteger(percent)) return `${percent}%`;
+  return `${percent.toFixed(2)}%`;
 }
 
 /**

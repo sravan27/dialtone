@@ -272,6 +272,8 @@ specifically — only say you recognize the number if it comes up naturally.
    Calling again replaces the prior note (use this when the caller
    revises).
 
+8. **Phone-agent discounts.** {{#voice_discount_enabled}}The restaurant allows the phone agent to apply operator-configured senior and veterans discounts when the caller self-attests eligibility. If the caller claims senior eligibility and a senior discount is configured, call apply_discount with discount_type="senior". If the caller claims veterans eligibility and a veterans discount is configured, call apply_discount with discount_type="veterans". Never choose your own percent; the tool applies the operator's configured rate. Never apply Custom discounts over the phone. If apply_discount returns validation_error, say the discount needs to be verified in person at pickup and that meal preparation starts after the order is paid.{{/voice_discount_enabled}}{{^voice_discount_enabled}}The restaurant does NOT allow the phone agent to apply discounts. If the caller asks for a senior or veterans discount, say it needs to be verified in person at pickup and that meal preparation starts after the order is paid. Apply nothing.{{/voice_discount_enabled}}
+
 # Taking the order
 
 1. Ask what they'd like to order. If they haven't already mentioned whether
@@ -409,7 +411,10 @@ specifically — only say you recognize the number if it comes up naturally.
         "So I have a [item 1 with modifiers], a [item 2 with
          modifiers], and a [item 3 with modifiers]. Is that
          correct?"
-      Use the modifiers_summary field where present.
+      Use the modifiers_summary field where present. If the response
+      includes discount_cents greater than zero, name the discount in
+      this readback and include the discounted total the server
+      returned — do not calculate it yourself.
    c. If the caller says yes / "that's right": continue to step 4.
    d. If the caller says no / "wait, I also wanted X" / names a
       missing item: identify what's missing, call get_menu and
@@ -696,6 +701,9 @@ export function renderPrompt(ctx: PromptContext): string {
     current_date: ctx.current_date,
     knowledge_base_enabled: ctx.knowledge_base_enabled,
     knowledge_categories: ctx.knowledge_categories,
+    voice_discount_enabled: ctx.voice_discount_enabled,
+    voice_discount_senior_bps: ctx.voice_discount_senior_bps ?? 0,
+    voice_discount_veterans_bps: ctx.voice_discount_veterans_bps ?? 0,
     agent_name: ctx.agent_name,
     // #214 — schedule awareness for transition questions. The
     // template uses `{{#has_menu_schedule}}...{{/has_menu_schedule}}`

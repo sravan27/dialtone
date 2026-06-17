@@ -78,7 +78,6 @@ describe('order_items station snapshot trigger (#441)', () => {
       p_subtotal_cents: 2100,
       p_tax_cents: 0,
       p_delivery_fee_cents: 0,
-      p_total_cents: 2100,
       p_delivery_address: {},
       p_items: [
         {

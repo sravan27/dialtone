@@ -21,6 +21,7 @@ import { NavLink } from 'react-router-dom';
 import type { Database } from '@dialtone/shared';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth-context';
+import { MANUAL_DISCOUNT_PRESETS, discountPercentToBps } from '../../lib/discounts';
 import { Button } from '../../components/ui/button';
 import { Input, Label, FieldError, Textarea } from '../../components/ui/input';
 import type { ToneName } from '@dialtone/shared/voice/types';
@@ -118,7 +119,7 @@ const SUB_PAGE_CARDS: ReadonlyArray<{
 ];
 
 export function SettingsIndexPage() {
-  const { restaurant, staffRole } = useAuth();
+  const { restaurant, staffRole, refreshRestaurant } = useAuth();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -136,6 +137,15 @@ export function SettingsIndexPage() {
   const [beverageConsoleEnabled, setBeverageConsoleEnabled] = useState(false);
   const [beverageConsoleEnabledInitial, setBeverageConsoleEnabledInitial] = useState(false);
   const [beverageConsoleSave, setBeverageConsoleSave] = useState<SaveState>({ kind: 'idle' });
+
+  // Voice-agent discounts (#490)
+  const [voiceDiscountEnabled, setVoiceDiscountEnabled] = useState(false);
+  const [voiceDiscountEnabledInitial, setVoiceDiscountEnabledInitial] = useState(false);
+  const [voiceSeniorPercent, setVoiceSeniorPercent] = useState<number | null>(null);
+  const [voiceSeniorPercentInitial, setVoiceSeniorPercentInitial] = useState<number | null>(null);
+  const [voiceVeteransPercent, setVoiceVeteransPercent] = useState<number | null>(null);
+  const [voiceVeteransPercentInitial, setVoiceVeteransPercentInitial] = useState<number | null>(null);
+  const [voiceDiscountSave, setVoiceDiscountSave] = useState<SaveState>({ kind: 'idle' });
 
   // Voice agent tone
   const [tone, setTone] = useState<ToneName>('warm_casual');
@@ -180,7 +190,7 @@ export function SettingsIndexPage() {
       if (!restaurant) return;
       const { data, error } = await supabase
         .from('restaurants')
-        .select('announce_specials_in_greeting, sms_status_updates, beverage_console_enabled, voice_agent_tone, voice_agent_name, voice_id, voice_agent_greeting, tagline, website_url, slug')
+        .select('announce_specials_in_greeting, sms_status_updates, beverage_console_enabled, voice_discount_enabled, voice_discount_senior_bps, voice_discount_veterans_bps, voice_agent_tone, voice_agent_name, voice_id, voice_agent_greeting, tagline, website_url, slug')
         .eq('id', restaurant.id)
         .single();
       if (cancelled) return;
@@ -199,6 +209,15 @@ export function SettingsIndexPage() {
 
       setBeverageConsoleEnabledInitial(data.beverage_console_enabled);
       setBeverageConsoleEnabled(data.beverage_console_enabled);
+
+      setVoiceDiscountEnabledInitial(data.voice_discount_enabled);
+      setVoiceDiscountEnabled(data.voice_discount_enabled);
+      const seniorPercent = bpsToNullablePercent(data.voice_discount_senior_bps);
+      const veteransPercent = bpsToNullablePercent(data.voice_discount_veterans_bps);
+      setVoiceSeniorPercentInitial(seniorPercent);
+      setVoiceSeniorPercent(seniorPercent);
+      setVoiceVeteransPercentInitial(veteransPercent);
+      setVoiceVeteransPercent(veteransPercent);
 
       const initialTone = (data.voice_agent_tone ?? 'warm_casual') as ToneName;
       setToneInitial(initialTone);
@@ -276,6 +295,25 @@ export function SettingsIndexPage() {
       () => setBeverageConsoleEnabledInitial(beverageConsoleEnabled),
       setBeverageConsoleSave,
     );
+
+  const saveVoiceDiscounts = async (): Promise<void> => {
+    await applyUpdate(
+      {
+        voice_discount_enabled: voiceDiscountEnabled,
+        voice_discount_senior_bps:
+          voiceSeniorPercent == null ? null : discountPercentToBps(voiceSeniorPercent),
+        voice_discount_veterans_bps:
+          voiceVeteransPercent == null ? null : discountPercentToBps(voiceVeteransPercent),
+      },
+      () => {
+        setVoiceDiscountEnabledInitial(voiceDiscountEnabled);
+        setVoiceSeniorPercentInitial(voiceSeniorPercent);
+        setVoiceVeteransPercentInitial(voiceVeteransPercent);
+      },
+      setVoiceDiscountSave,
+    );
+    await refreshRestaurant();
+  };
 
   const saveTone = (): Promise<void> =>
     applyUpdate({ voice_agent_tone: tone }, () => setToneInitial(tone), setToneSave);
@@ -481,6 +519,75 @@ export function SettingsIndexPage() {
               )}
               {beverageConsoleSave.kind === 'error' && (
                 <FieldError message={beverageConsoleSave.message} />
+              )}
+            </div>
+          </section>
+
+          {/* Phone-agent discounts (#490) */}
+          <section className="rounded-xl border border-stone-200 dark:border-white/10 bg-stone-100 dark:bg-white/5 p-4 md:p-6 space-y-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-stone-800 dark:text-stone-200">
+                Allow the phone agent to apply discounts
+              </h2>
+              <p className="text-xs text-stone-500">
+                When on, callers can self-attest senior or veterans eligibility over the phone.
+                No in-person ID verification happens before the discount is applied, so the
+                restaurant accepts the risk of fraudulent claims. When off, the agent tells callers
+                discounts are verified in person at pickup.
+              </p>
+            </div>
+            <label className="flex items-center gap-3 text-sm text-stone-700 dark:text-stone-300">
+              <input
+                type="checkbox"
+                checked={voiceDiscountEnabled}
+                onChange={(e) => {
+                  setVoiceDiscountEnabled(e.target.checked);
+                  setVoiceDiscountSave({ kind: 'idle' });
+                }}
+                className="h-4 w-4 accent-[var(--brand-primary)]"
+              />
+              Allow the phone agent to apply discounts
+            </label>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <VoiceDiscountSelect
+                id="voice-senior-discount"
+                label="Senior"
+                value={voiceSeniorPercent}
+                onChange={(value) => {
+                  setVoiceSeniorPercent(value);
+                  setVoiceDiscountSave({ kind: 'idle' });
+                }}
+              />
+              <VoiceDiscountSelect
+                id="voice-veterans-discount"
+                label="Veterans"
+                value={voiceVeteransPercent}
+                onChange={(value) => {
+                  setVoiceVeteransPercent(value);
+                  setVoiceDiscountSave({ kind: 'idle' });
+                }}
+              />
+            </div>
+            <div className="flex items-center gap-3">
+              <Button
+                type="button"
+                size="sm"
+                disabled={
+                  (voiceDiscountEnabled === voiceDiscountEnabledInitial &&
+                    voiceSeniorPercent === voiceSeniorPercentInitial &&
+                    voiceVeteransPercent === voiceVeteransPercentInitial) ||
+                  voiceDiscountSave.kind === 'saving'
+                }
+                loading={voiceDiscountSave.kind === 'saving'}
+                onClick={() => void saveVoiceDiscounts()}
+              >
+                Save
+              </Button>
+              {voiceDiscountSave.kind === 'saved' && (
+                <span className="text-xs text-emerald-600 dark:text-emerald-400">Saved.</span>
+              )}
+              {voiceDiscountSave.kind === 'error' && (
+                <FieldError message={voiceDiscountSave.message} />
               )}
             </div>
           </section>
@@ -787,6 +894,44 @@ export function SettingsIndexPage() {
           ))}
         </div>
       </section>
+    </div>
+  );
+}
+
+function bpsToNullablePercent(bps: number | null): number | null {
+  if (bps == null) return null;
+  return bps / 100;
+}
+
+function VoiceDiscountSelect({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: number | null;
+  onChange: (value: number | null) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <select
+        id={id}
+        value={value == null ? '' : String(value)}
+        onChange={(event) => {
+          onChange(event.target.value === '' ? null : Number(event.target.value));
+        }}
+        className="h-10 w-full rounded-md border border-stone-300 bg-white px-3 text-sm text-stone-900 shadow-sm outline-none transition-colors focus:border-stone-500 focus:ring-2 focus:ring-stone-300 dark:border-stone-700 dark:bg-stone-950 dark:text-stone-100 dark:focus:border-stone-500 dark:focus:ring-stone-700"
+      >
+        <option value="">— Not offered</option>
+        {MANUAL_DISCOUNT_PRESETS.map((percent) => (
+          <option key={percent} value={percent}>
+            {percent}%
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

@@ -4,6 +4,37 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 16, 2026 — voice-agent discount path (#490)
+
+Implemented the phone-agent discount surface on top of the #488/#489 order-level discount work.
+
+What changed:
+
+- Added `apply_discount` to the voice tool catalog, gated by `restaurants.voice_discount_enabled` and omitted on closed calls.
+- Added `vapi_apply_discount`, which accepts only `senior` or `veterans`, loads the operator-configured bps from `restaurants`, and writes the discount onto `voice_calls.raw_payload.cart`.
+- Updated `get_cart_state`, `readbackText`, and `finalize_order` flow so cart readbacks and persisted orders agree on discounted subtotal, tax, and total.
+- Added migration `0062_remove_finalize_total_param.sql` to remove the dead `p_total_cents` argument from the three finalize RPCs; SQL still recomputes `total_cents` server-side from subtotal, discount, tax, delivery, and tip.
+- Added Settings copy and controls for “Allow the phone agent to apply discounts”, preserving configured senior/veterans percentages when the master toggle is off.
+- Seeded operator-authored discount FAQ sources for Sui's Sushi and Rival Ramen, still `pending` until the normal reindex path runs.
+- Updated the Vapi prompt doc with the discount prompt branch, tool schema, and catalog gate.
+
+Watchouts:
+
+- The phone agent never chooses a rate and never applies custom discounts. If the tool is unavailable or unconfigured, the agent says eligibility is verified in person at pickup and applies nothing.
+- Cart add/remove helpers must preserve cart-level discount fields; otherwise a caller who adds another item after asking for a discount silently loses it.
+- Live-call validation remains required before prod because this changes the spoken sales flow; local integration only verifies dispatch, state, totals, and persistence.
+
+Validation:
+
+- `pnpm db:reset` passed after the seed update.
+- Regenerated `packages/shared/src/supabase/types.ts` after removing `p_total_cents`.
+- `pnpm vitest run packages/shared/test/voice/prompt.test.ts packages/shared/test/voice/cart.test.ts packages/shared/test/payment/discounts.test.ts` passed (106/106).
+- `pnpm test:integration packages/shared/test/db/voice.test.ts` passed (48/48) after serving functions with `--no-verify-jwt`.
+- `pnpm ci:fast` passed (824/824 unit tests).
+- `pnpm test:integration` passed (343/343, 12 skipped).
+
+---
+
 ## June 16, 2026 — manual discount UI and display layer (#489)
 
 Implemented the staff-facing discount selector and read-only discount rows on top of the #488 server money layer.

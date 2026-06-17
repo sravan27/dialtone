@@ -627,6 +627,7 @@ async function handleAssistantRequest(
   const tools = selectTools({
     reservations_enabled: context.reservations_enabled,
     knowledge_base_enabled: context.knowledge_base_enabled,
+    voice_discount_enabled: context.voice_discount_enabled,
     closed: !context.is_currently_open,
   });
   const firstMessage = context.is_currently_open
@@ -923,27 +924,29 @@ async function handleToolCalls(envelope: VapiEnvelope): Promise<Response> {
               ? 'vapi_remove_last_item'
               : name === 'get_cart_state'
                 ? 'vapi_get_cart_state'
-                : name === 'set_order_notes'
-                  ? 'vapi_set_order_notes'
-                : name === 'finalize_order'
-                  ? 'vapi_finalize_order'
-                  : name === 'update_pickup_time'
-                    ? 'vapi_update_pickup_time'
-                  : name === 'send_payment_link'
-                    ? 'vapi_send_payment_link'
-                  : name === 'cancel_order'
-                    ? 'vapi_cancel_order'
-                    : name === 'check_availability'
-                      ? 'vapi_check_availability'
-                      : name === 'create_reservation'
-                        ? 'vapi_create_reservation'
-                        : name === 'cancel_reservation'
-                          ? 'vapi_cancel_reservation'
-                          : name === 'lookup_knowledge'
-                            ? 'vapi_lookup_knowledge'
-                          : name === 'request_callback'
-                            ? 'vapi_request_callback'
-                            : null;
+                : name === 'apply_discount'
+                  ? 'vapi_apply_discount'
+                  : name === 'set_order_notes'
+                    ? 'vapi_set_order_notes'
+                    : name === 'finalize_order'
+                      ? 'vapi_finalize_order'
+                      : name === 'update_pickup_time'
+                        ? 'vapi_update_pickup_time'
+                        : name === 'send_payment_link'
+                          ? 'vapi_send_payment_link'
+                          : name === 'cancel_order'
+                            ? 'vapi_cancel_order'
+                            : name === 'check_availability'
+                              ? 'vapi_check_availability'
+                              : name === 'create_reservation'
+                                ? 'vapi_create_reservation'
+                                : name === 'cancel_reservation'
+                                  ? 'vapi_cancel_reservation'
+                                  : name === 'lookup_knowledge'
+                                    ? 'vapi_lookup_knowledge'
+                                    : name === 'request_callback'
+                                      ? 'vapi_request_callback'
+                                      : null;
 
       const result = functionName
         ? await invokeEdgeFunction(functionName, { call_id: callId, arguments: parameters })

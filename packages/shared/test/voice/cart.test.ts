@@ -96,6 +96,23 @@ describe('cart state', () => {
     expect(removed?.menu_item_id).toBe('tea');
   });
 
+  it('preserves cart-level discounts across add/remove operations', () => {
+    const discountedCart = {
+      ...emptyCart(),
+      discount_type: 'senior' as const,
+      discount_bps: 1000,
+      discount_note: null,
+    };
+    const withRoll = appendItem(discountedCart, buildCartItem(ROLL, [], 1, null));
+    expect(withRoll.discount_type).toBe('senior');
+    expect(withRoll.discount_bps).toBe(1000);
+
+    const withTea = appendItem(withRoll, buildCartItem(TEA, [], 1, null));
+    const { cart: afterRemove } = popLastItem(withTea);
+    expect(afterRemove.discount_type).toBe('senior');
+    expect(afterRemove.discount_bps).toBe(1000);
+  });
+
   it('popLastItem returns null removed for empty cart', () => {
     const { cart, removed } = popLastItem(emptyCart());
     expect(cart.items).toHaveLength(0);
@@ -124,6 +141,20 @@ describe('totals', () => {
     const delivery = computeTotals(cart, 'delivery', 1025, 399);
     expect(delivery.delivery_fee_cents).toBe(399);
     expect(delivery.total_cents).toBe(999 + taxCents(999, 1025) + 399);
+  });
+
+  it('computeTotals taxes the discounted subtotal when the cart carries a voice discount', () => {
+    const cart = {
+      items: [buildCartItem(ROLL, [], 1, null)],
+      discount_type: 'senior' as const,
+      discount_bps: 1000,
+      discount_note: null,
+    };
+    const totals = computeTotals(cart, 'pickup', 1025, 0);
+    expect(totals.discount_cents).toBe(100);
+    expect(totals.discounted_subtotal_cents).toBe(899);
+    expect(totals.tax_cents).toBe(92);
+    expect(totals.total_cents).toBe(991);
   });
 });
 
@@ -176,6 +207,17 @@ describe('readbackText', () => {
     };
     const totals = computeTotals(cart, 'pickup', 0, 0);
     expect(readbackText(cart, 'pickup', totals)).toContain('a California Roll and a Green Tea');
+  });
+
+  it('names the applied discount in the final readback', () => {
+    const cart = {
+      items: [buildCartItem(ROLL, [], 1, null)],
+      discount_type: 'senior' as const,
+      discount_bps: 1000,
+      discount_note: null,
+    };
+    const totals = computeTotals(cart, 'pickup', 1025, 0);
+    expect(readbackText(cart, 'pickup', totals)).toContain('with the 10% senior discount');
   });
 
   it('includes pickup time in readback when target_serve_time is set', () => {

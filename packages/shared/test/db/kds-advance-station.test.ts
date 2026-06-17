@@ -44,7 +44,6 @@ describe('kds_advance_station Edge Function (#441)', () => {
       p_subtotal_cents: 1000 * items.length,
       p_tax_cents: 0,
       p_delivery_fee_cents: 0,
-      p_total_cents: 1000 * items.length,
       p_delivery_address: {},
       p_items: items.map((it, idx) => ({
         menu_item_id: it.id, name: it.name, base_price_cents: 1000, quantity: 1,

@@ -22,7 +22,7 @@
 
 import { z } from 'zod';
 
-import { subtotalCents } from '../../../packages/shared/src/voice/cart.ts';
+import { computeTotals } from '../../../packages/shared/src/voice/cart.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 import { badRequest, jsonResponse, notFound, readJson, serverError } from '../_shared/http.ts';
 import { loadCallState } from '../_shared/call-state.ts';
@@ -45,6 +45,13 @@ Deno.serve(async (req) => {
     const state = await loadCallState(client, call_id);
     if (!state) return notFound(`No active call ${call_id}`);
 
+    const { data: location, error: locationErr } = await client
+      .from('locations')
+      .select('tax_rate_bps, delivery_fee_cents')
+      .eq('id', state.location_id)
+      .single();
+    if (locationErr) throw locationErr;
+
     const items = state.cart.items.map((i) => ({
       name: i.name,
       quantity: i.quantity,
@@ -62,11 +69,25 @@ Deno.serve(async (req) => {
       line_total_cents: i.line_total_cents,
     }));
 
+    const totals = computeTotals(
+      state.cart,
+      state.fulfillment ?? 'pickup',
+      location.tax_rate_bps,
+      location.delivery_fee_cents,
+    );
+
     return jsonResponse({
       status: 'ok',
       item_count: items.length,
       items,
-      subtotal_cents: subtotalCents(state.cart),
+      subtotal_cents: totals.subtotal_cents,
+      discount_type: totals.discount_type,
+      discount_bps: totals.discount_bps,
+      discount_cents: totals.discount_cents,
+      discounted_subtotal_cents: totals.discounted_subtotal_cents,
+      tax_cents: totals.tax_cents,
+      delivery_fee_cents: totals.delivery_fee_cents,
+      total_cents: totals.total_cents,
     });
   } catch (e) {
     return serverError('get_cart_state_failed', e);
