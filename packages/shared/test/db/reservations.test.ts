@@ -65,10 +65,18 @@ async function startCall(callId: string, callerPhone: string): Promise<void> {
       },
     },
   };
-  const { status, json } = await callFn<{ assistant?: { firstMessage?: string } }>('vapi_call_start', body);
-  if (status !== 200 || !json.assistant?.firstMessage) {
-    throw new Error(`call_start failed: ${status} ${JSON.stringify(json)}`);
+  const failures: Array<{ attempt: number; status: number; json: unknown }> = [];
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const { status, json } = await callFn<{ assistant?: { firstMessage?: string } }>('vapi_call_start', body);
+    if (status === 200 && json.assistant?.firstMessage) return;
+
+    failures.push({ attempt, status, json });
+    if (status < 500 || attempt === 3) break;
+
+    await new Promise((resolve) => setTimeout(resolve, attempt * 100));
   }
+
+  throw new Error(`call_start failed after ${failures.length} attempt(s): ${JSON.stringify(failures)}`);
 }
 
 async function cleanupCallAndReservations(callId: string, callerPhone?: string): Promise<void> {
@@ -79,6 +87,16 @@ async function cleanupCallAndReservations(callId: string, callerPhone?: string):
       .eq('customer_phone', callerPhone);
   }
   await serviceClient.from('voice_calls').delete().eq('vapi_call_id', callId);
+}
+
+async function cleanupReservationsNearSlot(slotIso: string): Promise<void> {
+  const slotTime = new Date(slotIso).getTime();
+  await serviceClient
+    .from('reservations')
+    .delete()
+    .eq('location_id', SUIS_SUSHI_LOCATION_ID)
+    .gte('requested_for', new Date(slotTime - 2 * 60 * 60 * 1000).toISOString())
+    .lte('requested_for', new Date(slotTime + 2 * 60 * 60 * 1000).toISOString());
 }
 
 /**
@@ -1128,7 +1146,8 @@ describe('admin_create_manual_reservation', () => {
 
   it('creates a walk-up reservation with no name and no phone (#457)', async () => {
     const token = await adminAccessTokenFor('staff@suissushi.test');
-    const slot = localDateTimeFromNow(12);
+    const slot = tomorrowAtHour(10);
+    await cleanupReservationsNearSlot(slot.iso);
 
     const { status, json } = await callFn<{
       status: string;
@@ -1172,11 +1191,14 @@ describe('admin_create_manual_reservation', () => {
       .eq('purpose', 'reservation_confirmation')
       .eq('to_number', 'walk-up-no-phone');
     expect(smsCount).toBe(0);
+
+    await serviceClient.from('reservations').delete().eq('id', json.reservation_id);
   });
 
   it('creates a walk-up reservation with name but no phone (#457)', async () => {
     const token = await adminAccessTokenFor('staff@suissushi.test');
-    const slot = localDateTimeFromNow(13);
+    const slot = tomorrowAtHour(11);
+    await cleanupReservationsNearSlot(slot.iso);
 
     const { status, json } = await callFn<{
       status: string;
@@ -1207,6 +1229,8 @@ describe('admin_create_manual_reservation', () => {
     expect(row?.customer_phone).toBeNull();
     expect(row?.customer_name).toBe('Walk-In Guest');
     expect(row?.customer_id).toBeNull(); // Still no upsert without phone
+
+    await serviceClient.from('reservations').delete().eq('id', json.reservation_id);
   });
 });
 
@@ -1238,7 +1262,8 @@ describe('table auto-assignment (#345)', () => {
     const token = await adminAccessTokenFor('staff@suissushi.test');
     const phone = uniquePhone();
     createdPhones.push(phone);
-    const slot = localDateTimeFromNow(12);
+    const slot = tomorrowAtHour(9);
+    await cleanupReservationsNearSlot(slot.iso);
 
     const { status, json } = await callFn<{
       status: string;
