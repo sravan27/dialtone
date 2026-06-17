@@ -4,6 +4,22 @@ Chronological record of implementation decisions, changes made, and why. Most re
 
 ---
 
+## June 17, 2026 — discount KB prompt guard (#490 follow-up)
+
+Tightened the phone-agent discount prompt rule so senior/veterans discount availability questions are handled by the phone-discount setting before the knowledge base.
+
+What changed:
+
+- When `voice_discount_enabled=true`, the agent may answer discount availability from the configured phone-discount options and apply only the server-configured senior/veterans rate through `apply_discount`.
+- When `voice_discount_enabled=false`, the agent is explicitly told not to call `lookup_knowledge` for senior/veterans discount availability, even if the restaurant has discount policy text in its KB.
+- Mirrored the same contract in the Vapi prompt reference and added prompt-test assertions so the guard stays visible.
+
+Validation:
+
+- `pnpm vitest run packages/shared/test/voice/prompt.test.ts` passed.
+
+---
+
 ## June 16, 2026 — voice-agent discount path (#490)
 
 Implemented the phone-agent discount surface on top of the #488/#489 order-level discount work.

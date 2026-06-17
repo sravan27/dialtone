@@ -121,12 +121,19 @@ describe('renderPrompt — branching sections', () => {
         voice_discount_veterans_bps: 1000,
       }),
     );
+    expect(on).toContain(
+      'Discount availability questions are governed by this rule before the knowledge base',
+    );
+    expect(on).toContain('do not cite knowledge-base discount text unless this setting is enabled');
     expect(on).toContain('call apply_discount with discount_type="senior"');
     expect(on).toContain('call apply_discount with discount_type="veterans"');
     expect(on).toContain('Never apply Custom discounts over the phone');
 
     const off = renderPrompt(baseContext({ voice_discount_enabled: false }));
     expect(off).toContain('does NOT allow the phone agent to apply discounts');
+    expect(off).toContain(
+      'do NOT call lookup_knowledge even if the knowledge base contains discount policy text',
+    );
     expect(off).toContain('verified in person at pickup');
     expect(off).toContain('Apply nothing');
   });
