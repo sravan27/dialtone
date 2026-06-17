@@ -124,18 +124,22 @@ describe('renderPrompt — branching sections', () => {
     expect(on).toContain(
       'Discount availability questions are governed by this rule before the knowledge base',
     );
-    expect(on).toContain('do not cite knowledge-base discount text unless this setting is enabled');
+    expect(on).toContain('We honor veterans and senior discounts');
     expect(on).toContain('call apply_discount with discount_type="senior"');
     expect(on).toContain('call apply_discount with discount_type="veterans"');
     expect(on).toContain('Never apply Custom discounts over the phone');
+    // Enabled fallback (apply_discount validation_error) routes to the in-restaurant line.
+    expect(on).toContain('Discounts can only be applied for orders made in the restaurant');
 
     const off = renderPrompt(baseContext({ voice_discount_enabled: false }));
     expect(off).toContain('does NOT allow the phone agent to apply discounts');
     expect(off).toContain(
       'do NOT call lookup_knowledge even if the knowledge base contains discount policy text',
     );
-    expect(off).toContain('verified in person at pickup');
+    expect(off).toContain('Discounts can only be applied for orders made in the restaurant');
     expect(off).toContain('Apply nothing');
+    // Old verify-at-pickup phrasing is gone.
+    expect(off).not.toContain('verified in person at pickup');
   });
 
   it('warns the agent against pre-filtering get_menu by category on item lookups (#224)', () => {

@@ -1262,8 +1262,7 @@ describe('vapi_finalize_order', () => {
       error: 'discount_not_available',
       discount_type: 'senior',
     });
-    expect(json.message).toContain('verified in person at pickup');
-    expect(json.message).toContain('Meal preparation starts after the order is paid');
+    expect(json.message).toContain('Discounts can only be applied for orders made in the restaurant');
 
     const { json: cartJson } = await callFn<{
       discount_type: string;

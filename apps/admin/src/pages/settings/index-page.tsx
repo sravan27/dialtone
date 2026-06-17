@@ -530,10 +530,11 @@ export function SettingsIndexPage() {
                 Allow the phone agent to apply discounts
               </h2>
               <p className="text-xs text-stone-500">
-                When on, callers can self-attest senior or veterans eligibility over the phone.
-                No in-person ID verification happens before the discount is applied, so the
-                restaurant accepts the risk of fraudulent claims. When off, the agent tells callers
-                discounts are verified in person at pickup.
+                When on, callers can self-attest senior or veterans eligibility over the phone
+                (the agent says "We honor veterans and senior discounts" and applies the configured
+                rate). No in-person ID verification happens before the discount is applied, so the
+                restaurant accepts the risk of fraudulent claims. When off, the agent says
+                "Discounts can only be applied for orders made in the restaurant."
               </p>
             </div>
             <label className="flex items-center gap-3 text-sm text-stone-700 dark:text-stone-300">

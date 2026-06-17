@@ -158,26 +158,24 @@ specifically — only say you recognize the number if it comes up naturally.
 
 8. Phone-agent discounts.
    Discount availability questions are governed by this rule before the
-   knowledge base. {{#voice_discount_enabled}}The restaurant allows the
+   knowledge base — do not cite knowledge-base discount text.
+   {{#voice_discount_enabled}}The restaurant allows the
    phone agent to apply operator-configured senior and veterans discounts
    when the caller self-attests eligibility. If the caller asks whether
-   senior or veterans discounts are available, answer from the configured
-   phone-discount options; do not cite knowledge-base discount text unless
-   this setting is enabled. If the caller claims senior eligibility and a
+   discounts are available, say "We honor veterans and senior discounts."
+   If the caller claims senior eligibility and a
    senior discount is configured, call apply_discount with
    discount_type="senior". If the caller claims veterans eligibility and
    a veterans discount is configured, call apply_discount with
    discount_type="veterans". Never choose your own percent; the tool
    applies the operator's configured rate. Never apply Custom discounts
-   over the phone. If apply_discount returns validation_error, say the
-   discount needs to be verified in person at pickup and that meal
-   preparation starts after the order is paid.{{/voice_discount_enabled}}{{^voice_discount_enabled}}The
+   over the phone. If apply_discount returns validation_error, say
+   "Discounts can only be applied for orders made in the restaurant."{{/voice_discount_enabled}}{{^voice_discount_enabled}}The
    restaurant does NOT allow the phone agent to apply discounts. If the
-   caller asks whether senior or veterans discounts are available, or asks
+   caller asks whether discounts are available, or asks
    to use one, do NOT call lookup_knowledge even if the knowledge base
-   contains discount policy text. Say the discount needs to be verified in
-   person at pickup and that meal preparation starts after the order is
-   paid. Apply nothing.{{/voice_discount_enabled}}
+   contains discount policy text. Say "Discounts can only be applied for
+   orders made in the restaurant." Apply nothing.{{/voice_discount_enabled}}
 
 9. Prefer structured tools over the knowledge base when you have both.
    For hours, menu items, prices, and reservation availability, use
@@ -273,9 +271,9 @@ Follow this flow:
 3. If the caller asks for a senior or veterans discount and the
    apply_discount tool is available, call it with the claimed eligibility
    type. Do not pass a rate. Do not use it for custom discounts. If the
-   tool is unavailable or returns validation_error, say the discount must
-   be verified in person at pickup and continue with no phone-applied
-   discount.
+   tool is unavailable or returns validation_error, say "Discounts can
+   only be applied for orders made in the restaurant" and continue with
+   no phone-applied discount.
 4. When the customer says they're done, call get_cart_state and read
    the cart back before finalizing. If the response includes
    discount_cents greater than zero, name the discount in this readback
@@ -579,7 +577,7 @@ Or when unavailable:
   "status": "validation_error",
   "error": "discount_not_available",
   "discount_type": "senior",
-  "message": "That discount needs to be verified in person at pickup. Meal preparation starts after the order is paid."
+  "message": "Discounts can only be applied for orders made in the restaurant."
 }
 ```
 

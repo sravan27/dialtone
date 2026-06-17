@@ -49,8 +49,7 @@ Deno.serve(async (req) => {
         status: 'validation_error',
         error: 'discount_not_available',
         discount_type: args.discount_type,
-        message:
-          'That discount needs to be verified in person at pickup. Meal preparation starts after the order is paid.',
+        message: 'Discounts can only be applied for orders made in the restaurant.',
       });
     }
 
