@@ -59,6 +59,16 @@ create type payment_method as enum ('cash', 'card');
 
 create type payment_event_kind as enum ('stripe_webhook', 'cash_at_counter');
 
+create type transaction_direction as enum ('sale', 'refund');
+
+create type transaction_status as enum ('succeeded', 'failed', 'voided');
+
+create type transaction_channel as enum ('sms', 'tap_to_pay', 'cash');
+
+create type transaction_settled_by as enum ('staff', 'system');
+
+create type transaction_fee_source as enum ('tap_to_pay_flat', 'voice_card', 'none');
+
 create type reservation_status as enum (
   'confirmed',   -- booked but not yet reminded or seated
   'reminded',    -- reminder SMS has been sent
@@ -669,6 +679,62 @@ create index payment_events_order_idx on payment_events(order_id);
 
 
 -- =====================================================================
+-- TRANSACTION LEDGER
+-- =====================================================================
+-- Immutable, restaurant-scoped ledger for sale/refund/void reporting.
+-- Writes happen from service-role money boundaries through
+-- log_transaction_from_order(); staff can read rows for their restaurant.
+-- =====================================================================
+create table transaction_log (
+  id                         uuid primary key default gen_random_uuid(),
+  restaurant_id              uuid not null references restaurants(id) on delete cascade,
+  location_id                uuid references locations(id) on delete set null,
+  order_id                   uuid references orders(id) on delete set null,
+  original_transaction_id    uuid references transaction_log(id) on delete set null,
+
+  direction                  transaction_direction not null,
+  status                     transaction_status not null,
+  channel                    transaction_channel not null,
+  settled_by                 transaction_settled_by not null,
+
+  staff_user_id              uuid references auth.users(id) on delete set null,
+  staff_email                text,                 -- snapshot for audit stability
+
+  order_number               integer,
+  customer_phone             text,
+  order_source               text,
+
+  amount_cents               integer not null check (amount_cents >= 0),
+  tip_cents                  integer not null default 0 check (tip_cents >= 0),
+  discount_cents             integer not null default 0 check (discount_cents >= 0),
+
+  application_fee_cents      integer not null default 0 check (application_fee_cents >= 0),
+  application_fee_bps        integer check (application_fee_bps is null or application_fee_bps between 0 and 10000),
+  application_fee_base_cents integer check (application_fee_base_cents is null or application_fee_base_cents >= 0),
+  fee_source                 transaction_fee_source not null default 'none',
+
+  stripe_payment_intent_id   text,
+  idempotency_key            text not null,
+  raw_payload                jsonb not null default '{}'::jsonb check (jsonb_typeof(raw_payload) = 'object'),
+
+  occurred_at                timestamptz not null default now(),
+  created_at                 timestamptz not null default now(),
+
+  unique (restaurant_id, idempotency_key),
+  check (direction <> 'refund' or original_transaction_id is not null),
+  check (
+    (fee_source = 'none' and application_fee_cents = 0 and application_fee_bps is null and application_fee_base_cents is null)
+    or fee_source <> 'none'
+  )
+);
+create index transaction_log_restaurant_occurred_idx
+  on transaction_log(restaurant_id, occurred_at desc);
+create index transaction_log_order_idx on transaction_log(order_id);
+create index transaction_log_staff_idx on transaction_log(staff_user_id);
+create index transaction_log_original_transaction_idx on transaction_log(original_transaction_id);
+
+
+-- =====================================================================
 -- SMS LOG
 -- =====================================================================
 create table sms_messages (
@@ -804,6 +870,30 @@ create or replace function create_pending_card_order(
 -- checkout.session.completed arrives.
 $$;
 
+create or replace function log_transaction_from_order(
+  p_order_id uuid,
+  p_direction transaction_direction,
+  p_status transaction_status,
+  p_channel transaction_channel,
+  p_settled_by transaction_settled_by,
+  p_idempotency_key text,
+  p_amount_cents integer default null,
+  p_staff_user_id uuid default null,
+  p_application_fee_cents integer default 0,
+  p_application_fee_bps integer default null,
+  p_application_fee_base_cents integer default null,
+  p_fee_source transaction_fee_source default 'none',
+  p_original_transaction_id uuid default null,
+  p_stripe_payment_intent_id text default null,
+  p_raw_payload jsonb default '{}'::jsonb,
+  p_occurred_at timestamptz default now()
+) returns uuid language plpgsql security definer set search_path = public as $$
+-- ... (current body in supabase/migrations/0064_transaction_log_foundation.sql)
+-- Idempotently snapshots an order into transaction_log. Repeated calls with
+-- the same (restaurant_id, idempotency_key) return the existing ledger row id.
+-- Intended for service-role money boundaries only.
+$$;
+
 
 -- =====================================================================
 -- RLS — enable on every table
@@ -828,6 +918,7 @@ alter table orders               enable row level security;
 alter table order_items          enable row level security;
 alter table order_item_modifiers enable row level security;
 alter table payment_events       enable row level security;
+alter table transaction_log      enable row level security;
 alter table sms_messages         enable row level security;
 alter table voice_calls          enable row level security;
 
@@ -974,6 +1065,11 @@ create policy payment_events_select on payment_events
   for select to authenticated
   using (restaurant_id in (select user_restaurant_ids()));
 
+-- transaction_log — read-only for staff; writes happen via service_role
+create policy transaction_log_select on transaction_log
+  for select to authenticated
+  using (restaurant_id in (select user_restaurant_ids()));
+
 -- sms_messages — read-only for staff; writes happen via service_role
 create policy sms_messages_select on sms_messages
   for select to authenticated
@@ -1017,6 +1113,9 @@ create policy voice_calls_select on voice_calls
 --   - stripe_webhook: on payment_intent.succeeded, flip order to 'paid'
 --     and update customers.total_orders / total_spent_cents; idempotent
 --     via stripe_event_id unique constraint on payment_events
+--   - log_transaction_from_order: service-role helper used by
+--     finalize_cash_order, stripe_webhook, POS, and reconciliation money
+--     boundaries to append idempotent sale/refund/void ledger rows
 --   - send_sms: insert into sms_messages, call Twilio, patch twilio_sid
 --   - reservation_reminders (scheduled via pg_cron): for reservations
 --     requested_for in the next reminder_hours_before window whose status
