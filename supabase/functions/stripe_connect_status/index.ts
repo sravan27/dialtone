@@ -33,7 +33,7 @@ import {
   readJson,
   serverError,
 } from '../_shared/http.ts';
-import { retrieveConnectAccount } from '../_shared/stripe.ts';
+import { StripeAccountMissingError, retrieveConnectAccount } from '../_shared/stripe.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 
 const InputSchema = z.object({
@@ -89,7 +89,24 @@ Deno.serve(async (req) => {
       return jsonResponse({ status: 'ok', connected: false });
     }
 
-    const { account } = await retrieveConnectAccount(restaurant.stripe_account_id);
+    const outcome = await retrieveConnectAccount(restaurant.stripe_account_id).catch(
+      (e: unknown) => {
+        if (e instanceof StripeAccountMissingError) return null;
+        throw e;
+      },
+    );
+    if (outcome === null) {
+      // The connected account was deleted in Stripe (operator started over).
+      // Self-heal: drop the stale reference so the page resets to a clean
+      // "not connected" state and the next Connect mints a fresh account.
+      const { error: clearErr } = await service
+        .from('restaurants')
+        .update({ stripe_account_id: null, stripe_onboarding_complete: false })
+        .eq('id', restaurant_id);
+      if (clearErr) throw clearErr;
+      return jsonResponse({ status: 'ok', connected: false, reset: true });
+    }
+    const { account } = outcome;
     // Require payouts_enabled too — an account can have charges_enabled while
     // payouts are blocked (bank verification pending), and "Connected" must not
     // imply the restaurant can actually receive its money.

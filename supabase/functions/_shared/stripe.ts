@@ -369,6 +369,20 @@ export async function createConnectAccount(
 }
 
 /** Retrieve a connected account's onboarding + capability state. */
+/**
+ * Thrown by `retrieveConnectAccount` when Stripe reports the connected
+ * account no longer exists (HTTP 404 — e.g. the operator deleted it to start
+ * over). Callers catch this to self-heal: clear the stale
+ * `restaurants.stripe_account_id` and reset to a clean "not connected" state
+ * instead of surfacing a 500.
+ */
+export class StripeAccountMissingError extends Error {
+  constructor(public readonly accountId: string) {
+    super(`Stripe connected account no longer exists: ${accountId}`);
+    this.name = 'StripeAccountMissingError';
+  }
+}
+
 export async function retrieveConnectAccount(accountId: string): Promise<ConnectAccountOutcome> {
   const secret = optionalEnv('STRIPE_SECRET_KEY');
   const mockMode = optionalEnv('STRIPE_MOCK_MODE') ?? 'auto';
@@ -376,6 +390,11 @@ export async function retrieveConnectAccount(accountId: string): Promise<Connect
   if (!secret) {
     if (mockMode === 'never') {
       throw new Error('STRIPE_SECRET_KEY is required when STRIPE_MOCK_MODE=never');
+    }
+    // Test sentinel: an `acct_deleted…` id simulates a deleted account so the
+    // self-heal path is exercisable in mock mode (integration tests).
+    if (accountId.startsWith('acct_deleted')) {
+      throw new StripeAccountMissingError(accountId);
     }
     // Mock onboarding "succeeds": the account is fully enabled. Lets the
     // status-sync + Connected-state UI be exercised without a Stripe account.
@@ -397,6 +416,11 @@ export async function retrieveConnectAccount(accountId: string): Promise<Connect
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
+    // A deleted/unknown account 404s ("No such account: acct_…"). Surface it
+    // as a typed error so callers can self-heal rather than 500.
+    if (res.status === 404) {
+      throw new StripeAccountMissingError(accountId);
+    }
     throw new Error(`Stripe accounts retrieve failed ${res.status}: ${text.slice(0, 500)}`);
   }
   return { mode: 'live', account: parseConnectAccount(await res.json()) };

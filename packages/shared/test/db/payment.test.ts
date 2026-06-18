@@ -3117,6 +3117,36 @@ describe('stripe_connect onboarding (#302)', () => {
     expect(data?.stripe_onboarding_complete).toBe(true);
   });
 
+  it('status: self-heals a deleted account — clears stale id and returns not-connected (#515)', async () => {
+    // `acct_deleted…` makes the mock retrieve throw StripeAccountMissingError,
+    // simulating the operator having deleted the connected account in Stripe.
+    await serviceClient
+      .from('restaurants')
+      .update({ stripe_account_id: `acct_deleted_${RIVAL_RAMEN_ID}`, stripe_onboarding_complete: true })
+      .eq('id', RIVAL_RAMEN_ID);
+
+    const token = await accessTokenFor('owner@rivalramen.test');
+    const { status, json } = await callFn<{
+      status: string;
+      connected: boolean;
+      reset?: boolean;
+    }>('stripe_connect_status', { restaurant_id: RIVAL_RAMEN_ID }, `Bearer ${token}`);
+
+    // No 500 — resets to a clean not-connected state.
+    expect(status).toBe(200);
+    expect(json.connected).toBe(false);
+    expect(json.reset).toBe(true);
+
+    // The stale reference is cleared so the next Connect mints a fresh account.
+    const { data } = await serviceClient
+      .from('restaurants')
+      .select('stripe_account_id, stripe_onboarding_complete')
+      .eq('id', RIVAL_RAMEN_ID)
+      .single();
+    expect(data?.stripe_account_id).toBeNull();
+    expect(data?.stripe_onboarding_complete).toBe(false);
+  });
+
   it('webhook account.updated flips stripe_onboarding_complete by stripe_account_id', async () => {
     const acct = `acct_evt_${RIVAL_RAMEN_ID}`;
     await serviceClient

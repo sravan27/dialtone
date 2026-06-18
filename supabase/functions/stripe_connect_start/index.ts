@@ -33,7 +33,12 @@ import {
   readJson,
   serverError,
 } from '../_shared/http.ts';
-import { createAccountLink, createConnectAccount } from '../_shared/stripe.ts';
+import {
+  StripeAccountMissingError,
+  createAccountLink,
+  createConnectAccount,
+  retrieveConnectAccount,
+} from '../_shared/stripe.ts';
 import { serviceClient } from '../_shared/supabase.ts';
 
 const InputSchema = z.object({
@@ -91,6 +96,25 @@ Deno.serve(async (req) => {
     // Create the Standard account on first connect; reuse thereafter so a
     // half-finished onboarding resumes instead of orphaning accounts.
     let accountId = restaurant.stripe_account_id;
+    if (accountId) {
+      // Self-heal: if the stored account was deleted in Stripe (operator
+      // started over), drop the stale id and fall through to creating a
+      // fresh one instead of failing on the Account Link.
+      try {
+        await retrieveConnectAccount(accountId);
+      } catch (e) {
+        if (e instanceof StripeAccountMissingError) {
+          accountId = null;
+          const { error: clearErr } = await service
+            .from('restaurants')
+            .update({ stripe_account_id: null, stripe_onboarding_complete: false })
+            .eq('id', restaurant_id);
+          if (clearErr) throw clearErr;
+        } else {
+          throw e;
+        }
+      }
+    }
     if (!accountId) {
       const created = await createConnectAccount({
         restaurantId: restaurant_id,
