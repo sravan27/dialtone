@@ -416,14 +416,27 @@ export async function retrieveConnectAccount(accountId: string): Promise<Connect
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    // A deleted/unknown account 404s ("No such account: acct_…"). Surface it
-    // as a typed error so callers can self-heal rather than 500.
-    if (res.status === 404) {
+    // The connected account is gone/inaccessible in two shapes:
+    //   - deleted → 404 "No such account: acct_…"
+    //   - disconnected Standard account → 403 with error code
+    //     "account_invalid" ("Application access may have been revoked")
+    // Treat both as missing so callers self-heal instead of 500-ing.
+    if (res.status === 404 || stripeErrorCode(text) === 'account_invalid') {
       throw new StripeAccountMissingError(accountId);
     }
     throw new Error(`Stripe accounts retrieve failed ${res.status}: ${text.slice(0, 500)}`);
   }
   return { mode: 'live', account: parseConnectAccount(await res.json()) };
+}
+
+/** Extracts the Stripe `error.code` from a raw error response body (or null). */
+function stripeErrorCode(body: string): string | null {
+  try {
+    const code = (JSON.parse(body) as { error?: { code?: unknown } })?.error?.code;
+    return typeof code === 'string' ? code : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface AccountLinkOutcome {
